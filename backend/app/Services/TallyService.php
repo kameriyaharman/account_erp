@@ -35,6 +35,17 @@ class TallyService
     /** Tally's built-in ledger that we do not need (profit is calculated by reports). */
     private const SKIP_LEDGERS = ['profit & loss a/c'];
 
+    /** Marks a ledger that was guessed from a voucher; a later masters import puts it in its real group. */
+    private const AUTO_CODE = 'TALLY-AUTO';
+
+    /** Ledgers created on the fly while importing vouchers (Day Book exports carry no masters): "name (group)". */
+    private array $autoCreated = [];
+
+    private array $skipNotes = [];
+
+    /** Voucher being imported: our type and the lower-case party name, used to place auto-created ledgers. */
+    private array $ctx = [];
+
     private array $groups = [];   // lower name => AccountGroup
 
     private array $ledgers = [];  // lower name => Ledger
@@ -56,7 +67,9 @@ class TallyService
             $byKind[$node->getName()][] = $node;
         }
 
-        $summary = ['groups' => 0, 'ledgers' => 0, 'units' => 0, 'items' => 0, 'vouchers' => 0, 'skipped' => 0, 'errors' => []];
+        $summary = ['groups' => 0, 'ledgers' => 0, 'units' => 0, 'items' => 0, 'vouchers' => 0, 'skipped' => 0, 'errors' => [], 'auto_ledgers' => [], 'notes' => []];
+        $this->autoCreated = [];
+        $this->skipNotes = [];
         $this->loadExisting();
 
         DB::transaction(function () use ($byKind, &$summary) {
@@ -90,6 +103,9 @@ class TallyService
         });
 
         $summary['errors'] = array_slice($summary['errors'], 0, 50);
+        $summary['auto_ledgers'] = array_slice($this->autoCreated, 0, 200);
+        $summary['ledgers'] += count($this->autoCreated);
+        $summary['notes'] = array_slice($this->skipNotes, 0, 50);
 
         return $summary;
     }
@@ -250,6 +266,11 @@ class TallyService
         if (isset($this->ledgers[$key])) {
             // existing ledger (e.g. built-in Cash): only bring over the opening balance and contact details
             $existing = $this->ledgers[$key];
+            if ($existing->code === self::AUTO_CODE) {
+                $existing->update([...array_filter($data, fn ($v) => $v !== null), 'code' => null]);
+
+                return true;
+            }
             $existing->update(array_filter(array_intersect_key($data, array_flip(['opening_balance', 'gstin', 'state_code', 'address', 'phone', 'email'])), fn ($v) => $v !== null && $v !== 0.0));
 
             return false;
@@ -341,16 +362,36 @@ class TallyService
 
     private function importVoucher(SimpleXMLElement $v): bool
     {
+        $tallyType = trim((string) ($v->VOUCHERTYPENAME ?: $v['VCHTYPE']));
+        $number = mb_substr(trim((string) $v->VOUCHERNUMBER), 0, 40);
         if ($this->yes($v, 'ISCANCELLED') || $this->yes($v, 'ISOPTIONAL') || strcasecmp((string) $v['ACTION'], 'Delete') === 0) {
+            $this->skipNotes[] = "{$tallyType} {$number}: cancelled or optional in Tally, not imported.";
+
             return false;
         }
-        $tallyType = trim((string) ($v->VOUCHERTYPENAME ?: $v['VCHTYPE']));
         $type = self::TYPE_FROM_TALLY[mb_strtolower($tallyType)] ?? $this->guessType($tallyType);
-        $number = mb_substr(trim((string) $v->VOUCHERNUMBER), 0, 40);
-        if ($number !== '' && Voucher::where('type', $type)->where('number', $number)->exists()) {
-            return false; // already imported
+        $guid = trim((string) ($v->GUID ?: $v['REMOTEID']));
+        if ($guid !== '' && Voucher::where('meta->guid', $guid)->exists()) {
+            return false; // same Tally voucher imported before (e.g. from another export)
         }
         $date = $this->date((string) $v->DATE) ?? throw new \RuntimeException('Missing date');
+        if ($guid === '' && $number !== '' && Voucher::where('type', $type)->where('number', $number)->where('date', $date)->exists()) {
+            return false; // no Tally id in the file: same type, number and date means imported before
+        }
+        $partyNameRaw = trim((string) $v->PARTYLEDGERNAME);
+        $this->ctx = ['type' => $type, 'party' => mb_strtolower($partyNameRaw)];
+        if (! $v->xpath('ALLLEDGERENTRIES.LIST') && ! $v->xpath('LEDGERENTRIES.LIST') && ! $v->xpath('.//ACCOUNTINGALLOCATIONS.LIST')) {
+            $this->skipNotes[] = "{$tallyType} {$number}: only moves stock (no accounts), not imported. Adjust stock in Items if needed.";
+
+            return false;
+        }
+        if ($number !== '' && Voucher::where('type', $type)->where('number', $number)->exists()) {
+            // Tally allows the same number twice (e.g. a Stock Journal 1 and a Journal 1): keep both, mark the second
+            $base = $number;
+            for ($i = 2; Voucher::where('type', $type)->where('number', $number)->exists(); $i++) {
+                $number = mb_substr($base, 0, 34).'-'.$i;
+            }
+        }
 
         // ledger entries (both list names are used by Tally depending on voucher mode)
         $entries = [];
@@ -423,7 +464,7 @@ class TallyService
             'subtotal' => $taxable,
             ...array_map(fn ($a) => round($a, 2), $tax),
             'total' => round($partyAmount ?: array_sum(array_column($entries, 'debit')), 2),
-            'meta' => ['source' => 'tally', 'tally_type' => $tallyType, 'guid' => (string) $v->GUID ?: null],
+            'meta' => ['source' => 'tally', 'tally_type' => $tallyType, 'guid' => $guid ?: null],
         ], $lines, array_values($entries));
 
         return true;
@@ -432,7 +473,7 @@ class TallyService
     /** Adds one Tally ledger line; returns our ledger id. */
     private function addEntry(array &$entries, array &$tax, array &$lineLedgers, string $ledgerName, float $amount, bool $trackLineLedgers = true): int
     {
-        $ledger = $this->ledgers[mb_strtolower(trim($ledgerName))] ?? throw new \RuntimeException("Unknown ledger \"{$ledgerName}\". Import masters first.");
+        $ledger = $this->ledgers[mb_strtolower(trim($ledgerName))] ?? $this->autoLedger(trim($ledgerName), $amount < 0, ! $trackLineLedgers);
         $key = $ledger->id;
         $entries[$key] ??= ['ledger_id' => $ledger->id, 'debit' => 0.0, 'credit' => 0.0];
         $amount < 0 ? $entries[$key]['debit'] += -$amount : $entries[$key]['credit'] += $amount;
@@ -446,6 +487,55 @@ class TallyService
         }
 
         return $ledger->id;
+    }
+
+    /**
+     * A voucher names a ledger we do not have (Day Book exports carry no masters). Create it in the most
+     * likely group from its name and how it is used, and list it so the user can check the group later.
+     */
+    private function autoLedger(string $name, bool $debit, bool $inItemLine): Ledger
+    {
+        if ($name === '') {
+            throw new \RuntimeException('A ledger line has no ledger name.');
+        }
+        $n = mb_strtolower($name);
+        $type = $this->ctx['type'] ?? 'journal';
+        $salesSide = in_array($type, ['sales', 'credit_note'], true);
+        $isParty = $n === ($this->ctx['party'] ?? null);
+        $has = fn (string $re) => (bool) preg_match($re, $n);
+
+        $code = match (true) {
+            $has('/\b([csiu]gst|igst|cgst|sgst|utgst|gst|cess|tds|tcs)\b/') => 'duties_taxes',
+            $has('/^cash\b|cash[- ]in[- ]hand|petty cash/') => 'cash_in_hand',
+            $has('/credit card|\bod\b|overdraft|\bcc a\/?c/') => 'bank_od',
+            $has('/interest/') => $debit ? 'indirect_expenses' : 'indirect_incomes',
+            $has('/debit card/') => 'bank_accounts',
+            $has('/bank|\b(hdfc|icici|sbi|axis|kotak|canara|pnb|idfc|indusind|federal|rbl|bob)\b/') && ! $has('/charge|interest|commission|fee|loan/') => 'bank_accounts',
+            $inItemLine || ($salesSide && ! $isParty && ! $debit && in_array($type, ['sales'], true)) => $salesSide ? 'sales_accounts' : 'purchase_accounts',
+            $has('/^sales?\b|sales a\/?c|sales account/') => 'sales_accounts',
+            $has('/^purchases?\b|purchase a\/?c|purchase account/') => 'purchase_accounts',
+            $has('/round/') => 'indirect_expenses',
+            $has('/capital|drawing/') => 'capital',
+            $has('/loan/') => 'unsecured_loans',
+            $isParty => in_array($type, ['sales', 'receipt', 'credit_note'], true) ? 'sundry_debtors' : 'sundry_creditors',
+            $has('/income|received|interest on|discount recei|commission recei/') => 'indirect_incomes',
+            $has('/expense|\bexp\b|charges?\b|salary|salaries|wages|rent|fees|hotel|travel|conveyance|misc|software|subscri|internet|telephone|mobile bill|electric|fuel|petrol|repair|advert|marketing|printing|stationery|courier|postage|food|staff|office|insurance|audit|legal|professional|commission|donation|youtube|google|facebook|domain|hosting/') => 'indirect_expenses',
+            $type === 'payment' && $debit => 'sundry_creditors',
+            $type === 'receipt' && ! $debit => 'sundry_debtors',
+            default => 'suspense',
+        };
+        $group = AccountGroup::where('system_code', $code)->first() ?? $this->groups['suspense a/c'];
+        $ledgerType = $this->typeForGroup($group);
+        $ledger = Ledger::create([
+            'name' => mb_substr($name, 0, 150), 'group_id' => $group->id, 'type' => $ledgerType, 'opening_balance' => 0,
+            'tax_head' => $ledgerType === 'tax' ? $this->taxHead($name) : null,
+            'tax_side' => $ledgerType === 'tax' ? ($salesSide ? 'output' : 'input') : null,
+            'code' => self::AUTO_CODE,
+        ]);
+        $this->ledgers[$n] = $ledger;
+        $this->autoCreated[] = "{$ledger->name} ({$group->name})";
+
+        return $ledger;
     }
 
     private function guessType(string $name): string

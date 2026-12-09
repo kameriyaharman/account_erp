@@ -35,13 +35,19 @@ export default function DataTools() {
         <ol className="mb-4 list-decimal space-y-1 pl-5 text-sm text-slate-600">
           <li>In Tally open <b>Display More Reports → Day Book</b> (for entries) or <b>List of Accounts</b> (for masters).</li>
           <li>Press <b>Alt+E</b> (Export), choose format <b>XML (Data Interchange)</b>, and export.</li>
-          <li>Upload the masters file first, then the Day Book file. Uploading twice never creates duplicates.</li>
+          <li>Best: export <b>Masters + Transactions together</b>. A Day Book file alone also works: accounts it names are created for you, and you can check their group after.</li>
+          <li>Uploading the same file twice never creates duplicates. Files up to 50 MB.</li>
         </ol>
         <input ref={fileRef} type="file" accept=".xml,.txt" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
         <Button size="lg" loading={busy} onClick={() => fileRef.current?.click()}><Upload className="size-4" /> Upload Tally XML</Button>
         {result && (
           <div className="mt-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-            Imported {result.ledgers} accounts, {result.groups} groups, {result.items} items, {result.units} units and {result.vouchers} entries{result.skipped ? ` (${result.skipped} skipped: cancelled or already imported)` : ''}.
+            Imported {result.ledgers} accounts, {result.groups} groups, {result.items} items, {result.units} units and {result.vouchers} entries{result.skipped ? ` (${result.skipped} skipped: cancelled, stock-only or already imported)` : ''}.
+            {result.notes?.length > 0 && <ul className="mt-2 list-disc pl-5 text-slate-600">{result.notes.map((n: string, i: number) => <li key={i}>{n}</li>)}</ul>}
+            {result.auto_ledgers?.length > 0 && (
+              <details className="mt-2 text-slate-700"><summary className="cursor-pointer font-medium">{result.auto_ledgers.length} accounts were created from the entries. Check their group in Accounts.</summary>
+                <ul className="mt-1 columns-1 list-disc pl-5 md:columns-2">{result.auto_ledgers.map((n: string, i: number) => <li key={i}>{n}</li>)}</ul></details>
+            )}
             {result.errors.length > 0 && (
               <div className="mt-2 text-amber-800"><p className="font-medium">{result.errors.length} could not be imported:</p><ul className="list-disc pl-5">{result.errors.map((e: string, i: number) => <li key={i}>{e}</li>)}</ul></div>
             )}

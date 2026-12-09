@@ -54,6 +54,35 @@ class TallyTest extends TestCase
         $this->assertSame(0, $again['vouchers']);
     }
 
+    public function test_day_book_without_masters_creates_ledgers_and_keeps_same_numbers(): void
+    {
+        $h = $this->company('daybook@example.com');
+        $v = fn (string $guid, string $type, string $no, array $lines, string $party = '') => '<TALLYMESSAGE><VOUCHER VCHTYPE="'.$type.'" ACTION="Create"><GUID>'.$guid.'</GUID><DATE>20260405</DATE><VOUCHERTYPENAME>'.$type.'</VOUCHERTYPENAME><VOUCHERNUMBER>'.$no.'</VOUCHERNUMBER><PARTYLEDGERNAME>'.$party.'</PARTYLEDGERNAME>'
+            .implode('', array_map(fn ($l) => '<ALLLEDGERENTRIES.LIST><LEDGERNAME>'.$l[0].'</LEDGERNAME><AMOUNT>'.$l[1].'</AMOUNT></ALLLEDGERENTRIES.LIST>', $lines)).'</VOUCHER></TALLYMESSAGE>';
+        $xml = '<ENVELOPE><BODY><IMPORTDATA><REQUESTDATA>'
+            .$v('g1', 'Receipt', '1', [['Asha Traders', '5000.00'], ['Union Bank', '-5000.00']], 'Asha Traders')
+            .$v('g2', 'Payment', '1', [['Bank Charges', '-118.00'], ['Union Bank', '118.00']])
+            .$v('g3', 'Journal', '1', [['Office Rent', '-2000.00'], ['Mr Landlord', '2000.00']])
+            .$v('g4', 'Journal', '1', [['Office Rent', '-100.00'], ['Mr Landlord', '100.00']])
+            .'</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>';
+        // Tally writes UTF-16 with a byte-order mark
+        $res = $this->upload($h, "\xFF\xFE".mb_convert_encoding($xml, 'UTF-16LE', 'UTF-8'))->assertOk()->json();
+
+        $this->assertSame([], $res['errors']);
+        $this->assertSame(4, $res['vouchers']);
+        $this->assertContains('Union Bank (Bank Accounts)', $res['auto_ledgers']);
+        $this->assertContains('Asha Traders (Sundry Debtors)', $res['auto_ledgers']);
+        $this->assertContains('Bank Charges (Indirect Expenses)', $res['auto_ledgers']);
+        $journals = collect($this->withHeaders($h)->getJson('/api/v1/vouchers?type=journal')->json('data'))->pluck('number')->sort()->values()->all();
+        $this->assertSame(['1', '1-2'], $journals);
+
+        // the same vouchers again: nothing new
+        $again = $this->upload($h, $xml)->json();
+        $this->assertSame(0, $again['vouchers']);
+        $tb = $this->withHeaders($h)->getJson('/api/v1/reports/trial-balance?to=2027-03-31')->json();
+        $this->assertEquals(0, $tb['difference']);
+    }
+
     public function test_export_then_import_round_trip(): void
     {
         $a = $this->company('a@example.com');
