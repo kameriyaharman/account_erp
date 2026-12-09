@@ -261,6 +261,9 @@ export function TrialBalance() {
   )
 }
 
+/** Short voucher type names as Tally shows them in a ledger. */
+const VCH_TYPE: Record<string, string> = { sales: 'Sales', purchase: 'Purchase', receipt: 'Receipt', payment: 'Payment', contra: 'Contra', journal: 'Journal', credit_note: 'Credit Note', debit_note: 'Debit Note', stock_journal: 'Stock Journal' }
+
 export function LedgerReport() {
   const { id } = useParams()
   const { from, to, bar } = usePeriod()
@@ -280,10 +283,10 @@ export function LedgerReport() {
             <Card className="p-3"><p className="text-xs text-slate-500">Credit{inout ? ' (money out)' : ''}</p><p className="font-semibold num">{money(data.total_credit)}</p></Card>
             <Card className="p-3"><p className="text-xs text-slate-500">Closing</p><p className="font-semibold num">{drcr(data.closing)}</p></Card>
           </div>
-          <Table head={<tr><th className="px-4 py-2">Date</th><th>Particulars</th><th>Entry</th><th className="text-right">Debit{inout ? ' (in)' : ''}</th><th className="text-right">Credit{inout ? ' (out)' : ''}</th><th className="px-4 text-right">Balance</th></tr>}>
+          <Table head={<tr><th className="px-4 py-2">Date</th><th>Particulars</th><th>Vch type</th><th>Vch no.</th><th className="text-right">Debit{inout ? ' (in)' : ''}</th><th className="text-right">Credit{inout ? ' (out)' : ''}</th><th className="px-4 text-right">Balance</th></tr>}>
             {data.rows.map((r: any, i: number) => (
               <tr key={i} className="border-b border-slate-50 hover:bg-slate-50">
-                <td className="px-4 py-2">{date(r.date)}</td><td>{r.particulars}</td>
+                <td className="px-4 py-2">{date(r.date)}</td><td>{r.particulars}</td><td className="text-slate-600">{VCH_TYPE[r.type] ?? VOUCHER_LABEL[r.type]}</td>
                 <td><Link to={`/${voucherPath(r.type)}/${r.voucher_id}`} className="text-brand-700">{r.number}</Link></td>
                 <td className="text-right num">{r.debit ? money(r.debit) : ''}</td><td className="text-right num">{r.credit ? money(r.credit) : ''}</td><td className="px-4 text-right num">{drcr(r.balance)}</td>
               </tr>
