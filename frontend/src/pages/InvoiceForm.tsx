@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, MapPin, Minus, Plus, Trash2, Truck } from 'lucide-react'
 import { ApiError, api, post, put } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useItems, useLedgers, useStates, type Item } from '../lib/hooks'
-import { money, rupees, today } from '../lib/format'
+import { money, rupees, today, VOUCHER_LABEL } from '../lib/format'
 import { Button, Card, ErrorBox, Field, Input, PageHeader, Select, Spinner } from '../components/ui'
 import { Picker } from '../components/Picker'
 import { QuickParty } from './Parties'
@@ -19,13 +19,18 @@ const CONFIG: Record<string, { title: string; party: string; partyKind: 'custome
   purchase: { title: 'Purchase bill', party: 'Supplier', partyKind: 'supplier', base: '/purchases', priceField: 'purchase_price' },
   credit_note: { title: 'Sales return (credit note)', party: 'Customer', partyKind: 'customer', base: '/sales-returns', priceField: 'sale_price' },
   debit_note: { title: 'Purchase return (debit note)', party: 'Supplier', partyKind: 'supplier', base: '/purchase-returns', priceField: 'purchase_price' },
+  quotation: { title: 'Quotation', party: 'Customer', partyKind: 'customer', base: '/quotations', priceField: 'sale_price' },
+  proforma: { title: 'Proforma invoice', party: 'Customer', partyKind: 'customer', base: '/proforma-invoices', priceField: 'sale_price' },
+  sales_order: { title: 'Sales order', party: 'Customer', partyKind: 'customer', base: '/sales-orders', priceField: 'sale_price' },
+  delivery_challan: { title: 'Delivery challan', party: 'Customer', partyKind: 'customer', base: '/delivery-challans', priceField: 'sale_price' },
+  purchase_order: { title: 'Purchase order', party: 'Supplier', partyKind: 'supplier', base: '/purchase-orders', priceField: 'purchase_price' },
 }
 
 type Charge = { key: number; name: string; amount: string; minus: boolean; gst: string }
 type Ship = { name: string; address: string; city: string; state_code: string; pincode: string; gstin: string }
-type EDoc = { irn: string; ack_no: string; ack_date: string; signed_qr: string; ewb_no: string; ewb_date: string; vehicle_no: string; transporter: string; distance_km: string }
+type EDoc = { irn: string; ack_no: string; ack_date: string; signed_qr: string; ewb_no: string; ewb_date: string; vehicle_no: string; transporter: string; transporter_id: string; distance_km: string }
 const noShip: Ship = { name: '', address: '', city: '', state_code: '', pincode: '', gstin: '' }
-const noEDoc: EDoc = { irn: '', ack_no: '', ack_date: '', signed_qr: '', ewb_no: '', ewb_date: '', vehicle_no: '', transporter: '', distance_km: '' }
+const noEDoc: EDoc = { irn: '', ack_no: '', ack_date: '', signed_qr: '', ewb_no: '', ewb_date: '', vehicle_no: '', transporter: '', transporter_id: '', distance_km: '' }
 const noNulls = (o: Record<string, any>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v ?? '']))
 const CHARGE_NAMES = ['Freight', 'Packing', 'Loading', 'Insurance', 'Transport', 'Other charges']
 
@@ -43,6 +48,9 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const { data: items = [] } = useItems()
   const { data: states = [] } = useStates()
   const existing = useQuery({ queryKey: ['voucher', id], queryFn: () => api(`/vouchers/${id}`), enabled: !!id })
+  const [params] = useSearchParams()
+  const fromId = !id ? params.get('from') : null
+  const source = useQuery({ queryKey: ['voucher', fromId], queryFn: () => api(`/vouchers/${fromId}`), enabled: !!fromId })
 
   const [partyId, setPartyId] = useState<number | null>(null)
   const [vDate, setVDate] = useState(today())
@@ -72,19 +80,25 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const mySeries = (allSeries.data ?? []).filter((x) => x.voucher_type === type)
 
   useEffect(() => {
-    const v = existing.data
+    const copy = !existing.data
+    const v = existing.data ?? source.data
     if (!v) return
-    setPartyId(v.party_ledger_id); setVDate(v.date); setPos(v.place_of_supply ?? ''); setRefNo(v.reference_no ?? ''); setRefDate(v.reference_date ?? ''); setNarration(v.narration ?? '')
-    setNumber(v.number ?? '')
-    const m = v.meta ?? {}
-    setMeta(m)
+    setPartyId(v.party_ledger_id); setPos(v.place_of_supply ?? ''); setNarration(v.narration ?? '')
+    if (copy) {
+      // made from a quotation / order: same lines and party, new number and today's date, source no. as reference
+      setRefNo(v.number ?? ''); setRefDate(v.date ?? '')
+    } else {
+      setVDate(v.date); setRefNo(v.reference_no ?? ''); setRefDate(v.reference_date ?? ''); setNumber(v.number ?? '')
+    }
+    const { converted_to: _c, source: _s, einvoice: _e, ...m } = v.meta ?? {}
+    setMeta(copy ? { ship_to: m.ship_to } : (v.meta ?? {}))
     setShowBal(!!m.show_balance)
     if (m.tds) { setTdsOn(true); setTdsAmt(String(m.tds.amount)); if (m.tds.section) setTdsSection(m.tds.section) }
     if (m.ship_to) { setShipOn(true); setShip({ ...noShip, ...noNulls(m.ship_to) }) }
     if (m.einvoice || m.eway) { setEdocOn(true); setEdoc({ ...noEDoc, ...noNulls(m.einvoice ?? {}), ...noNulls(m.eway ?? {}) }) }
     setCharges(v.items.filter((i: any) => i.line_kind === 'charge').map((i: any) => ({ key: seq++, name: i.description, amount: String(Math.abs(Number(i.rate))), minus: Number(i.rate) < 0, gst: i.tax_category === 'taxable' ? String(Number(i.gst_rate)) : '' })))
     setLines(v.items.filter((i: any) => i.line_kind !== 'charge').map((i: any) => ({ key: seq++, item_id: i.item_id, description: i.description, hsn_sac: i.hsn_sac ?? '', qty: String(Number(i.qty)), unit: i.unit ?? '', rate: String(Number(i.rate)), discount_percent: Number(i.discount_percent) ? String(Number(i.discount_percent)) : '', gst_rate: String(Number(i.gst_rate)) })))
-  }, [existing.data])
+  }, [existing.data, source.data])
 
   const party = parties.find((p) => p.id === partyId)
   const placeOfSupply = pos || party?.state_code || company?.state_code || ''
@@ -133,6 +147,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     setBusy(true); setError(null)
     const body = {
       type, date: vDate, party_ledger_id: partyId, place_of_supply: pos || null, reference_no: refNo || null, reference_date: refDate || null, narration: narration || null,
+      source_id: fromId ? Number(fromId) : null,
       number: number.trim() || null, tds_amount: tdsOn && (type === 'sales' || type === 'purchase') ? Number(tdsAmt || 0) || null : null, tds_section: tdsOn ? tdsSection : null, series: !id && series ? series : null,
       charges: charges.filter((c) => Number(c.amount)).map((c) => ({ name: c.name, amount: Number(c.amount) * (c.minus ? -1 : 1), gst_rate: c.gst === '' ? null : Number(c.gst) })),
       meta: {
@@ -140,7 +155,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
         show_balance: type === 'sales' ? showBal : undefined,
         ship_to: shipOn && (ship.name || ship.address) ? ship : null,
         einvoice: edocOn && edoc.irn ? { irn: edoc.irn.trim(), ack_no: edoc.ack_no, ack_date: edoc.ack_date, signed_qr: edoc.signed_qr.trim() } : null,
-        eway: edocOn && edoc.ewb_no ? { ewb_no: edoc.ewb_no.trim(), ewb_date: edoc.ewb_date, vehicle_no: edoc.vehicle_no.toUpperCase(), transporter: edoc.transporter, distance_km: edoc.distance_km } : null,
+        eway: edocOn && (edoc.ewb_no || edoc.vehicle_no || edoc.distance_km) ? { ewb_no: edoc.ewb_no.trim(), ewb_date: edoc.ewb_date, vehicle_no: edoc.vehicle_no.toUpperCase(), transporter: edoc.transporter, transporter_id: edoc.transporter_id.toUpperCase(), distance_km: edoc.distance_km } : null,
       },
       items: lines.filter((l) => l.description || l.item_id).map((l) => ({
         item_id: l.item_id, description: l.description, hsn_sac: l.hsn_sac || null, qty: Number(l.qty), unit: l.unit || null,
@@ -164,12 +179,12 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  if (id && existing.isLoading) return <Spinner />
+  if ((id && existing.isLoading) || (fromId && source.isLoading)) return <Spinner />
   const itemOptions = items.map((i) => ({ id: i.id, label: i.name, sub: [i.hsn_sac && `HSN ${i.hsn_sac}`, `GST ${Number(i.gst_rate)}%`, `₹${money(i[cfg.priceField])}`].filter(Boolean).join(' · ') }))
 
   return (
     <div>
-      <PageHeader title={(id ? 'Edit ' : 'New ') + cfg.title.toLowerCase()} subtitle={id ? existing.data?.number : `No. ${number || nextNo.data?.number || '…'}`} back={cfg.base} />
+      <PageHeader title={(id ? 'Edit ' : 'New ') + cfg.title.toLowerCase()} subtitle={id ? existing.data?.number : `No. ${number || nextNo.data?.number || '…'}${source.data ? ` · from ${VOUCHER_LABEL[source.data.type].toLowerCase()} ${source.data.number}` : ''}`} back={cfg.base} />
       {noGst && (
         <div className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
           {salesSide ? `Your business is ${company?.gst_type === 'composition' ? 'under the composition scheme' : 'not registered for GST'}, so no GST is added. The bill prints as "Bill of Supply".` : `This supplier is ${pg === 'composition' ? 'under composition' : 'not registered for GST'}, so their bill has no GST.`}
@@ -200,10 +215,10 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             {states.map((s) => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}
           </Select>
         </Field>
-        {type !== 'sales' && (
+        {(type !== 'sales' || refNo) && (
           <>
-            <Field label={type === 'purchase' ? 'Supplier invoice no.' : 'Original invoice no.'}><Input value={refNo} onChange={(e) => setRefNo(e.target.value)} /></Field>
-            <Field label={type === 'purchase' ? 'Supplier invoice date' : 'Original invoice date'}><Input type="date" value={refDate} onChange={(e) => setRefDate(e.target.value)} /></Field>
+            <Field label={type === 'purchase' ? 'Supplier invoice no.' : type === 'credit_note' || type === 'debit_note' ? 'Original invoice no.' : "Reference no. (buyer's order / quotation)"}><Input value={refNo} onChange={(e) => setRefNo(e.target.value)} /></Field>
+            <Field label={type === 'purchase' ? 'Supplier invoice date' : type === 'credit_note' || type === 'debit_note' ? 'Original invoice date' : 'Reference date'}><Input type="date" value={refDate} onChange={(e) => setRefDate(e.target.value)} /></Field>
           </>
         )}
       </Card>
@@ -291,6 +306,8 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             <Field label="E-way bill date"><Input type="date" value={edoc.ewb_date} onChange={(e) => setEdoc({ ...edoc, ewb_date: e.target.value })} /></Field>
             <Field label="Vehicle no."><Input value={edoc.vehicle_no} onChange={(e) => setEdoc({ ...edoc, vehicle_no: e.target.value.toUpperCase() })} className="font-mono" placeholder="MH12AB1234" /></Field>
             <Field label="Transporter"><Input value={edoc.transporter} onChange={(e) => setEdoc({ ...edoc, transporter: e.target.value })} /></Field>
+            <Field label="Transporter ID (GSTIN)"><Input value={edoc.transporter_id} onChange={(e) => setEdoc({ ...edoc, transporter_id: e.target.value.toUpperCase() })} className="font-mono" maxLength={15} /></Field>
+            <Field label="Distance (km)" hint="Needed for the e-way bill"><Input value={edoc.distance_km} onChange={(e) => setEdoc({ ...edoc, distance_km: e.target.value.replace(/\D/g, '').slice(0, 4) })} inputMode="numeric" /></Field>
             <Field label="IRN (e-invoice)" className="md:col-span-2"><Input value={edoc.irn} onChange={(e) => setEdoc({ ...edoc, irn: e.target.value.trim() })} className="font-mono text-xs" placeholder="64-character IRN" /></Field>
             <Field label="Ack. no."><Input value={edoc.ack_no} onChange={(e) => setEdoc({ ...edoc, ack_no: e.target.value })} className="font-mono" /></Field>
             <Field label="Ack. date"><Input type="date" value={edoc.ack_date} onChange={(e) => setEdoc({ ...edoc, ack_date: e.target.value })} /></Field>

@@ -12,7 +12,7 @@ use Illuminate\Validation\Rule;
 /** Bill number series: prefix, starting number and extra series (e.g. "Retail", "Export"). */
 class SeriesController extends Controller
 {
-    private const TYPES = ['sales', 'purchase', 'credit_note', 'debit_note', 'receipt', 'payment', 'contra', 'journal'];
+    private const TYPES = ['sales', 'purchase', 'credit_note', 'debit_note', 'receipt', 'payment', 'contra', 'journal', 'quotation', 'proforma', 'sales_order', 'delivery_challan', 'purchase_order'];
 
     public function __construct(private VoucherService $vouchers) {}
 

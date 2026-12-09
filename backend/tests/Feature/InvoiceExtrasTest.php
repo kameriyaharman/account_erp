@@ -107,7 +107,7 @@ class InvoiceExtrasTest extends TestCase
         // change the number of a saved bill
         $this->api('PUT', "vouchers/{$v['id']}", ['date' => $v['date'], 'number' => 'SB-SPECIAL', 'party_ledger_id' => $p,
             'items' => [['description' => 'Bottle', 'qty' => 1, 'rate' => 500, 'gst_rate' => 18]]])->assertOk()->assertJsonPath('number', 'SB-SPECIAL');
-        $this->assertCount(9, $this->api('GET', 'series')->assertOk()->json()); // Main for 8 types + Retail
+        $this->assertCount(14, $this->api('GET', 'series')->assertOk()->json()); // Main for 13 types + Retail
     }
 
     public function test_shared_invoice_link_opens_without_login(): void
@@ -155,5 +155,67 @@ class InvoiceExtrasTest extends TestCase
         $this->assertEquals(2360, $st['closing']);
         $this->assertStringStartsWith('/share/', $st['rows'][0]['share_path']);
         $this->getJson("/api/v1/public/ledger/{$id}/bad000000000000000000000")->assertNotFound();
+    }
+
+    public function test_quotation_and_orders_do_not_touch_books_and_convert_to_invoice(): void
+    {
+        $party = $this->party();
+        $q = $this->api('POST', 'vouchers', ['type' => 'quotation', 'date' => now()->toDateString(), 'party_ledger_id' => $party,
+            'items' => [['description' => 'Bottle', 'qty' => 2, 'rate' => 500, 'gst_rate' => 18]]])->assertCreated()->json();
+        $this->assertSame('open', $q['status']);
+        $this->assertStringStartsWith('QT/', $q['number']);
+        $this->assertEquals(1180, $q['total']);
+        $this->assertCount(0, $q['entries']);
+        $this->api('POST', 'vouchers', ['type' => 'purchase_order', 'date' => now()->toDateString(), 'party_ledger_id' => $party,
+            'items' => [['description' => 'Cap', 'qty' => 1, 'rate' => 100]]])->assertCreated();
+
+        $this->assertEquals(0, $this->api('GET', "reports/ledger/{$party}")->json('closing'));
+        $this->assertCount(0, $this->api('GET', 'vouchers')->json('data'), 'Quotations stay out of the normal lists');
+        $this->assertCount(0, $this->api('GET', 'reports/day-book')->json());
+        $this->assertCount(1, $this->api('GET', 'vouchers?type=quotation')->json('data'));
+        $this->assertSame(['proforma', 'sales_order', 'sales'], $this->api('GET', "vouchers/{$q['id']}")->json('print.converts_to'));
+
+        $inv = $this->sale($party, ['source_id' => $q['id']])->assertCreated()->json();
+        $this->assertSame($q['number'], $inv['meta']['source']['number']);
+        $q2 = $this->api('GET', "vouchers/{$q['id']}")->json();
+        $this->assertSame('converted', $q2['status']);
+        $this->assertSame($inv['number'], $q2['meta']['converted_to']['number']);
+        $this->assertEquals(1180, $this->api('GET', "reports/ledger/{$party}")->json('closing'));
+    }
+
+    public function test_einvoice_json_lists_missing_details_then_imports_portal_result(): void
+    {
+        $party = $this->party(['address' => '12 MG Road', 'city' => 'Pune', 'pincode' => '411001', 'state_code' => '27']);
+        $v = $this->api('POST', 'vouchers', ['type' => 'sales', 'date' => '2026-12-08', 'party_ledger_id' => $party,
+            'items' => [['description' => 'Quick lime', 'hsn_sac' => '25221000', 'unit' => 'MTS', 'qty' => 2, 'rate' => 500, 'gst_rate' => 5]]])->assertCreated()->json();
+
+        $r = $this->api('GET', "vouchers/{$v['id']}/einvoice-json")->assertOk()->json();
+        $this->assertContains('Add your 6-digit PIN code in Settings.', $r['problems']);
+        $j = $r['json'];
+        $this->assertSame('1.1', $j['Version']);
+        $this->assertSame('INV', $j['DocDtls']['Typ']);
+        $this->assertSame('08/12/2026', $j['DocDtls']['Dt']);
+        $this->assertSame(411001, $j['BuyerDtls']['Pin']);
+        $this->assertSame('MTS', $j['ItemList'][0]['Unit']);
+        $this->assertEquals(1000, $j['ValDtls']['AssVal']);
+        $this->assertEquals(25, $j['ValDtls']['CgstVal']);
+        $this->assertEquals(1050, $j['ValDtls']['TotInvVal']);
+        $this->assertStringStartsWith('einvoice-', $r['file_name']);
+
+        $irn = str_repeat('ab12', 16);
+        $payload = rtrim(strtr(base64_encode(json_encode(['data' => json_encode(['Irn' => $irn, 'AckNo' => 172621869013026, 'AckDt' => '2026-12-08 19:19:00'])])), '+/', '-_'), '=');
+        $qr = "eyJhbGciOiJSUzI1NiJ9.{$payload}.c2ln";
+        $res = $this->api('POST', "vouchers/{$v['id']}/einvoice-result", ['text' => $qr])->assertOk()->json();
+        $this->assertSame(['einvoice'], $res['found']);
+        $meta = $this->api('GET', "vouchers/{$v['id']}")->json('meta');
+        $this->assertSame($irn, $meta['einvoice']['irn']);
+        $this->assertSame('172621869013026', $meta['einvoice']['ack_no']);
+        $this->assertSame('2026-12-08', $meta['einvoice']['ack_date']);
+        $this->assertSame($qr, $meta['einvoice']['signed_qr']);
+
+        $this->api('POST', "vouchers/{$v['id']}/einvoice-result", ['text' => json_encode(['EwbNo' => 731697186990, 'EwbDt' => '2026-12-08 19:19:00'])])->assertOk();
+        $this->assertSame('731697186990', $this->api('GET', "vouchers/{$v['id']}")->json('meta.eway.ewb_no'));
+        $this->api('POST', "vouchers/{$v['id']}/einvoice-result", ['text' => 'hello'])->assertUnprocessable();
+        $this->assertNotEmpty($this->api('GET', "vouchers/{$v['id']}/einvoice-json?kind=eway")->json('json.billLists'));
     }
 }

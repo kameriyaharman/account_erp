@@ -17,7 +17,9 @@ type Print = {
   company?: Company
 }
 
-const TITLE: Record<string, string> = { sales: 'Tax Invoice', purchase: 'Purchase Bill', credit_note: 'Credit Note', debit_note: 'Debit Note' }
+const TITLE: Record<string, string> = { sales: 'Tax Invoice', purchase: 'Purchase Bill', credit_note: 'Credit Note', debit_note: 'Debit Note',
+  quotation: 'Quotation', proforma: 'Proforma Invoice', sales_order: 'Sales Order', purchase_order: 'Purchase Order', delivery_challan: 'Delivery Challan' }
+const DOC_NO: Record<string, string> = { quotation: 'Quotation no.', proforma: 'Proforma no.', sales_order: 'Order no.', purchase_order: 'PO no.', delivery_challan: 'Challan no.' }
 const addr = (...p: (string | null | undefined)[]) => p.filter(Boolean).join(', ')
 const n = (v: unknown) => Number(v ?? 0)
 
@@ -33,7 +35,7 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
   const p: Print = v.print ?? {}
   const company = (p.company ?? own) as Company | null
   const igst = n(v.igst) > 0
-  const sales = v.type === 'sales' || v.type === 'credit_note'
+  const sales = v.type !== 'purchase' && v.type !== 'debit_note' && v.type !== 'purchase_order'
   const title = p.title ?? (v.type === 'sales' && !company?.gstin ? 'Bill of Supply' : TITLE[v.type] ?? VOUCHER_LABEL[v.type])
   const party = v.party ?? {}
   const goods = v.items.filter((i: any) => i.line_kind !== 'charge')
@@ -49,10 +51,10 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
   const einv = v.meta?.einvoice
   const eway = v.meta?.eway
   const theme = THEMES[(p.theme as keyof typeof THEMES) ?? 'navy'] ?? THEMES.navy
-  const noLabel = v.type === 'credit_note' ? 'Credit note no.' : v.type === 'debit_note' ? 'Debit note no.' : sales ? 'Invoice no.' : 'Our ref. no.'
+  const noLabel = DOC_NO[v.type] ?? (v.type === 'credit_note' ? 'Credit note no.' : v.type === 'debit_note' ? 'Debit note no.' : sales ? 'Invoice no.' : 'Our ref. no.')
   const third: [string, string] = v.type === 'purchase' ? ['Supplier bill no.', v.reference_no || '—']
     : v.type === 'credit_note' || v.type === 'debit_note' ? ['Against invoice', [v.reference_no, v.reference_date && date(v.reference_date)].filter(Boolean).join(' · ') || '—']
-    : v.due_date ? ['Due date', date(v.due_date)] : ['Reference', v.reference_no || '—']
+    : v.due_date && !DOC_NO[v.type] ? ['Due date', date(v.due_date)] : v.due_date && (v.type === 'quotation' || v.type === 'proforma') ? ['Valid till', date(v.due_date)] : ['Reference', v.reference_no || '—']
 
   return (
     <div style={themeVars(p.theme)} className={`print-area relative mx-auto max-w-[860px] print:max-w-none overflow-hidden rounded-2xl bg-white text-[13px] text-slate-700 shadow-lift ring-1 ring-slate-200/70 ${p.layout === 'classic' ? 'inv-classic' : ''}`}>

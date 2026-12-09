@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { ArrowLeftRight, BarChart3, BookOpen, Building2, Landmark, ChevronDown, FileText, Home, LogOut, Menu, Package, Plus, Receipt, Search, Settings, ShoppingCart, Users, Wallet, X } from 'lucide-react'
+import { ArrowLeftRight, BarChart3, BookOpen, Building2, Landmark, ChevronDown, FileText, Home, LogOut, Menu, Package, Plus, Receipt, Search, Settings, ShoppingCart, Users, Wallet, X, ClipboardList } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { Wordmark } from './Logo'
 import { cx } from './ui'
@@ -8,6 +8,7 @@ import { cx } from './ui'
 const NAV: { to: string; label: string; icon: typeof Home; end?: boolean }[] = [
   { to: '/', label: 'Home', icon: Home, end: true },
   { to: '/sales', label: 'Sales', icon: FileText },
+  { to: '/quotations', label: 'Quotation / PI / Orders', icon: ClipboardList },
   { to: '/purchases', label: 'Purchases', icon: ShoppingCart },
   { to: '/money', label: 'Payment / Receipt', icon: Wallet },
   { to: '/bank', label: 'Bank statement', icon: Landmark },
@@ -35,6 +36,11 @@ export const QUICK = [
   { to: '/money/new?type=payment', label: 'Money paid / expense', key: 'y' },
   { to: '/money/new?type=contra', label: 'Bank / cash transfer', key: 'c' },
   { to: '/journal/new', label: 'Journal entry', key: 'j' },
+  { to: '/quotations/new', label: 'New quotation', key: 'q' },
+  { to: '/proforma-invoices/new', label: 'New proforma invoice (PI)', key: '' },
+  { to: '/sales-orders/new', label: 'New sales order', key: '' },
+  { to: '/delivery-challans/new', label: 'New delivery challan', key: '' },
+  { to: '/purchase-orders/new', label: 'New purchase order', key: '' },
   { to: '/sales-returns/new', label: 'Sales return (credit note)', key: '' },
   { to: '/purchase-returns/new', label: 'Purchase return (debit note)', key: '' },
   { to: '/parties/new', label: 'Add customer / supplier', key: '' },

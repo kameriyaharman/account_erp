@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Ledger;
 use App\Models\Voucher;
+use App\Services\EInvoiceJson;
 use App\Services\VoucherService;
 use App\Support\AmountInWords;
 use App\Support\CurrentCompany;
@@ -12,6 +13,7 @@ use App\Support\IndianStates;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class VoucherController extends Controller
 {
@@ -22,7 +24,7 @@ class VoucherController extends Controller
         $this->ensureCan($request, 'vouchers.view');
 
         $page = Voucher::with('party:id,name', 'entries.ledger:id,name')
-            ->when($request->type, fn ($q, $t) => $q->whereIn('type', explode(',', $t)))
+            ->when($request->type, fn ($q, $t) => $q->whereIn('type', explode(',', $t)), fn ($q) => $q->whereNotIn('type', Voucher::DOC_TYPES))
             ->when($request->status, fn ($q, $s) => $q->where('status', $s))
             ->when($request->from, fn ($q, $d) => $q->where('date', '>=', $d))
             ->when($request->to, fn ($q, $d) => $q->where('date', '<=', $d))
@@ -79,7 +81,8 @@ class VoucherController extends Controller
             'theme' => $settings['invoice_theme'] ?? 'navy',
             'layout' => $settings['invoice_layout'] ?? 'modern',
             'signature' => $settings['signature'] ?? null,
-            'share_path' => $voucher->isInvoice() || in_array($voucher->type, ['receipt', 'payment'], true) ? PublicInvoiceController::path($voucher) : null,
+            'converts_to' => Voucher::CONVERTS_TO[$voucher->type] ?? [],
+            'share_path' => $voucher->isInvoice() || $voucher->isDocument() || in_array($voucher->type, ['receipt', 'payment'], true) ? PublicInvoiceController::path($voucher) : null,
             'company' => $company->only(['name', 'legal_name', 'gstin', 'gst_type', 'pan', 'state_code', 'address', 'city', 'pincode', 'phone', 'email']) + ['state_name' => IndianStates::name($company->state_code)],
         ];
     }
@@ -135,6 +138,36 @@ class VoucherController extends Controller
         return $this->service->cancel($voucher, $reason);
     }
 
+    /** JSON for the free portal route: e-invoice (NIC schema 1.1) or e-way bill bulk upload. */
+    public function einvoiceJson(Request $request, Voucher $voucher, EInvoiceJson $builder)
+    {
+        $this->ensureCan($request, 'vouchers.view');
+        $kind = $request->validate(['kind' => 'nullable|in:einvoice,eway'])['kind'] ?? 'einvoice';
+        $company = app(CurrentCompany::class)->require();
+        $out = $kind === 'eway' ? $builder->ewayBill($company, $voucher) : $builder->einvoice($company, $voucher);
+        $safe = preg_replace('/[^A-Za-z0-9_-]+/', '-', $voucher->number);
+
+        return [...$out, 'file_name' => ($kind === 'eway' ? 'ewaybill-' : 'einvoice-').$safe.'.json'];
+    }
+
+    /** Saves the IRN, ack, signed QR and e-way bill no. that the portal gave back. */
+    public function einvoiceResult(Request $request, Voucher $voucher, EInvoiceJson $builder)
+    {
+        $this->ensureCan($request, 'vouchers.edit');
+        $text = $request->validate(['text' => 'required|string|max:200000'])['text'];
+        $got = $builder->readResult($text);
+        if (! $got) {
+            throw ValidationException::withMessages(['text' => 'Could not find an IRN or e-way bill no. in this. Paste the portal\'s JSON response or the signed QR code.']);
+        }
+        $meta = $voucher->meta ?? [];
+        foreach ($got as $k => $v) {
+            $meta[$k] = [...($meta[$k] ?? []), ...array_filter($v, fn ($x) => $x !== null && $x !== '')];
+        }
+        $voucher->update(['meta' => $meta]);
+
+        return ['found' => array_keys($got), 'meta' => $meta];
+    }
+
     public function preview(Request $request)
     {
         $this->ensureCan($request, 'vouchers.view');
@@ -154,13 +187,14 @@ class VoucherController extends Controller
     {
         $companyId = app(CurrentCompany::class)->id();
         $ledgerExists = Rule::exists('ledgers', 'id')->where('company_id', $companyId);
-        $invoice = in_array($request->input('type'), Voucher::INVOICE_TYPES, true);
+        $invoice = Voucher::hasLines((string) $request->input('type'));
 
         return $request->validate([
             'type' => ['required', Rule::in(Voucher::TYPES)],
             'date' => 'required|date',
             'number' => 'nullable|string|max:40',
             'series' => 'nullable|string|max:30',
+            'source_id' => ['nullable', 'integer', Rule::exists('vouchers', 'id')->where('company_id', $companyId)],
             'tds_amount' => 'nullable|numeric|min:0',
             'tds_section' => 'nullable|string|max:10',
             'charges' => 'nullable|array|max:10',

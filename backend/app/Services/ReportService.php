@@ -87,7 +87,7 @@ class ReportService
     {
         $rows = Voucher::with('party:id,name', 'entries.ledger:id,name')
             ->whereBetween('date', [$from, $to])
-            ->when($type, fn ($q) => $q->where('type', $type))
+            ->when($type, fn ($q) => $q->where('type', $type), fn ($q) => $q->whereNotIn('type', Voucher::DOC_TYPES))
             ->orderBy('date')->orderBy('id')
             ->get(['id', 'type', 'number', 'date', 'party_ledger_id', 'party_name', 'narration', 'taxable_amount', 'cgst', 'sgst', 'igst', 'total', 'status']);
         Voucher::labelled($rows);
@@ -375,7 +375,7 @@ class ReportService
             'cash_bank' => $cashBank,
             'gst_payable_this_month' => round(max(array_sum($gst), 0), 2),
             'trend' => $trend,
-            'recent' => tap(Voucher::with('party:id,name', 'entries.ledger:id,name')->latest('id')->limit(8)->get(['id', 'type', 'number', 'date', 'party_ledger_id', 'party_name', 'total', 'status']), fn ($r) => Voucher::labelled($r)),
+            'recent' => tap(Voucher::with('party:id,name', 'entries.ledger:id,name')->whereNotIn('type', Voucher::DOC_TYPES)->latest('id')->limit(8)->get(['id', 'type', 'number', 'date', 'party_ledger_id', 'party_name', 'total', 'status']), fn ($r) => Voucher::labelled($r)),
             'low_stock' => $this->stockSummary($today)->where('low', true)->values()->take(5),
         ];
     }

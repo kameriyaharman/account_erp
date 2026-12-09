@@ -22,7 +22,19 @@ class Voucher extends Model
     /** Voucher types entered as plain debit/credit lines. */
     public const ENTRY_TYPES = ['receipt', 'payment', 'contra', 'journal'];
 
-    public const TYPES = [...self::INVOICE_TYPES, ...self::ENTRY_TYPES];
+    /** Documents with item lines that never touch the books: quotation, proforma, orders and delivery challan. */
+    public const DOC_TYPES = ['quotation', 'proforma', 'sales_order', 'purchase_order', 'delivery_challan'];
+
+    /** Which documents can become which (the next step in the deal). */
+    public const CONVERTS_TO = [
+        'quotation' => ['proforma', 'sales_order', 'sales'],
+        'proforma' => ['sales_order', 'sales'],
+        'sales_order' => ['delivery_challan', 'sales'],
+        'delivery_challan' => ['sales'],
+        'purchase_order' => ['purchase'],
+    ];
+
+    public const TYPES = [...self::INVOICE_TYPES, ...self::ENTRY_TYPES, ...self::DOC_TYPES];
 
     protected $fillable = [
         'company_id', 'type', 'number', 'series', 'date', 'party_ledger_id', 'party_name', 'party_gstin', 'place_of_supply',
@@ -55,6 +67,17 @@ class Voucher extends Model
     public function isInvoice(): bool
     {
         return in_array($this->type, self::INVOICE_TYPES, true);
+    }
+
+    public function isDocument(): bool
+    {
+        return in_array($this->type, self::DOC_TYPES, true);
+    }
+
+    /** Item-line vouchers: real invoices plus non-posting documents. */
+    public static function hasLines(string $type): bool
+    {
+        return in_array($type, self::INVOICE_TYPES, true) || in_array($type, self::DOC_TYPES, true);
     }
 
     public function party(): BelongsTo

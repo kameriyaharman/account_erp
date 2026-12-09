@@ -51,6 +51,8 @@ Route::prefix('v1')->group(function () {
             Route::get('vouchers/next-number', [VoucherController::class, 'nextNumber']);
             Route::post('vouchers/preview', [VoucherController::class, 'preview']);
             Route::post('vouchers/{voucher}/cancel', [VoucherController::class, 'cancel']);
+            Route::get('vouchers/{voucher}/einvoice-json', [VoucherController::class, 'einvoiceJson']);
+            Route::post('vouchers/{voucher}/einvoice-result', [VoucherController::class, 'einvoiceResult']);
             Route::apiResource('vouchers', VoucherController::class)->except('destroy');
 
             Route::prefix('reports')->group(function () {

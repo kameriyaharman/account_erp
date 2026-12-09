@@ -22,6 +22,11 @@ const INVOICE_ROUTES = [
   { path: 'purchases', type: 'purchase', title: 'Purchases', newLabel: 'New bill' },
   { path: 'sales-returns', type: 'credit_note', title: 'Sales returns', newLabel: 'New credit note' },
   { path: 'purchase-returns', type: 'debit_note', title: 'Purchase returns', newLabel: 'New debit note' },
+  { path: 'quotations', type: 'quotation', title: 'Quotations', newLabel: 'New quotation' },
+  { path: 'proforma-invoices', type: 'proforma', title: 'Proforma invoices', newLabel: 'New proforma' },
+  { path: 'sales-orders', type: 'sales_order', title: 'Sales orders', newLabel: 'New sales order' },
+  { path: 'delivery-challans', type: 'delivery_challan', title: 'Delivery challans', newLabel: 'New challan' },
+  { path: 'purchase-orders', type: 'purchase_order', title: 'Purchase orders', newLabel: 'New purchase order' },
 ] as const
 
 export default function App() {

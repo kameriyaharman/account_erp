@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileText, Link as LinkIcon, Pencil, Plus, Printer, Share2, Trash2, XCircle } from 'lucide-react'
+import { ArrowRight, FileCode2, FileText, Link as LinkIcon, Pencil, Plus, Printer, Share2, Trash2, Upload, XCircle } from 'lucide-react'
 import { ApiError, api, post, put } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useLedgers } from '../lib/hooks'
-import { date, money, rupees, today, VOUCHER_LABEL } from '../lib/format'
+import { date, DOC_TYPES, money, rupees, today, VOUCHER_LABEL, voucherPath } from '../lib/format'
 import { TDS_SECTIONS, tdsRate } from '../lib/tds'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, SearchInput, PageHeader, Select, Spinner } from '../components/ui'
 import { Picker } from '../components/Picker'
@@ -20,7 +20,12 @@ export function VoucherList({ types, title, base, newLabel }: { types: string; t
   const newTo = types.includes(',') ? `${base}/new?type=receipt` : `${base}/new`
   return (
     <div>
-      <PageHeader title={title} actions={<Link to={newTo}><Button><Plus className="size-4" /> {newLabel}</Button></Link>} />
+      <PageHeader title={title} subtitle={DOC_TYPES.includes(types) ? 'These do not change your books or stock. Turn them into a bill in one tap.' : undefined} actions={<Link to={newTo}><Button><Plus className="size-4" /> {newLabel}</Button></Link>} />
+      {DOC_TYPES.includes(types) && (
+        <div className="-mx-1 mb-4 flex gap-1.5 overflow-x-auto px-1 pb-1">
+          {DOC_TYPES.map((t) => <Link key={t} to={`/${voucherPath(t)}`} className={`whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-medium ring-1 ${t === types ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'}`}>{VOUCHER_LABEL[t]}</Link>)}
+        </div>
+      )}
       <SearchInput placeholder="Search by number, party or reference" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }} className="mb-4" />
       <Card>
         {isLoading ? <Spinner /> : data.data.length === 0 ? (
@@ -35,7 +40,7 @@ export function VoucherList({ types, title, base, newLabel }: { types: string; t
                     <td className="px-4 py-2.5">{date(v.date)}</td>
                     <td><Link to={`${base}/${v.id}`} className="font-medium text-brand-700">{v.number}</Link></td>
                     <td>{v.account_label ?? v.party?.name ?? v.party_name ?? '—'}</td>
-                    <td>{VOUCHER_LABEL[v.type]} {v.status === 'cancelled' && <Badge tone="red">Cancelled</Badge>}</td>
+                    <td>{VOUCHER_LABEL[v.type]} <StatusBadge v={v} /></td>
                     <td className="px-4 text-right font-semibold text-slate-900 num">{money(v.total)}</td>
                   </tr>
                 ))}
@@ -45,7 +50,7 @@ export function VoucherList({ types, title, base, newLabel }: { types: string; t
               {data.data.map((v: any) => (
                 <Link key={v.id} to={`${base}/${v.id}`} className="flex justify-between border-b border-slate-100 px-4 py-3 last:border-0">
                   <div><p className="font-medium">{v.account_label ?? v.party?.name ?? v.party_name ?? VOUCHER_LABEL[v.type]}</p><p className="text-xs text-slate-500">{v.number} · {date(v.date)}</p></div>
-                  <div className="text-right"><p className="font-medium num">{rupees(v.total)}</p>{v.status === 'cancelled' && <Badge tone="red">Cancelled</Badge>}</div>
+                  <div className="text-right"><p className="font-medium num">{rupees(v.total)}</p><StatusBadge v={v} /></div>
                 </Link>
               ))}
             </div>
@@ -63,6 +68,68 @@ export function VoucherList({ types, title, base, newLabel }: { types: string; t
   )
 }
 
+function StatusBadge({ v }: { v: any }) {
+  if (v.status === 'cancelled') return <Badge tone="red">Cancelled</Badge>
+  if (v.status === 'converted') return <Badge tone="green">Done</Badge>
+  if (v.status === 'open') return <Badge>Open</Badge>
+  return null
+}
+
+/** Free e-invoice / e-way bill route: download the portal JSON, then bring back the IRN / QR / e-way bill no. */
+function EInvoicePanel({ v }: { v: any }) {
+  const qc = useQueryClient()
+  const [problems, setProblems] = useState<string[] | null>(null)
+  const [text, setText] = useState('')
+  const [msg, setMsg] = useState('')
+  const [error, setError] = useState<ApiError | null>(null)
+  const download = async (kind: 'einvoice' | 'eway') => {
+    setError(null); setMsg('')
+    try {
+      const r = await api<{ json: unknown; problems: string[]; file_name: string }>(`/vouchers/${v.id}/einvoice-json`, { query: { kind } })
+      setProblems(r.problems)
+      const blob = new Blob([JSON.stringify(kind === 'einvoice' ? [r.json] : r.json, null, 2)], { type: 'application/json' })
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = r.file_name; a.click(); URL.revokeObjectURL(a.href)
+    } catch (e) { setError(e as ApiError) }
+  }
+  const save = async (t = text) => {
+    setError(null); setMsg('')
+    try {
+      const r = await post<{ found: string[] }>(`/vouchers/${v.id}/einvoice-result`, { text: t })
+      setMsg(r.found.includes('einvoice') && r.found.includes('eway') ? 'IRN, QR and e-way bill no. added to the bill.' : r.found.includes('einvoice') ? 'IRN and QR added to the bill.' : 'E-way bill no. added to the bill.')
+      setText(''); qc.invalidateQueries({ queryKey: ['voucher'] })
+    } catch (e) { setError(e as ApiError) }
+  }
+  const file = async (f?: File) => { if (f) save(await f.text()) }
+  const has = v.meta?.einvoice?.irn
+  return (
+    <details className="mx-auto mt-4 max-w-[860px] no-print" open={!has && !!problems}>
+      <summary className="cursor-pointer text-sm font-medium text-brand-700">E-invoice / e-way bill {has ? '(IRN added)' : '(free: upload on the GST portal)'}</summary>
+      <Card className="mt-2 space-y-3 p-4 text-sm">
+        <ol className="list-decimal space-y-1 pl-5 text-slate-600">
+          <li>Download the JSON below.</li>
+          <li>Upload it on <a className="text-brand-700 underline" href="https://einvoice1.gst.gov.in" target="_blank" rel="noreferrer">einvoice1.gst.gov.in</a> (e-invoice → Bulk upload) or <a className="text-brand-700 underline" href="https://ewaybillgst.gov.in" target="_blank" rel="noreferrer">ewaybillgst.gov.in</a> (Generate bulk).</li>
+          <li>Upload or paste what the portal gives back (its JSON, or the signed QR code). The IRN, QR and e-way bill no. come onto this bill.</li>
+        </ol>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => download('einvoice')}><FileCode2 className="size-4" /> E-invoice JSON</Button>
+          <Button variant="secondary" onClick={() => download('eway')}><FileCode2 className="size-4" /> E-way bill JSON</Button>
+        </div>
+        {problems && problems.length > 0 && (
+          <div className="rounded-xl bg-amber-50 p-3 text-amber-900 ring-1 ring-amber-200"><p className="font-semibold">Fix these before uploading, or the portal will reject it:</p><ul className="mt-1 list-disc pl-5">{problems.map((p) => <li key={p}>{p}</li>)}</ul></div>
+        )}
+        {problems && problems.length === 0 && <p className="text-green-700">All details are in place. The file is ready to upload.</p>}
+        <ErrorBox error={error} />
+        {msg && <p className="font-medium text-green-700">{msg}</p>}
+        <textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste the portal's response or the signed QR code here" className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 font-mono text-xs outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-100" />
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={!text.trim()} onClick={() => save()}>Add to bill</Button>
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium text-brand-700 ring-1 ring-slate-200 hover:bg-slate-50"><Upload className="size-4" /> Upload portal file<input type="file" accept=".json,.txt" className="hidden" onChange={(e) => file(e.target.files?.[0])} /></label>
+        </div>
+      </Card>
+    </details>
+  )
+}
+
 /** Printable invoice / voucher view. */
 export function VoucherView({ base }: { base: string }) {
   const { id } = useParams()
@@ -75,7 +142,9 @@ export function VoucherView({ base }: { base: string }) {
   const [reason, setReason] = useState('')
   const [copied, setCopied] = useState(false)
   if (isLoading || !v) return <Spinner />
-  const isInvoice = ['sales', 'purchase', 'credit_note', 'debit_note'].includes(v.type)
+  const isDoc = DOC_TYPES.includes(v.type)
+  const isInvoice = isDoc || ['sales', 'purchase', 'credit_note', 'debit_note'].includes(v.type)
+  const converts: string[] = v.print?.converts_to ?? []
   const link = v.print?.share_path ? window.location.origin + v.print.share_path : ''
   const editTo = isInvoice ? `${base}/${v.id}/edit` : v.type === 'journal' ? `/journal/${v.id}/edit` : `/money/${v.id}/edit`
 
@@ -104,15 +173,25 @@ export function VoucherView({ base }: { base: string }) {
         </>} /></div>
       <ErrorBox error={error} />
       <Modal open={cancelOpen} onClose={() => setCancelOpen(false)} title={`Cancel ${VOUCHER_LABEL[v.type].toLowerCase()} ${v.number}?`}>
-        <p className="text-sm text-slate-600">It stays in the list marked "Cancelled" but no longer counts in your books, stock or GST.</p>
+        <p className="text-sm text-slate-600">{isDoc ? 'It stays in the list marked "Cancelled".' : 'It stays in the list marked "Cancelled" but no longer counts in your books, stock or GST.'}</p>
         <Field label="Reason (optional)" className="mt-4"><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Wrong rate, made a new bill" autoFocus /></Field>
         <div className="mt-5 flex gap-2"><Button variant="secondary" className="flex-1" onClick={() => setCancelOpen(false)}>Keep it</Button><Button variant="danger" className="flex-1" onClick={cancel}>Yes, cancel it</Button></div>
       </Modal>
+      {isDoc && v.status !== 'cancelled' && (
+        <div className="mx-auto mb-4 flex max-w-[860px] flex-wrap items-center gap-2 rounded-xl bg-brand-50 px-4 py-3 text-sm text-brand-900 ring-1 ring-brand-100 no-print">
+          {v.meta?.converted_to
+            ? <span>Done: made into {VOUCHER_LABEL[v.meta.converted_to.type].toLowerCase()} <Link className="font-semibold underline" to={`/${voucherPath(v.meta.converted_to.type)}/${v.meta.converted_to.id}`}>{v.meta.converted_to.number}</Link>. You can still make another.</span>
+            : <span className="font-medium">Turn this into:</span>}
+          {converts.map((t) => <Button key={t} variant={t === 'sales' || t === 'purchase' ? 'primary' : 'secondary'} onClick={() => navigate(`/${voucherPath(t)}/new?from=${v.id}`)}>{VOUCHER_LABEL[t]} <ArrowRight className="size-4" /></Button>)}
+        </div>
+      )}
+      {v.meta?.source && <p className="mx-auto mb-3 max-w-[860px] text-sm text-slate-500 no-print">Made from {VOUCHER_LABEL[v.meta.source.type].toLowerCase()} <Link className="text-brand-700 underline" to={`/${voucherPath(v.meta.source.type)}/${v.meta.source.id}`}>{v.meta.source.number}</Link></p>}
       {v.status === 'cancelled' && <div className="mb-4 no-print rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">This entry is cancelled{v.meta?.cancel_reason ? `: ${v.meta.cancel_reason}` : ''}. It does not affect your books.</div>}
 
       {isInvoice ? <InvoiceDocument v={v} company={company} /> : <VoucherDocument v={v} company={company} />}
 
-      {isInvoice && (
+      {['sales', 'credit_note', 'debit_note'].includes(v.type) && v.status !== 'cancelled' && <EInvoicePanel v={v} />}
+      {isInvoice && !isDoc && (
         <details className="mx-auto mt-4 max-w-[860px] no-print">
           <summary className="cursor-pointer text-sm text-slate-500">See accounting entries</summary>
           <Card className="mt-2 p-4 text-sm">

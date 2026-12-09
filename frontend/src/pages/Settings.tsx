@@ -133,7 +133,7 @@ export function Settings() {
 }
 
 type Series = { voucher_type: string; name: string; prefix: string; include_fy: boolean; next_number: number; pad: number; example: string }
-const SERIES_LABEL: Record<string, string> = { sales: 'Sales invoice', purchase: 'Purchase (our ref.)', credit_note: 'Credit note', debit_note: 'Debit note', receipt: 'Receipt', payment: 'Payment', contra: 'Contra (bank / cash transfer)', journal: 'Journal' }
+const SERIES_LABEL: Record<string, string> = { sales: 'Sales invoice', purchase: 'Purchase (our ref.)', credit_note: 'Credit note', debit_note: 'Debit note', receipt: 'Receipt', payment: 'Payment', contra: 'Contra (bank / cash transfer)', journal: 'Journal', quotation: 'Quotation', proforma: 'Proforma invoice', sales_order: 'Sales order', purchase_order: 'Purchase order', delivery_challan: 'Delivery challan' }
 
 /** Bill numbers: prefix, next number and extra series for sales. */
 function SeriesSettings() {

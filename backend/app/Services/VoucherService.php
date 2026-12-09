@@ -26,7 +26,11 @@ class VoucherService
     private const PREFIX = [
         'sales' => 'INV', 'purchase' => 'PUR', 'receipt' => 'RCT', 'payment' => 'PAY',
         'contra' => 'CON', 'journal' => 'JV', 'credit_note' => 'CN', 'debit_note' => 'DN',
+        'quotation' => 'QT', 'proforma' => 'PI', 'sales_order' => 'SO', 'purchase_order' => 'PO', 'delivery_challan' => 'DC',
     ];
+
+    /** Sales-side types (price from sale price, output GST). */
+    private const SALES_SIDE = ['sales', 'credit_note', 'quotation', 'proforma', 'sales_order', 'delivery_challan'];
 
     public function __construct(private CurrentCompany $current, private GstCalculator $gst) {}
 
@@ -42,11 +46,14 @@ class VoucherService
                 'type' => $data['type'],
                 'number' => $number !== '' ? $number : $this->nextNumber($data['type'], $data['date'], $data['series'] ?? null),
                 'series' => $data['series'] ?? null,
-                'status' => 'posted',
+                'status' => in_array($data['type'], Voucher::DOC_TYPES, true) ? 'open' : 'posted',
                 'created_by' => auth()->id(),
             ]);
             $this->fillAndPost($voucher, $data);
             AuditLog::record('created', $voucher, null, $this->snapshot($voucher));
+            if (! empty($data['source_id'])) {
+                $this->markConverted((int) $data['source_id'], $voucher);
+            }
 
             return $voucher->load('items', 'entries.ledger', 'party');
         });
@@ -75,6 +82,20 @@ class VoucherService
 
             return $voucher->load('items', 'entries.ledger', 'party');
         });
+    }
+
+    /** Links a quotation / order / challan to the document made from it, and closes it. */
+    private function markConverted(int $sourceId, Voucher $made): void
+    {
+        $source = Voucher::find($sourceId);
+        if (! $source || ! $source->isDocument() || ! in_array($made->type, Voucher::CONVERTS_TO[$source->type] ?? [], true)) {
+            return;
+        }
+        $source->update([
+            'status' => 'converted',
+            'meta' => [...($source->meta ?? []), 'converted_to' => ['id' => $made->id, 'type' => $made->type, 'number' => $made->number]],
+        ]);
+        $made->update(['meta' => [...($made->meta ?? []), 'source' => ['id' => $source->id, 'type' => $source->type, 'number' => $source->number]]]);
     }
 
     public function cancel(Voucher $voucher, ?string $reason = null): Voucher
@@ -119,10 +140,10 @@ class VoucherService
     public function preview(array $data): array
     {
         $company = $this->current->require();
-        if (in_array($data['type'], Voucher::INVOICE_TYPES, true)) {
+        if (Voucher::hasLines($data['type'])) {
             [$header, $lines] = $this->computeInvoice($company, $data);
 
-            return ['header' => $header, 'lines' => $lines, 'entries' => $this->invoiceEntries($data['type'], $header, $lines)];
+            return ['header' => $header, 'lines' => $lines, 'entries' => in_array($data['type'], Voucher::DOC_TYPES, true) ? [] : $this->invoiceEntries($data['type'], $header, $lines)];
         }
 
         return ['entries' => $this->plainEntries($data)];
@@ -132,7 +153,7 @@ class VoucherService
     {
         $company = $this->current->require();
 
-        if ($voucher->isInvoice() || in_array($data['type'], Voucher::INVOICE_TYPES, true)) {
+        if (Voucher::hasLines($voucher->type ?? $data['type'])) {
             [$header, $lines] = $this->computeInvoice($company, $data);
             $voucher->fill([...$header, 'date' => $data['date']])->save();
 
@@ -158,6 +179,9 @@ class VoucherService
                     'total' => $line['total'],
                     'sort' => $i,
                 ]);
+            }
+            if ($voucher->isDocument()) {
+                return; // quotations, orders and challans never post to the books or stock
             }
             $entries = $this->invoiceEntries($voucher->type, $header, $lines);
             $this->postStock($voucher, $lines);
@@ -185,7 +209,7 @@ class VoucherService
         $party = Ledger::findOrFail($data['party_ledger_id']);
         $placeOfSupply = $data['place_of_supply'] ?? $party->state_code ?? $company->state_code;
         $interState = $placeOfSupply !== $company->state_code;
-        $isSalesSide = in_array($type, ['sales', 'credit_note'], true);
+        $isSalesSide = in_array($type, self::SALES_SIDE, true);
         $defaultLedger = Ledger::where('system_code', $isSalesSide ? 'sales' : 'purchase')->value('id');
 
         $lines = [];
