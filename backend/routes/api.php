@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\BankController;
 use App\Http\Controllers\Api\CompanyController;
 use App\Http\Controllers\Api\ItemController;
 use App\Http\Controllers\Api\LedgerController;
@@ -55,6 +56,13 @@ Route::prefix('v1')->group(function () {
                 Route::get('register/{type}', [ReportController::class, 'register']);
                 Route::get('outstanding/{kind}', [ReportController::class, 'outstanding']);
             });
+
+            Route::post('bank/statements', [BankController::class, 'upload']);
+            Route::get('bank/lines', [BankController::class, 'lines']);
+            Route::post('bank/lines/post', [BankController::class, 'post']);
+            Route::post('bank/lines/{line}/ignore', [BankController::class, 'ignore']);
+            Route::get('bank/reconciliation/{ledger}', [BankController::class, 'reconciliation']);
+            Route::put('bank/entries/{entry}/clear', [BankController::class, 'clear']);
 
             Route::post('tally/import', [TallyController::class, 'import']);
             Route::get('tally/export', [TallyController::class, 'export']);

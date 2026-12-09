@@ -11,17 +11,17 @@ class LedgerEntry extends Model
 {
     use StoresPlainDates;
 
-    protected array $plainDates = ['date'];
+    protected array $plainDates = ['date', 'bank_date'];
 
     use BelongsToCompany;
 
     public $timestamps = false;
 
-    protected $fillable = ['company_id', 'voucher_id', 'ledger_id', 'date', 'debit', 'credit', 'narration'];
+    protected $fillable = ['company_id', 'voucher_id', 'ledger_id', 'date', 'debit', 'credit', 'narration', 'bank_date'];
 
     protected function casts(): array
     {
-        return ['date' => 'date:Y-m-d', 'debit' => 'decimal:2', 'credit' => 'decimal:2'];
+        return ['date' => 'date:Y-m-d', 'bank_date' => 'date:Y-m-d', 'debit' => 'decimal:2', 'credit' => 'decimal:2'];
     }
 
     public function ledger(): BelongsTo
