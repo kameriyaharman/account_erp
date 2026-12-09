@@ -49,3 +49,30 @@ export async function api<T = any>(path: string, options: { method?: string; bod
 export const post = <T = any>(path: string, body: unknown) => api<T>(path, { method: 'POST', body })
 export const put = <T = any>(path: string, body: unknown) => api<T>(path, { method: 'PUT', body })
 export const del = (path: string) => api(path, { method: 'DELETE' })
+
+/** Multipart upload (files). */
+export async function upload<T = any>(path: string, form: FormData): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (session.token) headers.Authorization = `Bearer ${session.token}`
+  if (session.companyId) headers['X-Company-Id'] = session.companyId
+  const res = await fetch(BASE + path, { method: 'POST', headers, body: form })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new ApiError(res.status, data.message ?? 'Upload failed.', data.errors)
+  return data as T
+}
+
+/** Downloads a file response (e.g. Tally XML) and saves it. */
+export async function download(path: string, query: Record<string, string>, fallbackName: string) {
+  const url = new URL(BASE + path, window.location.origin)
+  Object.entries(query).forEach(([k, v]) => url.searchParams.set(k, v))
+  const headers: Record<string, string> = {}
+  if (session.token) headers.Authorization = `Bearer ${session.token}`
+  if (session.companyId) headers['X-Company-Id'] = session.companyId
+  const res = await fetch(url, { headers })
+  if (!res.ok) throw new ApiError(res.status, 'Download failed.')
+  const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? fallbackName
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(await res.blob())
+  a.download = name
+  a.click()
+}

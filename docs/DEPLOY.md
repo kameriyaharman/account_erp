@@ -1,0 +1,138 @@
+# Deploying ClearTally on a Linux server
+
+Tested layout: Ubuntu 22.04/24.04, Nginx, PHP 8.3-FPM, MySQL 8. One domain serves both the web app and the API (`/api`), so there are no CORS issues.
+
+## 1. Server packages
+
+```bash
+sudo apt update
+sudo apt install -y nginx mysql-server supervisor unzip git qpdf \
+  php8.3-fpm php8.3-cli php8.3-mysql php8.3-mbstring php8.3-xml php8.3-curl php8.3-zip php8.3-gd php8.3-intl php8.3-bcmath
+curl -sS https://getcomposer.org/installer | php && sudo mv composer.phar /usr/local/bin/composer
+# Node is only needed to build the web app; you can also build on your laptop and upload frontend/dist
+```
+
+`qpdf` lets users upload password-protected bank statement PDFs.
+
+## 2. Database
+
+```sql
+CREATE DATABASE cleartally CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'cleartally'@'localhost' IDENTIFIED BY 'change-me';
+GRANT ALL ON cleartally.* TO 'cleartally'@'localhost';
+```
+
+## 3. Code
+
+```bash
+sudo mkdir -p /var/www && cd /var/www
+sudo git clone https://github.com/kameriyaharman/account_erp.git cleartally
+sudo chown -R $USER:www-data cleartally && cd cleartally
+
+cd backend
+composer install --no-dev --optimize-autoloader
+cp .env.example .env
+php artisan key:generate
+```
+
+Edit `backend/.env`:
+
+```
+APP_NAME=ClearTally
+APP_ENV=production
+APP_DEBUG=false
+APP_URL=https://app.cleartally.in
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_DATABASE=cleartally
+DB_USERNAME=cleartally
+DB_PASSWORD=change-me
+QUEUE_CONNECTION=database
+```
+
+```bash
+php artisan migrate --force
+php artisan config:cache && php artisan route:cache
+sudo chown -R www-data:www-data storage bootstrap/cache
+
+cd ../frontend
+npm ci && npm run build      # creates frontend/dist
+```
+
+## 4. Nginx
+
+`/etc/nginx/sites-available/cleartally` (also in `deploy/nginx.conf`):
+
+```nginx
+server {
+    listen 80;
+    server_name app.cleartally.in;
+    root /var/www/cleartally/frontend/dist;
+    index index.html;
+    client_max_body_size 50M;   # Tally XML and bank statements
+
+    location /api/ {
+        root /var/www/cleartally/backend/public;
+        try_files $uri /index.php?$query_string;
+    }
+    location = /index.php {
+        root /var/www/cleartally/backend/public;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root/index.php;
+        fastcgi_pass unix:/run/php/php8.3-fpm.sock;
+        fastcgi_read_timeout 300;
+    }
+    location = /up { try_files /nonexistent /index.php?$query_string; root /var/www/cleartally/backend/public; }
+
+    location /assets/ { expires 1y; add_header Cache-Control "public, immutable"; }
+    location = /sw.js { add_header Cache-Control "no-cache"; }
+    location / { try_files $uri $uri/ /index.html; }   # React routes
+}
+```
+
+```bash
+sudo ln -s /etc/nginx/sites-available/cleartally /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo apt install -y certbot python3-certbot-nginx && sudo certbot --nginx -d app.cleartally.in
+```
+
+Also raise PHP upload limits in `/etc/php/8.3/fpm/php.ini`: `upload_max_filesize = 50M`, `post_max_size = 50M`, then `sudo systemctl restart php8.3-fpm`.
+
+## 5. Queue worker and scheduler
+
+`/etc/supervisor/conf.d/cleartally.conf` (also in `deploy/supervisor.conf`):
+
+```ini
+[program:cleartally-queue]
+command=php /var/www/cleartally/backend/artisan queue:work --sleep=3 --tries=3 --max-time=3600
+user=www-data
+autostart=true
+autorestart=true
+stdout_logfile=/var/log/cleartally-queue.log
+```
+
+```bash
+sudo supervisorctl reread && sudo supervisorctl update
+( sudo crontab -u www-data -l 2>/dev/null; echo "* * * * * php /var/www/cleartally/backend/artisan schedule:run >> /dev/null 2>&1" ) | sudo crontab -u www-data -
+```
+
+## 6. Backups
+
+Daily database dump kept for 30 days:
+
+```bash
+( sudo crontab -l 2>/dev/null; echo '30 2 * * * mysqldump --single-transaction cleartally | gzip > /var/backups/cleartally-$(date +\%F).sql.gz && find /var/backups -name "cleartally-*.sql.gz" -mtime +30 -delete' ) | sudo crontab -
+```
+
+## Updating
+
+```bash
+cd /var/www/cleartally && git pull
+cd backend && composer install --no-dev --optimize-autoloader && php artisan migrate --force && php artisan config:cache && php artisan route:cache
+cd ../frontend && npm ci && npm run build
+sudo supervisorctl restart cleartally-queue
+```
+
+## Shared hosting (cPanel)
+
+Works too: point the domain's document root to `frontend/dist`, put `backend` outside `public_html`, and add an `api` folder that serves `backend/public/index.php` (or use a subdomain `api.` with `VITE_API_URL=https://api.yourdomain/api/v1` at build time). Queue can run with `QUEUE_CONNECTION=sync` if no Supervisor is available.

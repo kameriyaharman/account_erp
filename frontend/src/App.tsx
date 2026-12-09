@@ -11,6 +11,8 @@ import { ItemForm, ItemList } from './pages/Items'
 import Accounts from './pages/Accounts'
 import { BalanceSheet, DayBook, Gst, LedgerReport, Outstanding, ProfitLoss, Register, ReportsHome, StockReport, TrialBalance } from './pages/Reports'
 import { NewCompany, Settings } from './pages/Settings'
+import Bank from './pages/Bank'
+import DataTools from './pages/DataTools'
 
 const INVOICE_ROUTES = [
   { path: 'sales', type: 'sales', title: 'Sales', newLabel: 'New invoice' },
@@ -67,6 +69,8 @@ export default function App() {
         <Route path="reports/outstanding" element={<Outstanding />} />
         <Route path="reports/register/:type" element={<Register />} />
         <Route path="gst" element={<Gst />} />
+        <Route path="bank" element={<Bank />} />
+        <Route path="tally" element={<DataTools />} />
         <Route path="settings" element={<Settings />} />
         <Route path="settings/new-company" element={<NewCompany />} />
         <Route path="*" element={<Navigate to="/" />} />

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { BarChart3, BookOpen, Building2, ChevronDown, FileText, Home, LogOut, Menu, Package, Plus, Receipt, Search, Settings, ShoppingCart, Users, Wallet, X } from 'lucide-react'
+import { ArrowLeftRight, BarChart3, BookOpen, Building2, Landmark, ChevronDown, FileText, Home, LogOut, Menu, Package, Plus, Receipt, Search, Settings, ShoppingCart, Users, Wallet, X } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { Wordmark } from './Logo'
 import { cx } from './ui'
@@ -10,11 +10,13 @@ const NAV = [
   { to: '/sales', label: 'Sales', icon: FileText },
   { to: '/purchases', label: 'Purchases', icon: ShoppingCart },
   { to: '/money', label: 'Money in / out', icon: Wallet },
+  { to: '/bank', label: 'Bank statement', icon: Landmark },
   { to: '/parties', label: 'Customers & Suppliers', icon: Users },
   { to: '/items', label: 'Items & Stock', icon: Package },
   { to: '/accounts', label: 'Accounts', icon: BookOpen },
   { to: '/reports', label: 'Reports', icon: BarChart3 },
   { to: '/gst', label: 'GST', icon: Receipt },
+  { to: '/tally', label: 'Tally import / export', icon: ArrowLeftRight },
   { to: '/settings', label: 'Settings', icon: Settings },
 ]
 
@@ -113,7 +115,7 @@ export default function Layout() {
 
       {/* mobile bottom navigation */}
       <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden no-print">
-        {[NAV[0], NAV[1], null, NAV[3], NAV[7]].map((n, i) => n ? (
+        {[NAV[0], NAV[1], null, NAV[3], NAV[8]].map((n, i) => n ? (
           <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => cx('flex flex-col items-center gap-0.5 py-2 text-[11px]', isActive ? 'text-brand-700' : 'text-slate-500')}>
             <n.icon className="size-5" /> {n.label.split(' ')[0]}
           </NavLink>
