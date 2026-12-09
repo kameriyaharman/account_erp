@@ -81,6 +81,29 @@ class VoucherService
         });
     }
 
+    /**
+     * Saves a voucher whose ledger entries are already known (used by imports such as Tally).
+     * The entries must balance; GST is not recalculated, so imported books stay exactly as they were.
+     */
+    public function createRaw(array $header, array $lines, array $entries): Voucher
+    {
+        return DB::transaction(function () use ($header, $lines, $entries) {
+            $voucher = Voucher::create([
+                ...$header,
+                'number' => $header['number'] ?: $this->nextNumber($header['type'], $header['date']),
+                'status' => 'posted',
+                'created_by' => auth()->id(),
+            ]);
+            foreach ($lines as $i => $line) {
+                $voucher->items()->create([...array_diff_key($line, ['track_stock' => 1]), 'sort' => $i]);
+            }
+            $this->postEntries($voucher, $entries, $header['narration'] ?? null);
+            $this->postStock($voucher, $lines);
+
+            return $voucher;
+        });
+    }
+
     /** Builds the ledger lines without saving, so the UI can preview totals and postings. */
     public function preview(array $data): array
     {

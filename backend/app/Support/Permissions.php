@@ -12,7 +12,7 @@ class Permissions
     private const MAP = [
         'owner' => ['*'],
         'admin' => ['*'],
-        'accountant' => ['masters.*', 'vouchers.*', 'reports.*', 'gst.*'],
+        'accountant' => ['masters.*', 'vouchers.*', 'reports.*', 'gst.*', 'data.*', 'bank.*'],
         'sales' => ['masters.view', 'masters.create', 'vouchers.view', 'vouchers.create:sales', 'vouchers.create:receipt', 'vouchers.create:credit_note', 'reports.view'],
         'viewer' => ['masters.view', 'vouchers.view', 'reports.view', 'gst.view'],
     ];

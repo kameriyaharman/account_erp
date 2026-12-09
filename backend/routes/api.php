@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\ItemController;
 use App\Http\Controllers\Api\LedgerController;
 use App\Http\Controllers\Api\LookupController;
 use App\Http\Controllers\Api\ReportController;
+use App\Http\Controllers\Api\TallyController;
 use App\Http\Controllers\Api\VoucherController;
 use Illuminate\Support\Facades\Route;
 
@@ -54,6 +55,9 @@ Route::prefix('v1')->group(function () {
                 Route::get('register/{type}', [ReportController::class, 'register']);
                 Route::get('outstanding/{kind}', [ReportController::class, 'outstanding']);
             });
+
+            Route::post('tally/import', [TallyController::class, 'import']);
+            Route::get('tally/export', [TallyController::class, 'export']);
 
             Route::get('audit-logs', [LookupController::class, 'audit']);
         });

@@ -1,0 +1,683 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\AccountGroup;
+use App\Models\Company;
+use App\Models\Item;
+use App\Models\Ledger;
+use App\Models\Unit;
+use App\Models\Voucher;
+use App\Support\CurrentCompany;
+use App\Support\IndianStates;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use SimpleXMLElement;
+use Throwable;
+
+/**
+ * Import from and export to Tally (Tally.ERP 9 / TallyPrime) XML.
+ * Tally signs amounts the opposite way: negative = debit, positive = credit.
+ */
+class TallyService
+{
+    private const TYPE_FROM_TALLY = [
+        'sales' => 'sales', 'purchase' => 'purchase', 'receipt' => 'receipt', 'payment' => 'payment',
+        'contra' => 'contra', 'journal' => 'journal', 'credit note' => 'credit_note', 'debit note' => 'debit_note',
+    ];
+
+    private const TYPE_TO_TALLY = [
+        'sales' => 'Sales', 'purchase' => 'Purchase', 'receipt' => 'Receipt', 'payment' => 'Payment',
+        'contra' => 'Contra', 'journal' => 'Journal', 'credit_note' => 'Credit Note', 'debit_note' => 'Debit Note',
+    ];
+
+    /** Tally's built-in ledger that we do not need (profit is calculated by reports). */
+    private const SKIP_LEDGERS = ['profit & loss a/c'];
+
+    private array $groups = [];   // lower name => AccountGroup
+
+    private array $ledgers = [];  // lower name => Ledger
+
+    private array $items = [];    // lower name => Item
+
+    private array $units = [];    // lower name => Unit
+
+    public function __construct(private CurrentCompany $current, private VoucherService $vouchers) {}
+
+    // ---------------------------------------------------------------- import
+
+    public function import(string $raw): array
+    {
+        $xml = $this->parse($raw);
+        $messages = $xml->xpath('//TALLYMESSAGE/*') ?: [];
+        $byKind = ['GROUP' => [], 'UNIT' => [], 'LEDGER' => [], 'STOCKITEM' => [], 'VOUCHER' => []];
+        foreach ($messages as $node) {
+            $byKind[$node->getName()][] = $node;
+        }
+
+        $summary = ['groups' => 0, 'ledgers' => 0, 'units' => 0, 'items' => 0, 'vouchers' => 0, 'skipped' => 0, 'errors' => []];
+        $this->loadExisting();
+
+        DB::transaction(function () use ($byKind, &$summary) {
+            foreach ($this->sortGroups($byKind['GROUP']) as $g) {
+                $summary['groups'] += $this->importGroup($g) ? 1 : 0;
+            }
+            foreach ($byKind['UNIT'] as $u) {
+                $summary['units'] += $this->importUnit($u) ? 1 : 0;
+            }
+            foreach ($byKind['LEDGER'] as $l) {
+                try {
+                    $summary['ledgers'] += $this->importLedger($l) ? 1 : 0;
+                } catch (Throwable $e) {
+                    $summary['errors'][] = 'Ledger '.$this->name($l).': '.$e->getMessage();
+                }
+            }
+            foreach ($byKind['STOCKITEM'] as $s) {
+                $summary['items'] += $this->importItem($s) ? 1 : 0;
+            }
+
+            $this->widenBooks($byKind['VOUCHER']);
+            foreach ($byKind['VOUCHER'] as $v) {
+                try {
+                    $result = DB::transaction(fn () => $this->importVoucher($v));
+                    $summary[$result ? 'vouchers' : 'skipped']++;
+                } catch (Throwable $e) {
+                    $summary['errors'][] = sprintf('Voucher %s %s: %s', (string) $v->VOUCHERTYPENAME, (string) $v->VOUCHERNUMBER,
+                        $e instanceof ValidationException ? collect($e->errors())->flatten()->first() : $e->getMessage());
+                }
+            }
+        });
+
+        $summary['errors'] = array_slice($summary['errors'], 0, 50);
+
+        return $summary;
+    }
+
+    private function parse(string $raw): SimpleXMLElement
+    {
+        // Tally often exports UTF-16
+        if (str_starts_with($raw, "\xFF\xFE") || str_starts_with($raw, "\xFE\xFF") || (strlen($raw) > 1 && $raw[1] === "\0")) {
+            $raw = mb_convert_encoding($raw, 'UTF-8', 'UTF-16');
+        }
+        $raw = preg_replace('/^\xEF\xBB\xBF/', '', $raw);
+        // Tally writes control characters such as &#4; that are not valid XML
+        $raw = preg_replace('/&#(?:x0*[0-8bcef]|x0*1[0-9a-f]|0*(?:[0-8]|1[124-9]|2[0-9]|3[01]));/i', '', $raw);
+        $raw = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $raw);
+
+        libxml_use_internal_errors(true);
+        $xml = simplexml_load_string($raw, SimpleXMLElement::class, LIBXML_NOCDATA | LIBXML_PARSEHUGE | LIBXML_NONET);
+        if ($xml === false) {
+            throw ValidationException::withMessages(['file' => 'This does not look like a Tally XML file. In Tally use Export, format XML (Data Interchange).']);
+        }
+
+        return $xml;
+    }
+
+    private function loadExisting(): void
+    {
+        $this->groups = AccountGroup::all()->keyBy(fn ($g) => mb_strtolower($g->name))->all();
+        $this->ledgers = Ledger::all()->keyBy(fn ($l) => mb_strtolower($l->name))->all();
+        $this->items = Item::all()->keyBy(fn ($i) => mb_strtolower($i->name))->all();
+        $this->units = Unit::all()->keyBy(fn ($u) => mb_strtolower($u->name))->all();
+    }
+
+    private function name(SimpleXMLElement $node): string
+    {
+        $name = trim((string) ($node['NAME'] ?? ''));
+
+        return $name !== '' ? $name : trim((string) ($node->{'NAME.LIST'}->NAME ?? $node->NAME ?? ''));
+    }
+
+    private function yes(SimpleXMLElement $node, string $tag): bool
+    {
+        return strcasecmp(trim((string) $node->{$tag}), 'Yes') === 0;
+    }
+
+    private function amount(string $value): float
+    {
+        // "1,180.00" or "-1180.00" or "500.00/Nos" or "₹ 1,180.00 Dr"
+        $value = explode('/', $value)[0];
+
+        return (float) preg_replace('/[^0-9.\-]/', '', $value);
+    }
+
+    private function qty(string $value): array
+    {
+        // " 2 Nos" -> [2.0, "Nos"]
+        preg_match('/(-?[\d,.]+)\s*(.*)/', trim($value), $m);
+
+        return [isset($m[1]) ? (float) str_replace(',', '', $m[1]) : 0.0, trim($m[2] ?? '')];
+    }
+
+    /** Parents before children, so every parent exists when its child is created. */
+    private function sortGroups(array $nodes): array
+    {
+        $byName = [];
+        foreach ($nodes as $n) {
+            $byName[mb_strtolower($this->name($n))] = $n;
+        }
+        $sorted = [];
+        $visit = function ($key) use (&$visit, &$sorted, $byName) {
+            if (! isset($byName[$key]) || isset($sorted[$key])) {
+                return;
+            }
+            $sorted[$key] = false;
+            $visit(mb_strtolower(trim((string) $byName[$key]->PARENT)));
+            $sorted[$key] = $byName[$key];
+        };
+        foreach (array_keys($byName) as $key) {
+            $visit($key);
+        }
+
+        return array_filter($sorted);
+    }
+
+    private function importGroup(SimpleXMLElement $g): bool
+    {
+        $name = $this->name($g);
+        $key = mb_strtolower($name);
+        if ($name === '' || isset($this->groups[$key])) {
+            return false;
+        }
+        $parent = $this->groups[mb_strtolower(trim((string) $g->PARENT))] ?? null;
+        if ($parent) {
+            $nature = $parent->nature;
+            $gp = $parent->affects_gross_profit;
+        } else {
+            $revenue = $this->yes($g, 'ISREVENUE');
+            $debit = $this->yes($g, 'ISDEEMEDPOSITIVE');
+            $nature = $revenue ? ($debit ? 'expense' : 'income') : ($debit ? 'asset' : 'liability');
+            $gp = $this->yes($g, 'AFFECTSGROSSPROFIT');
+        }
+        $this->groups[$key] = AccountGroup::create([
+            'name' => $name, 'parent_id' => $parent?->id, 'nature' => $nature, 'affects_gross_profit' => $gp, 'sort' => 200,
+        ]);
+
+        return true;
+    }
+
+    private function importUnit(SimpleXMLElement $u): bool
+    {
+        $name = $this->name($u);
+        if ($name === '' || isset($this->units[mb_strtolower($name)]) || $this->yes($u, 'ISSIMPLEUNIT') === false && (string) $u->ISSIMPLEUNIT !== '') {
+            return false;
+        }
+        $this->units[mb_strtolower($name)] = Unit::create(['name' => mb_substr($name, 0, 20), 'uqc' => mb_substr(explode('-', (string) $u->GSTREPUOM)[0] ?: '', 0, 10) ?: null]);
+
+        return true;
+    }
+
+    private function importLedger(SimpleXMLElement $l): bool
+    {
+        $name = $this->name($l);
+        $key = mb_strtolower($name);
+        if ($name === '' || in_array($key, self::SKIP_LEDGERS, true)) {
+            return false;
+        }
+        $group = $this->groups[mb_strtolower(trim((string) $l->PARENT))] ?? $this->groups['suspense a/c'];
+        $type = $this->typeForGroup($group);
+        $head = $type === 'tax' ? $this->taxHead(trim((string) $l->GSTDUTYHEAD).' '.$name) : null;
+        $gstin = strtoupper(trim((string) ($l->PARTYGSTIN ?: $l->{'LEDGSTREGDETAILS.LIST'}->GSTIN ?? '')));
+        $stateName = trim((string) ($l->LEDSTATENAME ?: $l->{'LEDMAILINGDETAILS.LIST'}->STATE ?? ''));
+        $stateCode = $gstin ? substr($gstin, 0, 2) : array_search(mb_strtolower($stateName), array_map('mb_strtolower', IndianStates::STATES), true);
+        $address = collect($l->xpath('.//ADDRESS') ?: [])->map(fn ($a) => trim((string) $a))->filter()->implode(', ');
+
+        $data = [
+            'group_id' => $group->id,
+            'type' => $type,
+            'tax_head' => $head,
+            // Tally: negative opening = debit; ours: positive = debit
+            'opening_balance' => -$this->amount((string) $l->OPENINGBALANCE),
+            'gstin' => strlen($gstin) === 15 ? $gstin : null,
+            'state_code' => IndianStates::isValid($stateCode ?: null) ? $stateCode : null,
+            'pan' => trim((string) $l->INCOMETAXNUMBER) ?: null,
+            'address' => mb_substr($address, 0, 255) ?: null,
+            'pincode' => trim((string) ($l->PINCODE ?: $l->{'LEDMAILINGDETAILS.LIST'}->PINCODE ?? '')) ?: null,
+            'phone' => trim((string) ($l->LEDGERPHONE ?: $l->LEDGERMOBILE)) ?: null,
+            'email' => filter_var(trim((string) $l->EMAIL), FILTER_VALIDATE_EMAIL) ?: null,
+            'credit_days' => (int) $this->amount((string) $l->BILLCREDITPERIOD) ?: null,
+        ];
+
+        if (isset($this->ledgers[$key])) {
+            // existing ledger (e.g. built-in Cash): only bring over the opening balance and contact details
+            $existing = $this->ledgers[$key];
+            $existing->update(array_filter(array_intersect_key($data, array_flip(['opening_balance', 'gstin', 'state_code', 'address', 'phone', 'email'])), fn ($v) => $v !== null && $v !== 0.0));
+
+            return false;
+        }
+        $this->ledgers[$key] = Ledger::create(['name' => mb_substr($name, 0, 150), ...$data]);
+
+        return true;
+    }
+
+    private function taxHead(string $text): ?string
+    {
+        $t = mb_strtolower($text);
+
+        return match (true) {
+            str_contains($t, 'central') || str_contains($t, 'cgst') => 'cgst',
+            str_contains($t, 'state') || str_contains($t, 'sgst') || str_contains($t, 'utgst') => 'sgst',
+            str_contains($t, 'integrated') || str_contains($t, 'igst') => 'igst',
+            str_contains($t, 'cess') => 'cess',
+            default => null,
+        };
+    }
+
+    /** Ledger type from the nearest built-in group above it. */
+    private function typeForGroup(AccountGroup $group): string
+    {
+        $map = [
+            'sundry_debtors' => 'party', 'sundry_creditors' => 'party', 'bank_accounts' => 'bank', 'bank_od' => 'bank',
+            'cash_in_hand' => 'cash', 'duties_taxes' => 'tax', 'sales_accounts' => 'sales', 'purchase_accounts' => 'purchase',
+        ];
+        for ($g = $group; $g; $g = $g->parent) {
+            if ($g->system_code && isset($map[$g->system_code])) {
+                return $map[$g->system_code];
+            }
+        }
+
+        return 'general';
+    }
+
+    private function importItem(SimpleXMLElement $s): bool
+    {
+        $name = $this->name($s);
+        if ($name === '' || isset($this->items[mb_strtolower($name)])) {
+            return false;
+        }
+        [$qty] = $this->qty((string) $s->OPENINGBALANCE);
+        $rate = 0.0;
+        foreach ($s->xpath('.//RATEDETAILS.LIST') ?: [] as $r) {
+            if (in_array(strtolower((string) $r->GSTRATEDUTYHEAD), ['igst', 'integrated tax'], true)) {
+                $rate = (float) $r->GSTRATE;
+            }
+        }
+        $hsn = trim((string) ($s->xpath('.//HSNCODE')[0] ?? ''));
+        $unit = $this->units[mb_strtolower(trim((string) $s->BASEUNITS))] ?? null;
+
+        $this->items[mb_strtolower($name)] = Item::create([
+            'name' => mb_substr($name, 0, 150),
+            'type' => 'goods',
+            'hsn_sac' => $hsn ? mb_substr($hsn, 0, 10) : null,
+            'unit_id' => $unit?->id,
+            'gst_rate' => $rate,
+            'opening_qty' => $qty,
+            'opening_value' => abs($this->amount((string) $s->OPENINGVALUE)),
+            'purchase_price' => abs($this->amount((string) $s->OPENINGRATE)),
+        ])->refresh();
+
+        return true;
+    }
+
+    /** If Tally data starts before our books, move the books-begin date back (only while the books are empty). */
+    private function widenBooks(array $vouchers): void
+    {
+        $company = $this->current->require();
+        $dates = array_filter(array_map(fn ($v) => $this->date((string) $v->DATE), $vouchers));
+        if (! $dates || Voucher::exists()) {
+            return;
+        }
+        $earliest = Company::fyStartFor(min($dates));
+        if ($earliest->lt($company->books_begin)) {
+            $company->update(['books_begin' => $earliest]);
+        }
+    }
+
+    private function date(string $value): ?string
+    {
+        $value = trim($value);
+
+        return preg_match('/^\d{8}$/', $value) ? Carbon::createFromFormat('Ymd', $value)->toDateString() : null;
+    }
+
+    private function importVoucher(SimpleXMLElement $v): bool
+    {
+        if ($this->yes($v, 'ISCANCELLED') || $this->yes($v, 'ISOPTIONAL') || strcasecmp((string) $v['ACTION'], 'Delete') === 0) {
+            return false;
+        }
+        $tallyType = trim((string) ($v->VOUCHERTYPENAME ?: $v['VCHTYPE']));
+        $type = self::TYPE_FROM_TALLY[mb_strtolower($tallyType)] ?? $this->guessType($tallyType);
+        $number = mb_substr(trim((string) $v->VOUCHERNUMBER), 0, 40);
+        if ($number !== '' && Voucher::where('type', $type)->where('number', $number)->exists()) {
+            return false; // already imported
+        }
+        $date = $this->date((string) $v->DATE) ?? throw new \RuntimeException('Missing date');
+
+        // ledger entries (both list names are used by Tally depending on voucher mode)
+        $entries = [];
+        $tax = ['cgst' => 0.0, 'sgst' => 0.0, 'igst' => 0.0, 'cess' => 0.0];
+        $lineLedgers = [];
+        foreach (array_merge($v->xpath('ALLLEDGERENTRIES.LIST') ?: [], $v->xpath('LEDGERENTRIES.LIST') ?: []) as $e) {
+            $this->addEntry($entries, $tax, $lineLedgers, (string) $e->LEDGERNAME, $this->amount((string) $e->AMOUNT));
+        }
+
+        // inventory lines carry their own sales/purchase ledger in ACCOUNTINGALLOCATIONS
+        $lines = [];
+        foreach (array_merge($v->xpath('ALLINVENTORYENTRIES.LIST') ?: [], $v->xpath('INVENTORYENTRIES.LIST') ?: []) as $inv) {
+            $itemName = trim((string) $inv->STOCKITEMNAME);
+            $item = $this->items[mb_strtolower($itemName)] ?? null;
+            [$qty, $unit] = $this->qty((string) ($inv->BILLEDQTY ?: $inv->ACTUALQTY));
+            $value = abs($this->amount((string) $inv->AMOUNT));
+            $ledgerId = null;
+            foreach ($inv->xpath('ACCOUNTINGALLOCATIONS.LIST') ?: [] as $alloc) {
+                $ledgerId = $this->addEntry($entries, $tax, $lineLedgers, (string) $alloc->LEDGERNAME, $this->amount((string) $alloc->AMOUNT), false);
+            }
+            $lines[] = [
+                'item_id' => $item?->id, 'ledger_id' => $ledgerId, 'description' => $itemName, 'hsn_sac' => $item?->hsn_sac,
+                'qty' => abs($qty) ?: 1, 'unit' => $unit ?: null, 'rate' => abs($this->amount((string) $inv->RATE)),
+                'taxable_value' => $value, 'gst_rate' => (float) ($item?->gst_rate ?? 0),
+                'track_stock' => $item && $item->track_stock,
+            ];
+        }
+
+        // accounting-only invoices: build lines from the sales/purchase ledgers
+        if (! $lines && in_array($type, Voucher::INVOICE_TYPES, true)) {
+            foreach ($lineLedgers as $ledgerId => $amount) {
+                $lines[] = ['item_id' => null, 'ledger_id' => $ledgerId, 'description' => Ledger::find($ledgerId)->name, 'qty' => 1, 'rate' => $amount, 'taxable_value' => $amount, 'gst_rate' => 0, 'track_stock' => false];
+            }
+        }
+
+        $taxable = round(array_sum(array_column($lines, 'taxable_value')), 2);
+        $totalTax = array_sum($tax);
+        foreach ($lines as &$line) {
+            // spread the voucher's tax over its lines in proportion to value, for GST reports
+            $share = $taxable > 0 ? $line['taxable_value'] / $taxable : 0;
+            foreach ($tax as $head => $amt) {
+                $line[$head] = round($amt * $share, 2);
+            }
+            if ($line['gst_rate'] == 0 && $line['taxable_value'] > 0 && $totalTax > 0) {
+                $line['gst_rate'] = round(($tax['cgst'] + $tax['sgst'] + $tax['igst']) / $taxable * 100, 2);
+            }
+            $line['total'] = round($line['taxable_value'] + $line['cgst'] + $line['sgst'] + $line['igst'] + $line['cess'], 2);
+        }
+        unset($line);
+
+        $partyName = trim((string) $v->PARTYLEDGERNAME);
+        $party = $this->ledgers[mb_strtolower($partyName)] ?? null;
+        $company = $this->current->require();
+        $pos = trim((string) $v->PLACEOFSUPPLY);
+        $posCode = array_search(mb_strtolower($pos), array_map('mb_strtolower', IndianStates::STATES), true) ?: ($party?->state_code ?? $company->state_code);
+        $partyAmount = $party ? abs(collect($entries)->where('ledger_id', $party->id)->sum(fn ($e) => $e['debit'] - $e['credit'])) : 0;
+
+        $this->vouchers->createRaw([
+            'type' => $type,
+            'number' => $number,
+            'date' => $date,
+            'party_ledger_id' => $party?->id,
+            'party_name' => $party?->name ?? ($partyName ?: null),
+            'party_gstin' => $party?->gstin,
+            'place_of_supply' => $posCode,
+            'is_inter_state' => $posCode !== $company->state_code,
+            'reference_no' => mb_substr(trim((string) $v->REFERENCE), 0, 50) ?: null,
+            'narration' => mb_substr(trim((string) $v->NARRATION), 0, 500) ?: null,
+            'taxable_amount' => $taxable,
+            'subtotal' => $taxable,
+            ...array_map(fn ($a) => round($a, 2), $tax),
+            'total' => round($partyAmount ?: array_sum(array_column($entries, 'debit')), 2),
+            'meta' => ['source' => 'tally', 'tally_type' => $tallyType, 'guid' => (string) $v->GUID ?: null],
+        ], $lines, array_values($entries));
+
+        return true;
+    }
+
+    /** Adds one Tally ledger line; returns our ledger id. */
+    private function addEntry(array &$entries, array &$tax, array &$lineLedgers, string $ledgerName, float $amount, bool $trackLineLedgers = true): int
+    {
+        $ledger = $this->ledgers[mb_strtolower(trim($ledgerName))] ?? throw new \RuntimeException("Unknown ledger \"{$ledgerName}\". Import masters first.");
+        $key = $ledger->id;
+        $entries[$key] ??= ['ledger_id' => $ledger->id, 'debit' => 0.0, 'credit' => 0.0];
+        $amount < 0 ? $entries[$key]['debit'] += -$amount : $entries[$key]['credit'] += $amount;
+        $entries[$key]['debit'] = round($entries[$key]['debit'], 2);
+        $entries[$key]['credit'] = round($entries[$key]['credit'], 2);
+
+        if ($ledger->type === 'tax' && $ledger->tax_head) {
+            $tax[$ledger->tax_head] += abs($amount);
+        } elseif ($trackLineLedgers && in_array($ledger->type, ['sales', 'purchase'], true)) {
+            $lineLedgers[$ledger->id] = round(($lineLedgers[$ledger->id] ?? 0) + abs($amount), 2);
+        }
+
+        return $ledger->id;
+    }
+
+    private function guessType(string $name): string
+    {
+        $n = mb_strtolower($name);
+        foreach (self::TYPE_FROM_TALLY as $needle => $type) {
+            if (str_contains($n, $needle)) {
+                return $type;
+            }
+        }
+
+        return 'journal';
+    }
+
+    // ---------------------------------------------------------------- export
+
+    public function export(string $from, string $to, bool $masters = true, bool $vouchers = true): string
+    {
+        $company = $this->current->require();
+        $w = new \XMLWriter;
+        $w->openMemory();
+        $w->setIndent(true);
+        $w->startDocument('1.0', 'UTF-8');
+        $w->startElement('ENVELOPE');
+        $w->startElement('HEADER');
+        $w->writeElement('TALLYREQUEST', 'Import Data');
+        $w->endElement();
+        $w->startElement('BODY');
+        $w->startElement('IMPORTDATA');
+        $w->startElement('REQUESTDESC');
+        $w->writeElement('REPORTNAME', 'All Masters');
+        $w->startElement('STATICVARIABLES');
+        $w->writeElement('SVCURRENTCOMPANY', $company->name);
+        $w->endElement();
+        $w->endElement();
+        $w->startElement('REQUESTDATA');
+
+        if ($masters) {
+            $this->exportMasters($w);
+        }
+        if ($vouchers) {
+            $this->exportVouchers($w, $from, $to);
+        }
+
+        $w->endElement(); // REQUESTDATA
+        $w->endElement(); // IMPORTDATA
+        $w->endElement(); // BODY
+        $w->endElement(); // ENVELOPE
+
+        return $w->outputMemory();
+    }
+
+    private function message(\XMLWriter $w, callable $body): void
+    {
+        $w->startElement('TALLYMESSAGE');
+        $w->writeAttribute('xmlns:UDF', 'TallyUDF');
+        $body();
+        $w->endElement();
+    }
+
+    private function exportMasters(\XMLWriter $w): void
+    {
+        $groups = AccountGroup::all()->keyBy('id');
+        // Tally already has the standard groups; send only the ones the user created
+        foreach ($groups->whereNull('system_code')->sortBy('id') as $g) {
+            $this->message($w, function () use ($w, $g, $groups) {
+                $w->startElement('GROUP');
+                $w->writeAttribute('NAME', $g->name);
+                $w->writeAttribute('ACTION', 'Create');
+                $w->startElement('NAME.LIST');
+                $w->writeElement('NAME', $g->name);
+                $w->endElement();
+                $w->writeElement('PARENT', $groups[$g->parent_id]->name ?? '');
+                $w->endElement();
+            });
+        }
+
+        foreach (Unit::all() as $u) {
+            $this->message($w, function () use ($w, $u) {
+                $w->startElement('UNIT');
+                $w->writeAttribute('NAME', $u->name);
+                $w->writeAttribute('ACTION', 'Create');
+                $w->writeElement('NAME', $u->name);
+                $w->writeElement('ISSIMPLEUNIT', 'Yes');
+                $w->endElement();
+            });
+        }
+
+        foreach (Ledger::with('group')->get() as $l) {
+            $this->message($w, function () use ($w, $l) {
+                $w->startElement('LEDGER');
+                $w->writeAttribute('NAME', $l->name);
+                $w->writeAttribute('ACTION', 'Create');
+                $w->startElement('NAME.LIST');
+                $w->writeElement('NAME', $l->name);
+                $w->endElement();
+                $w->writeElement('PARENT', $l->group->name);
+                $w->writeElement('OPENINGBALANCE', $this->tallyAmount((float) $l->opening_balance));
+                $w->writeElement('ISBILLWISEON', $l->type === 'party' ? 'Yes' : 'No');
+                if ($l->type === 'tax' && $l->tax_head) {
+                    $w->writeElement('TAXTYPE', 'GST');
+                    $w->writeElement('GSTDUTYHEAD', strtoupper($l->tax_head) === 'CGST' ? 'Central Tax' : (strtoupper($l->tax_head) === 'SGST' ? 'State Tax' : (strtoupper($l->tax_head) === 'IGST' ? 'Integrated Tax' : 'Cess')));
+                }
+                if ($l->gstin) {
+                    $w->writeElement('PARTYGSTIN', $l->gstin);
+                    $w->writeElement('GSTREGISTRATIONTYPE', 'Regular');
+                }
+                if ($l->state_code) {
+                    $w->writeElement('LEDSTATENAME', IndianStates::name($l->state_code));
+                }
+                if ($l->address) {
+                    $w->startElement('ADDRESS.LIST');
+                    $w->writeElement('ADDRESS', $l->address);
+                    $w->endElement();
+                }
+                foreach (['pincode' => 'PINCODE', 'phone' => 'LEDGERMOBILE', 'email' => 'EMAIL', 'pan' => 'INCOMETAXNUMBER'] as $field => $tag) {
+                    if ($l->{$field}) {
+                        $w->writeElement($tag, $l->{$field});
+                    }
+                }
+                if ($l->credit_days) {
+                    $w->writeElement('BILLCREDITPERIOD', $l->credit_days.' Days');
+                }
+                $w->endElement();
+            });
+        }
+
+        foreach (Item::with('unit')->get() as $i) {
+            $this->message($w, function () use ($w, $i) {
+                $unit = $i->unit?->name ?? 'Nos';
+                $w->startElement('STOCKITEM');
+                $w->writeAttribute('NAME', $i->name);
+                $w->writeAttribute('ACTION', 'Create');
+                $w->startElement('NAME.LIST');
+                $w->writeElement('NAME', $i->name);
+                $w->endElement();
+                $w->writeElement('BASEUNITS', $unit);
+                $this->rawElement($w, 'GSTAPPLICABLE', '&#4; Applicable');
+                $w->writeElement('OPENINGBALANCE', ((float) $i->opening_qty).' '.$unit);
+                $w->writeElement('OPENINGVALUE', $this->tallyAmount((float) $i->opening_value));
+                $w->startElement('GSTDETAILS.LIST');
+                $w->writeElement('APPLICABLEFROM', Carbon::parse($this->current->require()->books_begin)->format('Ymd'));
+                $w->writeElement('HSNCODE', (string) $i->hsn_sac);
+                $w->writeElement('TAXABILITY', $i->tax_category === 'taxable' ? 'Taxable' : 'Exempt');
+                $w->startElement('STATEWISEDETAILS.LIST');
+                $this->rawElement($w, 'STATENAME', '&#4; Any');
+                foreach (['Integrated Tax' => 1, 'Central Tax' => 0.5, 'State Tax' => 0.5] as $head => $factor) {
+                    $w->startElement('RATEDETAILS.LIST');
+                    $w->writeElement('GSTRATEDUTYHEAD', $head);
+                    $w->writeElement('GSTRATE', (string) ((float) $i->gst_rate * $factor));
+                    $w->endElement();
+                }
+                $w->endElement();
+                $w->endElement();
+                $w->endElement();
+            });
+        }
+    }
+
+    private function exportVouchers(\XMLWriter $w, string $from, string $to): void
+    {
+        $vouchers = Voucher::with('items.item.unit', 'entries.ledger', 'party')->where('status', 'posted')
+            ->whereBetween('date', [$from, $to])->orderBy('date')->orderBy('id')->get();
+
+        foreach ($vouchers as $v) {
+            $this->message($w, function () use ($w, $v) {
+                $tallyType = self::TYPE_TO_TALLY[$v->type];
+                $stockLines = $v->items->filter(fn ($i) => $i->item_id && $i->item?->type === 'goods');
+                $allocatedLedgers = $stockLines->pluck('ledger_id')->unique()->all();
+
+                $w->startElement('VOUCHER');
+                $w->writeAttribute('VCHTYPE', $tallyType);
+                $w->writeAttribute('ACTION', 'Create');
+                $w->writeAttribute('OBJVIEW', $stockLines->isNotEmpty() ? 'Invoice Voucher View' : 'Accounting Voucher View');
+                $w->writeElement('DATE', $v->date->format('Ymd'));
+                $w->writeElement('VOUCHERTYPENAME', $tallyType);
+                $w->writeElement('VOUCHERNUMBER', $v->number);
+                if ($v->party) {
+                    $w->writeElement('PARTYLEDGERNAME', $v->party->system_code === 'cash' ? 'Cash' : $v->party->name);
+                }
+                if ($v->reference_no) {
+                    $w->writeElement('REFERENCE', $v->reference_no);
+                }
+                if ($v->place_of_supply) {
+                    $w->writeElement('PLACEOFSUPPLY', IndianStates::name($v->place_of_supply));
+                }
+                $w->writeElement('NARRATION', (string) $v->narration);
+                $w->writeElement('ISINVOICE', $stockLines->isNotEmpty() ? 'Yes' : 'No');
+                $w->writeElement('PERSISTEDVIEW', $stockLines->isNotEmpty() ? 'Invoice Voucher View' : 'Accounting Voucher View');
+
+                foreach ($v->entries as $e) {
+                    // amounts already carried by the stock lines' allocations are not repeated
+                    if (in_array($e->ledger_id, $allocatedLedgers, true) && $stockLines->isNotEmpty()) {
+                        $remaining = (float) $e->debit + (float) $e->credit - $stockLines->where('ledger_id', $e->ledger_id)->sum('taxable_value');
+                        if (abs($remaining) < 0.01) {
+                            continue;
+                        }
+                    }
+                    $signed = (float) $e->debit - (float) $e->credit;
+                    $w->startElement('ALLLEDGERENTRIES.LIST');
+                    $w->writeElement('LEDGERNAME', $e->ledger->system_code === 'cash' ? 'Cash' : $e->ledger->name);
+                    $w->writeElement('ISDEEMEDPOSITIVE', $signed > 0 ? 'Yes' : 'No');
+                    $w->writeElement('ISPARTYLEDGER', $e->ledger_id === $v->party_ledger_id ? 'Yes' : 'No');
+                    $w->writeElement('AMOUNT', $this->tallyAmount($signed));
+                    $w->endElement();
+                }
+
+                $outward = in_array($v->type, ['sales', 'debit_note'], true);
+                foreach ($stockLines as $line) {
+                    $unit = $line->unit ?: ($line->item->unit?->name ?? 'Nos');
+                    $w->startElement('ALLINVENTORYENTRIES.LIST');
+                    $w->writeElement('STOCKITEMNAME', $line->item->name);
+                    $w->writeElement('ISDEEMEDPOSITIVE', $outward ? 'No' : 'Yes');
+                    $w->writeElement('RATE', number_format((float) $line->rate, 2, '.', '').'/'.$unit);
+                    $w->writeElement('AMOUNT', $this->tallyAmount($outward ? -(float) $line->taxable_value : (float) $line->taxable_value));
+                    $w->writeElement('ACTUALQTY', ' '.((float) $line->qty).' '.$unit);
+                    $w->writeElement('BILLEDQTY', ' '.((float) $line->qty).' '.$unit);
+                    $w->startElement('ACCOUNTINGALLOCATIONS.LIST');
+                    $w->writeElement('LEDGERNAME', $line->ledger_id ? Ledger::find($line->ledger_id)?->name : ($outward ? 'Sales' : 'Purchase'));
+                    $w->writeElement('ISDEEMEDPOSITIVE', $outward ? 'No' : 'Yes');
+                    $w->writeElement('AMOUNT', $this->tallyAmount($outward ? -(float) $line->taxable_value : (float) $line->taxable_value));
+                    $w->endElement();
+                    $w->endElement();
+                }
+                $w->endElement();
+            });
+        }
+    }
+
+    /** Tally marks some fixed values with a &#4; prefix that must not be escaped. */
+    private function rawElement(\XMLWriter $w, string $tag, string $raw): void
+    {
+        $w->startElement($tag);
+        $w->writeRaw($raw);
+        $w->endElement();
+    }
+
+    /** Ours: +debit / -credit. Tally: -debit / +credit. */
+    private function tallyAmount(float $signedDebit): string
+    {
+        return number_format(-$signedDebit, 2, '.', '');
+    }
+}
