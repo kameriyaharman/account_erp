@@ -18,6 +18,7 @@ Route::prefix('v1')->group(function () {
     });
 
     Route::get('states', [LookupController::class, 'states']);
+    Route::get('gstin-captcha', [LookupController::class, 'gstinCaptcha'])->middleware('throttle:20,1');
     Route::get('gstin/{gstin}', [LookupController::class, 'gstin'])->middleware('throttle:30,1');
 
     Route::middleware('auth:sanctum')->group(function () {

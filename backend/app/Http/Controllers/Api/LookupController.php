@@ -17,9 +17,15 @@ class LookupController extends Controller
     }
 
     /** GSTIN check: validity, state and PAN always; legal name and address when a provider is configured. */
-    public function gstin(string $gstin, GstinLookupService $lookup)
+    public function gstin(Request $request, string $gstin, GstinLookupService $lookup)
     {
-        return $lookup->lookup($gstin);
+        return $lookup->lookup($gstin, $request->query('token'), $request->query('captcha'));
+    }
+
+    /** A captcha image from the free GST portal search, for fetching name and address. */
+    public function gstinCaptcha(GstinLookupService $lookup)
+    {
+        return $lookup->captcha();
     }
 
     public function audit(Request $request, CurrentCompany $current)

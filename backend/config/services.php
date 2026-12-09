@@ -37,7 +37,8 @@ return [
 
     // GSTIN name/address lookup. Without a provider only state + PAN are filled.
     'gstin' => [
-        'provider' => env('GSTIN_PROVIDER'), // cashfree
+        'provider' => env('GSTIN_PROVIDER'), // cashfree (paid, no captcha). Empty = free GST portal search with captcha.
+        'portal' => env('GSTIN_PORTAL_LOOKUP', true),
         'cashfree' => [
             'id' => env('CASHFREE_CLIENT_ID'),
             'secret' => env('CASHFREE_CLIENT_SECRET'),
