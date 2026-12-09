@@ -1,0 +1,92 @@
+import { useEffect, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Package, Plus } from 'lucide-react'
+import { ApiError, api, post, put } from '../lib/api'
+import { useItems, useUnits, type Item } from '../lib/hooks'
+import { money } from '../lib/format'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Input, PageHeader, Select, Spinner } from '../components/ui'
+
+export function ItemList() {
+  const [search, setSearch] = useState('')
+  const { data = [], isLoading } = useItems(search)
+  const stock = useQuery({ queryKey: ['stock'], queryFn: () => api<any[]>('/reports/stock') })
+  const qty = (id: number) => stock.data?.find((s) => s.item_id === id)
+  return (
+    <div>
+      <PageHeader title="Items & stock" actions={<><Link to="/reports/stock"><Button variant="secondary">Stock report</Button></Link><Link to="/items/new"><Button><Plus className="size-4" /> Add item</Button></Link></>} />
+      <Input placeholder="Search by name, code, HSN or barcode" value={search} onChange={(e) => setSearch(e.target.value)} className="mb-4" />
+      <Card>
+        {isLoading ? <Spinner /> : data.length === 0 ? (
+          <Empty icon={<Package className="size-6" />} title="No items yet" text="Add the products or services you sell. Price, HSN and GST fill in automatically on invoices." action={<Link to="/items/new"><Button>Add first item</Button></Link>} />
+        ) : data.map((i) => {
+          const s = qty(i.id)
+          return (
+            <Link key={i.id} to={`/items/${i.id}/edit`} className="flex items-center justify-between border-b border-slate-100 px-4 py-3 last:border-0 hover:bg-slate-50">
+              <div>
+                <p className="font-medium">{i.name} {i.type === 'service' && <Badge tone="blue">Service</Badge>}</p>
+                <p className="text-xs text-slate-500">{[i.hsn_sac && `HSN ${i.hsn_sac}`, `GST ${Number(i.gst_rate)}%`, `Sale ₹${money(i.sale_price)}`].filter(Boolean).join(' · ')}</p>
+              </div>
+              {s && <span className={s.low ? 'text-sm font-medium text-red-600 num' : 'text-sm text-slate-600 num'}>{s.closing_qty} {s.unit}</span>}
+            </Link>
+          )
+        })}
+      </Card>
+    </div>
+  )
+}
+
+export function ItemForm() {
+  const { id } = useParams()
+  const navigate = useNavigate()
+  const qc = useQueryClient()
+  const { data: units = [] } = useUnits()
+  const existing = useQuery({ queryKey: ['item', id], queryFn: () => api<Item>(`/items/${id}`), enabled: !!id })
+  const [f, setF] = useState({ name: '', type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', sale_price: '', purchase_price: '', price_includes_tax: false, opening_qty: '', opening_value: '', reorder_level: '', sku: '', barcode: '' })
+  const [error, setError] = useState<ApiError | null>(null)
+  const [busy, setBusy] = useState(false)
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((p) => ({ ...p, [k]: e.target.value }))
+
+  useEffect(() => {
+    const i = existing.data
+    if (i) setF({ name: i.name, type: i.type, hsn_sac: i.hsn_sac ?? '', unit_id: i.unit_id ? String(i.unit_id) : '', gst_rate: String(Number(i.gst_rate)), sale_price: String(Number(i.sale_price) || ''), purchase_price: String(Number(i.purchase_price) || ''), price_includes_tax: i.price_includes_tax, opening_qty: String(Number(i.opening_qty) || ''), opening_value: String(Number(i.opening_value) || ''), reorder_level: i.reorder_level ? String(Number(i.reorder_level)) : '', sku: i.sku ?? '', barcode: i.barcode ?? '' })
+  }, [existing.data])
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setError(null)
+    const body = { ...f, unit_id: f.unit_id || null, sale_price: f.sale_price || 0, purchase_price: f.purchase_price || 0, opening_qty: f.opening_qty || 0, opening_value: f.opening_value || 0, reorder_level: f.reorder_level || null }
+    try {
+      id ? await put(`/items/${id}`, body) : await post('/items', body)
+      qc.invalidateQueries({ queryKey: ['items'] })
+      navigate('/items')
+    } catch (err) { setError(err as ApiError) } finally { setBusy(false) }
+  }
+
+  if (id && existing.isLoading) return <Spinner />
+  return (
+    <form onSubmit={submit}>
+      <PageHeader title={id ? 'Edit item' : 'Add item'} back="/items" />
+      <ErrorBox error={error} />
+      <Card className="grid gap-4 p-5 md:grid-cols-3">
+        <Field label="Item name" error={error?.field('name')} className="md:col-span-2"><Input value={f.name} onChange={set('name')} required autoFocus /></Field>
+        <Field label="Type"><Select value={f.type} onChange={set('type')}><option value="goods">Product (has stock)</option><option value="service">Service</option></Select></Field>
+        <Field label={f.type === 'goods' ? 'HSN code' : 'SAC code'}><Input value={f.hsn_sac} onChange={set('hsn_sac')} /></Field>
+        <Field label="GST rate"><Select value={f.gst_rate} onChange={set('gst_rate')}>{[0, 0.25, 1.5, 3, 5, 12, 18, 28, 40].map((r) => <option key={r} value={r}>{r}%</option>)}</Select></Field>
+        <Field label="Unit"><Select value={f.unit_id} onChange={set('unit_id')}><option value="">—</option>{units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></Field>
+        <Field label="Sale price ₹"><Input value={f.sale_price} onChange={set('sale_price')} inputMode="decimal" /></Field>
+        <Field label="Purchase price ₹"><Input value={f.purchase_price} onChange={set('purchase_price')} inputMode="decimal" /></Field>
+        <label className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" checked={f.price_includes_tax} onChange={(e) => setF({ ...f, price_includes_tax: e.target.checked })} className="size-4 accent-brand-700" /> Prices include GST</label>
+        {f.type === 'goods' && (
+          <>
+            <Field label="Opening stock (qty)"><Input value={f.opening_qty} onChange={set('opening_qty')} inputMode="decimal" /></Field>
+            <Field label="Opening stock value ₹"><Input value={f.opening_value} onChange={set('opening_value')} inputMode="decimal" /></Field>
+            <Field label="Alert me below (qty)"><Input value={f.reorder_level} onChange={set('reorder_level')} inputMode="decimal" /></Field>
+            <Field label="Item code / SKU"><Input value={f.sku} onChange={set('sku')} /></Field>
+            <Field label="Barcode"><Input value={f.barcode} onChange={set('barcode')} /></Field>
+          </>
+        )}
+      </Card>
+      <Button size="lg" className="mt-4 w-full md:w-auto" loading={busy}>Save item</Button>
+    </form>
+  )
+}

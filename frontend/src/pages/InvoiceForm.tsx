@@ -1,0 +1,182 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Plus, Trash2 } from 'lucide-react'
+import { ApiError, api, post, put } from '../lib/api'
+import { useAuth } from '../lib/auth'
+import { useItems, useLedgers, useStates } from '../lib/hooks'
+import { money, rupees, today } from '../lib/format'
+import { Button, Card, ErrorBox, Field, Input, PageHeader, Select, Spinner } from '../components/ui'
+import { Picker } from '../components/Picker'
+import { QuickParty } from './Parties'
+
+type Line = { key: number; item_id: number | null; description: string; hsn_sac: string; qty: string; unit: string; rate: string; discount_percent: string; gst_rate: string }
+
+const CONFIG: Record<string, { title: string; party: string; partyKind: 'customer' | 'supplier'; base: string; priceField: 'sale_price' | 'purchase_price' }> = {
+  sales: { title: 'Sale invoice', party: 'Customer', partyKind: 'customer', base: '/sales', priceField: 'sale_price' },
+  purchase: { title: 'Purchase bill', party: 'Supplier', partyKind: 'supplier', base: '/purchases', priceField: 'purchase_price' },
+  credit_note: { title: 'Sales return (credit note)', party: 'Customer', partyKind: 'customer', base: '/sales-returns', priceField: 'sale_price' },
+  debit_note: { title: 'Purchase return (debit note)', party: 'Supplier', partyKind: 'supplier', base: '/purchase-returns', priceField: 'purchase_price' },
+}
+
+let seq = 1
+const blank = (): Line => ({ key: seq++, item_id: null, description: '', hsn_sac: '', qty: '1', unit: '', rate: '', discount_percent: '', gst_rate: '18' })
+const r2 = (n: number) => Math.round(n * 100) / 100
+
+export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
+  const cfg = CONFIG[type]
+  const { id } = useParams()
+  const navigate = useNavigate()
+  const qc = useQueryClient()
+  const { company } = useAuth()
+  const { data: parties = [] } = useLedgers('party,cash,bank')
+  const { data: items = [] } = useItems()
+  const { data: states = [] } = useStates()
+  const existing = useQuery({ queryKey: ['voucher', id], queryFn: () => api(`/vouchers/${id}`), enabled: !!id })
+
+  const [partyId, setPartyId] = useState<number | null>(null)
+  const [vDate, setVDate] = useState(today())
+  const [pos, setPos] = useState('')
+  const [refNo, setRefNo] = useState('')
+  const [refDate, setRefDate] = useState('')
+  const [narration, setNarration] = useState('')
+  const [lines, setLines] = useState<Line[]>([blank()])
+  const [newParty, setNewParty] = useState<string | null>(null)
+  const [error, setError] = useState<ApiError | null>(null)
+  const [busy, setBusy] = useState(false)
+  const nextNo = useQuery({ queryKey: ['next', type, vDate], queryFn: () => api('/vouchers/next-number', { query: { type, date: vDate } }), enabled: !id })
+
+  useEffect(() => {
+    const v = existing.data
+    if (!v) return
+    setPartyId(v.party_ledger_id); setVDate(v.date); setPos(v.place_of_supply ?? ''); setRefNo(v.reference_no ?? ''); setRefDate(v.reference_date ?? ''); setNarration(v.narration ?? '')
+    setLines(v.items.map((i: any) => ({ key: seq++, item_id: i.item_id, description: i.description, hsn_sac: i.hsn_sac ?? '', qty: String(Number(i.qty)), unit: i.unit ?? '', rate: String(Number(i.rate)), discount_percent: Number(i.discount_percent) ? String(Number(i.discount_percent)) : '', gst_rate: String(Number(i.gst_rate)) })))
+  }, [existing.data])
+
+  const party = parties.find((p) => p.id === partyId)
+  const placeOfSupply = pos || party?.state_code || company?.state_code || ''
+  const inter = placeOfSupply !== company?.state_code
+
+  // live totals, same maths as the server (server is the source of truth on save)
+  const totals = useMemo(() => {
+    let taxable = 0, tax = 0
+    const rows = lines.map((l) => {
+      const gross = r2(Number(l.qty || 0) * Number(l.rate || 0))
+      const value = r2(gross - r2((gross * Number(l.discount_percent || 0)) / 100))
+      const t = inter ? r2((value * Number(l.gst_rate)) / 100) : 2 * r2((value * Number(l.gst_rate)) / 200)
+      taxable += value; tax += t
+      return { value, tax: t }
+    })
+    const exact = r2(taxable + tax)
+    return { rows, taxable: r2(taxable), tax: r2(tax), round: r2(Math.round(exact) - exact), total: Math.round(exact) }
+  }, [lines, inter])
+
+  const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)))
+  const pickItem = (key: number, itemId: number | null) => {
+    const it = items.find((i) => i.id === itemId)
+    if (!it) return setLine(key, { item_id: null })
+    setLine(key, { item_id: it.id, description: it.name, hsn_sac: it.hsn_sac ?? '', unit: it.unit?.name ?? '', rate: String(Number(it[cfg.priceField]) || ''), gst_rate: String(Number(it.gst_rate)) })
+    if (lines[lines.length - 1].key === key) setLines((ls) => [...ls, blank()])
+  }
+
+  const save = async (andNew = false) => {
+    setBusy(true); setError(null)
+    const body = {
+      type, date: vDate, party_ledger_id: partyId, place_of_supply: pos || null, reference_no: refNo || null, reference_date: refDate || null, narration: narration || null,
+      items: lines.filter((l) => l.description || l.item_id).map((l) => ({
+        item_id: l.item_id, description: l.description, hsn_sac: l.hsn_sac || null, qty: Number(l.qty), unit: l.unit || null,
+        rate: Number(l.rate || 0), discount_percent: Number(l.discount_percent || 0), gst_rate: Number(l.gst_rate),
+      })),
+    }
+    try {
+      const v = id ? await put(`/vouchers/${id}`, body) : await post('/vouchers', body)
+      qc.invalidateQueries()
+      if (andNew) { setLines([blank()]); setPartyId(null); setRefNo(''); setNarration('') } else navigate(`${cfg.base}/${v.id}`)
+    } catch (e) {
+      setError(e as ApiError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); save() } }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  if (id && existing.isLoading) return <Spinner />
+  const itemOptions = items.map((i) => ({ id: i.id, label: i.name, sub: [i.hsn_sac && `HSN ${i.hsn_sac}`, `GST ${Number(i.gst_rate)}%`, `₹${money(i[cfg.priceField])}`].filter(Boolean).join(' · ') }))
+
+  return (
+    <div>
+      <PageHeader title={(id ? 'Edit ' : 'New ') + cfg.title.toLowerCase()} subtitle={id ? existing.data?.number : `No. ${nextNo.data?.number ?? '…'}`} back={cfg.base} />
+      <ErrorBox error={error} />
+
+      <Card className="mb-4 grid gap-4 p-4 md:grid-cols-4 md:p-5">
+        <Field label={cfg.party} className="md:col-span-2" error={error?.field('party_ledger_id')}>
+          <Picker autoFocus value={partyId} onChange={(v) => setPartyId(v)} placeholder={`Search ${cfg.party.toLowerCase()} by name, GSTIN, phone`}
+            options={parties.map((p) => ({ id: p.id, label: p.name, sub: [p.gstin, p.state_name, p.phone].filter(Boolean).join(' · ') || (p.type !== 'party' ? 'Cash / bank (walk-in)' : '') }))}
+            onCreate={(t) => setNewParty(t)} createLabel={`Add new ${cfg.party.toLowerCase()}`} />
+        </Field>
+        <Field label="Date" error={error?.field('date')}><Input type="date" value={vDate} onChange={(e) => setVDate(e.target.value)} /></Field>
+        <Field label="Place of supply" hint={inter ? 'Other state: IGST applies' : 'Same state: CGST + SGST'}>
+          <Select value={placeOfSupply} onChange={(e) => setPos(e.target.value)}>
+            {states.map((s) => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}
+          </Select>
+        </Field>
+        {type !== 'sales' && (
+          <>
+            <Field label={type === 'purchase' ? 'Supplier invoice no.' : 'Original invoice no.'}><Input value={refNo} onChange={(e) => setRefNo(e.target.value)} /></Field>
+            <Field label={type === 'purchase' ? 'Supplier invoice date' : 'Original invoice date'}><Input type="date" value={refDate} onChange={(e) => setRefDate(e.target.value)} /></Field>
+          </>
+        )}
+      </Card>
+
+      <Card className="mb-4">
+        <div className="hidden grid-cols-[1fr_80px_70px_110px_70px_80px_110px_36px] gap-2 border-b border-slate-100 px-4 py-2 text-xs font-medium uppercase text-slate-500 md:grid">
+          <span>Item / service</span><span>HSN</span><span className="text-right">Qty</span><span className="text-right">Rate ₹</span><span className="text-right">Disc %</span><span className="text-right">GST %</span><span className="text-right">Amount ₹</span><span />
+        </div>
+        {lines.map((l, i) => (
+          <div key={l.key} className="grid grid-cols-6 gap-2 border-b border-slate-100 p-3 md:grid-cols-[1fr_80px_70px_110px_70px_80px_110px_36px] md:items-center md:px-4 md:py-2">
+            <div className="col-span-6 md:col-span-1">
+              <Picker value={l.item_id} onChange={(v) => pickItem(l.key, v)} options={itemOptions} placeholder={l.description || 'Search item or type description'}
+                onCreate={(t) => setLine(l.key, { item_id: null, description: t })} createLabel="Use as description" />
+            </div>
+            <Input className="col-span-2 md:col-span-1" placeholder="HSN" value={l.hsn_sac} onChange={(e) => setLine(l.key, { hsn_sac: e.target.value })} />
+            <Input className="col-span-2 text-right md:col-span-1" inputMode="decimal" placeholder="Qty" value={l.qty} onChange={(e) => setLine(l.key, { qty: e.target.value })} />
+            <Input className="col-span-2 text-right md:col-span-1" inputMode="decimal" placeholder="Rate" value={l.rate} onChange={(e) => setLine(l.key, { rate: e.target.value })} />
+            <Input className="col-span-2 text-right md:col-span-1" inputMode="decimal" placeholder="Disc %" value={l.discount_percent} onChange={(e) => setLine(l.key, { discount_percent: e.target.value })} />
+            <Select className="col-span-2 md:col-span-1" value={l.gst_rate} onChange={(e) => setLine(l.key, { gst_rate: e.target.value })}>
+              {[0, 0.25, 1.5, 3, 5, 12, 18, 28, 40].map((r) => <option key={r} value={r}>{r}%</option>)}
+            </Select>
+            <p className="col-span-2 self-center text-right font-medium num md:col-span-1">{money(totals.rows[i]?.value + totals.rows[i]?.tax)}</p>
+            <button type="button" onClick={() => setLines(lines.length > 1 ? lines.filter((x) => x.key !== l.key) : [blank()])} className="justify-self-end rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label="Remove line"><Trash2 className="size-4" /></button>
+          </div>
+        ))}
+        <button type="button" onClick={() => setLines([...lines, blank()])} className="flex items-center gap-1 px-4 py-3 text-sm font-medium text-brand-700"><Plus className="size-4" /> Add line</button>
+      </Card>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <Field label="Note (optional)"><Input value={narration} onChange={(e) => setNarration(e.target.value)} placeholder="Shown on the invoice" /></Field>
+        <Card className="space-y-1.5 p-4 text-sm">
+          <Row label="Taxable value" value={totals.taxable} />
+          {inter ? <Row label="IGST" value={totals.tax} /> : <><Row label="CGST" value={totals.tax / 2} /><Row label="SGST" value={totals.tax / 2} /></>}
+          {totals.round !== 0 && <Row label="Round off" value={totals.round} />}
+          <div className="flex justify-between border-t border-slate-100 pt-2 text-lg font-semibold"><span>Total</span><span className="num">{rupees(totals.total)}</span></div>
+        </Card>
+      </div>
+
+      <div className="sticky bottom-20 z-10 mt-5 flex gap-2 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-lg backdrop-blur md:bottom-4">
+        <Button size="lg" className="flex-1 md:flex-none" loading={busy} onClick={() => save()}>Save <kbd className="hidden rounded bg-white/20 px-1 text-xs md:inline">Ctrl+Enter</kbd></Button>
+        {!id && <Button size="lg" variant="secondary" onClick={() => save(true)} disabled={busy}>Save & new</Button>}
+      </div>
+
+      <QuickParty open={newParty !== null} name={newParty ?? ''} kind={cfg.partyKind} onClose={() => setNewParty(null)} onCreated={(p) => { setPartyId(p.id); setNewParty(null) }} />
+    </div>
+  )
+}
+
+function Row({ label, value }: { label: string; value: number }) {
+  return <div className="flex justify-between text-slate-600"><span>{label}</span><span className="num">{money(value)}</span></div>
+}

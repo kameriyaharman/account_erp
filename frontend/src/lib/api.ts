@@ -1,0 +1,51 @@
+// Small fetch wrapper: adds the login token and the selected company to every call.
+
+const BASE = import.meta.env.VITE_API_URL ?? '/api/v1'
+
+export class ApiError extends Error {
+  status: number
+  errors: Record<string, string[]>
+  constructor(status: number, message: string, errors: Record<string, string[]> = {}) {
+    super(message)
+    this.status = status
+    this.errors = errors
+  }
+  /** First message for a field, for showing under an input. */
+  field(name: string): string | undefined {
+    return this.errors[name]?.[0]
+  }
+}
+
+export const session = {
+  get token() { return localStorage.getItem('ct_token') },
+  set token(v: string | null) { v ? localStorage.setItem('ct_token', v) : localStorage.removeItem('ct_token') },
+  get companyId() { return localStorage.getItem('ct_company') },
+  set companyId(v: string | null) { v ? localStorage.setItem('ct_company', v) : localStorage.removeItem('ct_company') },
+}
+
+export async function api<T = any>(path: string, options: { method?: string; body?: unknown; query?: Record<string, unknown> } = {}): Promise<T> {
+  const url = new URL(BASE + path, window.location.origin)
+  Object.entries(options.query ?? {}).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v))
+  })
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (options.body !== undefined) headers['Content-Type'] = 'application/json'
+  if (session.token) headers.Authorization = `Bearer ${session.token}`
+  if (session.companyId) headers['X-Company-Id'] = session.companyId
+
+  const res = await fetch(url, { method: options.method ?? 'GET', headers, body: options.body !== undefined ? JSON.stringify(options.body) : undefined })
+  if (res.status === 204) return undefined as T
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    if (res.status === 401) {
+      session.token = null
+      if (!location.pathname.startsWith('/login')) location.href = '/login'
+    }
+    throw new ApiError(res.status, data.message ?? 'Something went wrong. Please try again.', data.errors)
+  }
+  return data as T
+}
+
+export const post = <T = any>(path: string, body: unknown) => api<T>(path, { method: 'POST', body })
+export const put = <T = any>(path: string, body: unknown) => api<T>(path, { method: 'PUT', body })
+export const del = (path: string) => api(path, { method: 'DELETE' })

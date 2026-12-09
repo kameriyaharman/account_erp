@@ -1,0 +1,76 @@
+import { Navigate, Route, Routes } from 'react-router-dom'
+import { useAuth } from './lib/auth'
+import Layout from './components/Layout'
+import { Spinner } from './components/ui'
+import { Login, Signup } from './pages/Auth'
+import Dashboard from './pages/Dashboard'
+import InvoiceForm from './pages/InvoiceForm'
+import { JournalForm, MoneyForm, VoucherList, VoucherView } from './pages/Vouchers'
+import { PartyForm, PartyList } from './pages/Parties'
+import { ItemForm, ItemList } from './pages/Items'
+import Accounts from './pages/Accounts'
+import { BalanceSheet, DayBook, Gst, LedgerReport, Outstanding, ProfitLoss, Register, ReportsHome, StockReport, TrialBalance } from './pages/Reports'
+import { NewCompany, Settings } from './pages/Settings'
+
+const INVOICE_ROUTES = [
+  { path: 'sales', type: 'sales', title: 'Sales', newLabel: 'New invoice' },
+  { path: 'purchases', type: 'purchase', title: 'Purchases', newLabel: 'New bill' },
+  { path: 'sales-returns', type: 'credit_note', title: 'Sales returns', newLabel: 'New credit note' },
+  { path: 'purchase-returns', type: 'debit_note', title: 'Purchase returns', newLabel: 'New debit note' },
+] as const
+
+export default function App() {
+  const { user, loading } = useAuth()
+  if (loading) return <Spinner />
+
+  if (!user) {
+    return (
+      <Routes>
+        <Route path="/signup" element={<Signup />} />
+        <Route path="*" element={<Login />} />
+      </Routes>
+    )
+  }
+
+  return (
+    <Routes>
+      <Route path="/login" element={<Navigate to="/" />} />
+      <Route path="/signup" element={<Navigate to="/" />} />
+      <Route element={<Layout />}>
+        <Route index element={<Dashboard />} />
+        {INVOICE_ROUTES.map((r) => [
+          <Route key={r.path} path={r.path} element={<VoucherList types={r.type} title={r.title} base={`/${r.path}`} newLabel={r.newLabel} />} />,
+          <Route key={r.path + 'n'} path={`${r.path}/new`} element={<InvoiceForm key="new" type={r.type} />} />,
+          <Route key={r.path + 'e'} path={`${r.path}/:id/edit`} element={<InvoiceForm type={r.type} />} />,
+          <Route key={r.path + 'v'} path={`${r.path}/:id`} element={<VoucherView base={`/${r.path}`} />} />,
+        ])}
+        <Route path="money" element={<VoucherList types="receipt,payment,contra,journal" title="Money in / out" base="/money" newLabel="New entry" />} />
+        <Route path="money/new" element={<MoneyForm />} />
+        <Route path="money/:id/edit" element={<MoneyForm />} />
+        <Route path="money/:id" element={<VoucherView base="/money" />} />
+        <Route path="journal/new" element={<JournalForm />} />
+        <Route path="journal/:id/edit" element={<JournalForm />} />
+        <Route path="parties" element={<PartyList />} />
+        <Route path="parties/new" element={<PartyForm />} />
+        <Route path="parties/:id/edit" element={<PartyForm />} />
+        <Route path="items" element={<ItemList />} />
+        <Route path="items/new" element={<ItemForm />} />
+        <Route path="items/:id/edit" element={<ItemForm />} />
+        <Route path="accounts" element={<Accounts />} />
+        <Route path="reports" element={<ReportsHome />} />
+        <Route path="reports/profit-loss" element={<ProfitLoss />} />
+        <Route path="reports/balance-sheet" element={<BalanceSheet />} />
+        <Route path="reports/trial-balance" element={<TrialBalance />} />
+        <Route path="reports/day-book" element={<DayBook />} />
+        <Route path="reports/ledger/:id" element={<LedgerReport />} />
+        <Route path="reports/stock" element={<StockReport />} />
+        <Route path="reports/outstanding" element={<Outstanding />} />
+        <Route path="reports/register/:type" element={<Register />} />
+        <Route path="gst" element={<Gst />} />
+        <Route path="settings" element={<Settings />} />
+        <Route path="settings/new-company" element={<NewCompany />} />
+        <Route path="*" element={<Navigate to="/" />} />
+      </Route>
+    </Routes>
+  )
+}
