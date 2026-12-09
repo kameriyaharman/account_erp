@@ -9,6 +9,7 @@ import { date, money, rupees, today, VOUCHER_LABEL } from '../lib/format'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, SearchInput, PageHeader, Select, Spinner } from '../components/ui'
 import { Picker } from '../components/Picker'
 import { InvoiceDocument, VoucherDocument } from '../components/InvoicePrint'
+import { QuickLedger, type QuickKind } from './Parties'
 
 /** List page shared by sales, purchases, returns and money entries. */
 export function VoucherList({ types, title, base, newLabel }: { types: string; title: string; base: string; newLabel: string }) {
@@ -127,6 +128,7 @@ export function MoneyForm() {
   const { data: all = [] } = useLedgers()
   const [from, setFrom] = useState<number | null>(null)
   const [to, setTo] = useState<number | null>(null)
+  const [adding, setAdding] = useState<{ side: 'from' | 'to'; name: string } | null>(null)
   const [amount, setAmount] = useState('')
   const [vDate, setVDate] = useState(today())
   const [refNo, setRefNo] = useState('')
@@ -166,8 +168,10 @@ export function MoneyForm() {
       <ErrorBox error={error} />
       <Card className="space-y-4 p-5">
         <Field label="Amount ₹" error={error?.field('amount')}><Input className="!h-14 text-2xl font-semibold" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus /></Field>
-        <Field label={cfg.from} error={error?.field('from_ledger_id')}><Picker value={from} onChange={setFrom} options={opts(cfg.fromTypes)} /></Field>
-        <Field label={cfg.to} error={error?.field('to_ledger_id') ?? error?.field('entries')}><Picker value={to} onChange={setTo} options={opts(cfg.toTypes)} /></Field>
+        <Field label={cfg.from} error={error?.field('from_ledger_id')}><Picker value={from} onChange={setFrom} options={opts(cfg.fromTypes)} placeholder="Search or add new"
+          onCreate={(t) => setAdding({ side: 'from', name: t })} createLabel="Add new" /></Field>
+        <Field label={cfg.to} error={error?.field('to_ledger_id') ?? error?.field('entries')}><Picker value={to} onChange={setTo} options={opts(cfg.toTypes)} placeholder="Search or add new"
+          onCreate={(t) => setAdding({ side: 'to', name: t })} createLabel="Add new" /></Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Date"><Input type="date" value={vDate} onChange={(e) => setVDate(e.target.value)} /></Field>
           <Field label="Cheque / UTR no."><Input value={refNo} onChange={(e) => setRefNo(e.target.value)} /></Field>
@@ -175,8 +179,18 @@ export function MoneyForm() {
         <Field label="Note"><Input value={narration} onChange={(e) => setNarration(e.target.value)} /></Field>
       </Card>
       <Button size="lg" className="mt-4 w-full" loading={busy} onClick={save}>Save</Button>
+      <QuickLedger open={adding !== null} name={adding?.name ?? ''} onClose={() => setAdding(null)}
+        kinds={kindsFor(adding?.side === 'from' ? cfg.fromTypes : cfg.toTypes, type, adding?.side)}
+        onCreated={(l) => { adding?.side === 'from' ? setFrom(l.id) : setTo(l.id); setAdding(null) }} />
     </div>
   )
+}
+
+/** Which kinds of new account make sense on each side of a money entry. */
+function kindsFor(types: string, type: string, side?: 'from' | 'to'): QuickKind[] {
+  if (!types.includes('party')) return ['bank']
+  if (type === 'receipt' && side === 'from') return ['customer', 'income', 'supplier']
+  return ['expense', 'supplier', 'customer']
 }
 
 /** Journal: free debit/credit lines for adjustments. */
@@ -190,6 +204,7 @@ export function JournalForm() {
   const [vDate, setVDate] = useState(today())
   const [narration, setNarration] = useState('')
   const [error, setError] = useState<ApiError | null>(null)
+  const [adding, setAdding] = useState<{ row: number; name: string } | null>(null)
 
   useEffect(() => {
     const v = existing.data
@@ -221,7 +236,8 @@ export function JournalForm() {
         {rows.map((r, i) => (
           <div key={i} className="grid grid-cols-[90px_1fr_110px_36px] items-center gap-2">
             <Select value={r.side} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, side: e.target.value } : x)))}><option value="debit">Dr</option><option value="credit">Cr</option></Select>
-            <Picker value={r.ledger_id} onChange={(id) => setRows(rows.map((x, j) => (j === i ? { ...x, ledger_id: id } : x)))} options={opts} />
+            <Picker value={r.ledger_id} onChange={(id) => setRows(rows.map((x, j) => (j === i ? { ...x, ledger_id: id } : x)))} options={opts}
+              onCreate={(t) => setAdding({ row: i, name: t })} createLabel="Add new account" />
             <Input className="text-right" inputMode="decimal" value={r.amount} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))} />
             <button onClick={() => rows.length > 2 && setRows(rows.filter((_, j) => j !== i))} className="p-2 text-slate-400 hover:text-red-600" aria-label="Remove"><Trash2 className="size-4" /></button>
           </div>
@@ -233,6 +249,8 @@ export function JournalForm() {
         <Field label="Narration"><Input value={narration} onChange={(e) => setNarration(e.target.value)} /></Field>
       </Card>
       <Button size="lg" className="mt-4 w-full" onClick={save}>Save journal</Button>
+      <QuickLedger open={adding !== null} name={adding?.name ?? ''} kinds={['expense', 'customer', 'supplier', 'income', 'bank']} onClose={() => setAdding(null)}
+        onCreated={(l) => { if (adding) setRows(rows.map((x, j) => (j === adding.row ? { ...x, ledger_id: l.id } : x))); setAdding(null) }} />
     </div>
   )
 }

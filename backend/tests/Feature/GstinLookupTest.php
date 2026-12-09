@@ -66,4 +66,18 @@ class GstinLookupTest extends TestCase
         $this->getJson('/api/v1/gstin/'.self::GSTIN.'?token='.$token.'&captcha=000000')->assertOk()
             ->assertJsonPath('needs_captcha', true)->assertJsonPath('error', 'Wrong captcha. Please type the new one.')->assertJsonPath('legal_name', null);
     }
+
+    public function test_portal_single_line_address_is_split(): void
+    {
+        $r = \App\Services\GstinLookupService::splitAddress('37, ITC LIMITED, J L NEHRU ROAD, KOLKATA, Kolkata, West Bengal, 700071');
+        $this->assertSame(['address' => '37, Itc Limited, J L Nehru Road', 'city' => 'Kolkata', 'pincode' => '700071'], $r);
+
+        $r = \App\Services\GstinLookupService::splitAddress('No.4, Thiruvalar Illam, North Avenue, Srinagar Colony, Saidapet, Chennai, Chennai, Tamil Nadu, 600015');
+        $this->assertSame(['address' => 'No.4, Thiruvalar Illam, North Avenue, Srinagar Colony, Saidapet', 'city' => 'Chennai', 'pincode' => '600015'], $r);
+
+        $r = \App\Services\GstinLookupService::fromPortal(['lgnm' => 'ITC LIMITED', 'pradr' => ['adr' => 'Plot 5, MIDC, Andheri East, Mumbai Suburban, Maharashtra, 400093']]);
+        $this->assertSame('Plot 5, MIDC, Andheri East', $r['address']);
+        $this->assertSame('Mumbai Suburban', $r['city']);
+        $this->assertSame('400093', $r['pincode']);
+    }
 }

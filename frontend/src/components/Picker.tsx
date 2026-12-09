@@ -41,13 +41,14 @@ export function Picker({ options, value, onChange, placeholder = 'Search…', on
       <div className="relative">
         <input
           autoFocus={autoFocus}
-          className="w-full h-11 md:h-10 rounded-xl border border-slate-200 bg-white pl-3 pr-8 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-100 placeholder:text-slate-400"
+          className="w-full h-11 md:h-10 rounded-xl border border-slate-200 bg-white pl-3.5 pr-8 text-slate-800 shadow-[0_1px_2px_rgb(15_23_42/.04)] outline-none transition hover:border-slate-300 focus:border-brand-500 focus:ring-4 focus:ring-brand-100 placeholder:text-slate-400"
           placeholder={selected ? selected.label : placeholder}
           value={open ? text : selected?.label ?? ''}
-          onFocus={() => { setOpen(true); setActive(0) }}
+          onMouseDown={() => { setOpen(true); setActive(0) }}
+          onBlur={() => setTimeout(() => setOpen(false), 150)}
           onChange={(e) => { setText(e.target.value); setOpen(true); setActive(0) }}
           onKeyDown={(e) => {
-            if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, filtered.length - 1)) }
+            if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) { setOpen(true); return } setActive((a) => Math.min(a + 1, filtered.length - 1)) }
             if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)) }
             if (e.key === 'Enter' && open) {
               e.preventDefault()
@@ -60,22 +61,23 @@ export function Picker({ options, value, onChange, placeholder = 'Search…', on
         <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
       </div>
       {open && (
-        <div className="absolute z-30 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
+        <div className="absolute z-30 mt-1.5 max-h-72 w-full min-w-64 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lift">
           {filtered.map((o, i) => (
             <button
               type="button"
               key={o.id}
               onMouseDown={(e) => { e.preventDefault(); pick(o) }}
-              className={cx('flex w-full flex-col items-start px-3 py-2 text-left text-sm', i === active ? 'bg-brand-50' : 'hover:bg-slate-50')}
+              className={cx('flex w-full flex-col items-start px-3.5 py-2 text-left text-sm', i === active ? 'bg-brand-50' : 'hover:bg-slate-50')}
             >
               <span className="font-medium text-slate-800">{o.label}</span>
               {o.sub && <span className="text-xs text-slate-500">{o.sub}</span>}
             </button>
           ))}
-          {filtered.length === 0 && !onCreate && <p className="px-3 py-2 text-sm text-slate-500">Nothing found</p>}
+          {filtered.length === 0 && <p className="px-3.5 py-2 text-sm text-slate-500">{text ? `No match for "${text}"` : 'Nothing here yet'}</p>}
           {onCreate && (
-            <button type="button" onMouseDown={(e) => { e.preventDefault(); onCreate(text); setOpen(false) }} className="flex w-full items-center gap-2 border-t border-slate-100 px-3 py-2 text-sm font-medium text-brand-700 hover:bg-brand-50">
-              <Plus className="size-4" /> {createLabel ?? 'Add new'} {text && `"${text}"`}
+            <button type="button" onMouseDown={(e) => { e.preventDefault(); onCreate(text); setOpen(false) }}
+              className={cx('sticky bottom-0 flex w-full items-center gap-2 border-t border-slate-100 bg-white px-3.5 py-2.5 text-sm font-semibold text-brand-700 hover:bg-brand-50', filtered.length === 0 && 'bg-brand-50/60')}>
+              <span className="flex size-6 items-center justify-center rounded-lg bg-brand-100"><Plus className="size-4" /></span> {createLabel ?? 'Add new'}{text && <span className="truncate font-normal text-slate-600">"{text}"</span>}
             </button>
           )}
         </div>

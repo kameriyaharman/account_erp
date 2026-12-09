@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Support\Gstin;
+use App\Support\IndianStates;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -33,7 +34,7 @@ class GstinLookupService
         if (! $base['valid']) {
             return $base;
         }
-        $key = 'gstin:'.$base['gstin'];
+        $key = 'gstin:v2:'.$base['gstin'];
         if ($cached = Cache::get($key)) {
             return array_merge($base, $cached);
         }
@@ -111,23 +112,54 @@ class GstinLookupService
     /** Map the GST portal's taxpayerDetails response to our fields. */
     public static function fromPortal(array $d): array
     {
-        $a = $d['pradr']['addr'] ?? [];
-        $street = collect([$a['flno'] ?? null, $a['bno'] ?? null, $a['bnm'] ?? null, $a['st'] ?? null, $a['loc'] ?? null])
-            ->map(fn ($p) => trim((string) $p))->filter()->unique()->implode(', ');
+        $p = $d['pradr'] ?? [];
+        $a = $p['addr'] ?? (isset($p['pncd']) ? $p : []);
+        if ($a) {
+            $street = collect([$a['flno'] ?? null, $a['bno'] ?? null, $a['bnm'] ?? null, $a['st'] ?? null, $a['loc'] ?? null, $a['locality'] ?? null])
+                ->map(fn ($x) => trim((string) $x))->filter(fn ($x) => $x !== '' && $x !== 'NA')->unique()->implode(', ');
+            $addr = ['address' => $street ?: null, 'city' => self::title(($a['city'] ?? null) ?: ($a['dst'] ?? null)), 'pincode' => isset($a['pncd']) ? (string) $a['pncd'] : null];
+        } else {
+            $addr = self::splitAddress((string) ($p['adr'] ?? ''));
+        }
 
         return [
             'source' => 'gst_portal',
             'found' => true,
             'legal_name' => self::title($d['lgnm'] ?? null),
             'trade_name' => self::title($d['tradeNam'] ?? null),
-            'address' => $street ?: ($d['pradr']['adr'] ?? null),
-            'city' => self::title(($a['city'] ?? null) ?: ($a['dst'] ?? null)),
-            'pincode' => isset($a['pncd']) ? (string) $a['pncd'] : null,
+            ...$addr,
             'status' => $d['sts'] ?? null,
             'business_type' => $d['ctb'] ?? null,
             'registered_on' => $d['rgdt'] ?? null,
             'gst_type' => str_contains(strtolower($d['dty'] ?? ''), 'composition') ? 'composition' : 'regular',
         ];
+    }
+
+    /**
+     * The portal usually sends one line: "37, ITC LIMITED, J L NEHRU ROAD, KOLKATA, Kolkata, West Bengal, 700071".
+     * Split it into street address, city and PIN (the state comes from the GSTIN itself).
+     */
+    public static function splitAddress(string $line): array
+    {
+        $parts = array_values(array_filter(array_map('trim', explode(',', $line)), fn ($x) => $x !== '' && strtoupper($x) !== 'NA'));
+        $pin = null;
+        if ($parts && preg_match('/^\d{6}$/', end($parts))) {
+            $pin = array_pop($parts);
+        }
+        $states = array_map('strtolower', IndianStates::STATES);
+        if ($parts && in_array(strtolower(end($parts)), $states, true)) {
+            array_pop($parts);
+        }
+        $city = $parts ? array_pop($parts) : null;
+        if ($city && $parts && strcasecmp(end($parts), $city) === 0) {
+            array_pop($parts); // city and district are often the same
+        }
+        $street = implode(', ', $parts);
+        if ($street === strtoupper($street)) {
+            $street = ucwords(strtolower($street));
+        }
+
+        return ['address' => $street ?: null, 'city' => self::title($city), 'pincode' => $pin];
     }
 
     private function cashfree(string $gstin): ?array

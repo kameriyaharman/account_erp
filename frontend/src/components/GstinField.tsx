@@ -12,7 +12,8 @@ export type GstinInfo = {
 /** Fill empty form fields from a GSTIN lookup. State is always taken from the GSTIN. */
 export function fillFromGstin<T extends Record<string, string>>(f: T, r: GstinInfo, map: Partial<Record<'name' | 'legal_name' | 'address' | 'city' | 'pincode' | 'pan', keyof T>>): T {
   const next: Record<string, string> = { ...f, state_code: r.state_code }
-  const put = (key: keyof T | undefined, v: string | null | undefined) => { if (key && v && !f[key]) next[key as string] = v }
+  // fetched from the GST portal: replace address parts; offline info only fills empty fields
+  const put = (key: keyof T | undefined, v: string | null | undefined) => { if (key && v && (r.found || !f[key])) next[key as string] = v }
   put(map.name, r.trade_name || r.legal_name)
   put(map.legal_name, r.legal_name)
   put(map.address, r.address)

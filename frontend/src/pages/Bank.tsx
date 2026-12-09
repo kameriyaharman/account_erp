@@ -7,6 +7,7 @@ import { useLedgers } from '../lib/hooks'
 import { date, money, rupees, today } from '../lib/format'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, PageHeader, Select, Spinner } from '../components/ui'
 import { Picker } from '../components/Picker'
+import { QuickLedger } from './Parties'
 
 type Line = { id: number; date: string; description: string; reference: string | null; withdrawal: string; deposit: string; balance: string | null; status: string; suggested_ledger_id: number | null; suggestion_reason: string | null; suggested_ledger?: { id: number; name: string } | null; voucher?: { id: number; number: string } | null }
 
@@ -21,6 +22,7 @@ export default function Bank() {
   const [bankId, setBankId] = useState<number | null>(null)
   const [tab, setTab] = useState<'pending' | 'matched,posted' | 'ignored'>('pending')
   const [choice, setChoice] = useState<Record<number, number | null>>({})
+  const [adding, setAdding] = useState<{ line: number; name: string; isIn: boolean } | null>(null)
   const [picked, setPicked] = useState<Record<number, boolean>>({})
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -127,7 +129,8 @@ export default function Bank() {
               <span className={`text-right font-semibold num ${isIn ? 'text-emerald-700' : 'text-red-600'}`}>{isIn ? '+' : '−'}{money(isIn ? l.deposit : l.withdrawal)}</span>
               {tab === 'pending' ? (
                 <div>
-                  <Picker value={choice[l.id]} onChange={(v) => { setChoice({ ...choice, [l.id]: v }); setPicked({ ...picked, [l.id]: !!v }) }} options={options} placeholder={isIn ? 'Received from…' : 'Paid to…'} />
+                  <Picker value={choice[l.id]} onChange={(v) => { setChoice({ ...choice, [l.id]: v }); setPicked({ ...picked, [l.id]: !!v }) }} options={options} placeholder={isIn ? 'Received from…' : 'Paid to…'}
+                    onCreate={(t) => setAdding({ line: l.id, name: t, isIn })} createLabel="Add new" />
                   {l.suggestion_reason && choice[l.id] === l.suggested_ledger_id && <p className="mt-0.5 flex items-center gap-1 text-[11px] text-brand-700"><Sparkles className="size-3" /> Suggested ({l.suggestion_reason})</p>}
                 </div>
               ) : (
@@ -145,6 +148,8 @@ export default function Bank() {
           <Button size="lg" loading={busy} onClick={postSelected}>Post {ready.length} entries</Button>
         </div>
       )}
+      <QuickLedger open={adding !== null} name={adding?.name ?? ''} kinds={adding?.isIn ? ['customer', 'income', 'supplier'] : ['expense', 'supplier', 'customer']} onClose={() => setAdding(null)}
+        onCreated={(nl) => { if (adding) { setChoice((c) => ({ ...c, [adding.line]: nl.id })); setPicked((p) => ({ ...p, [adding.line]: true })) } setAdding(null) }} />
     </div>
   )
 }

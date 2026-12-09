@@ -5,7 +5,7 @@ import { Package, Plus } from 'lucide-react'
 import { ApiError, api, post, put } from '../lib/api'
 import { useItems, useUnits, type Item } from '../lib/hooks'
 import { money } from '../lib/format'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Input, SearchInput, PageHeader, Select, Spinner } from '../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, SearchInput, PageHeader, Select, Spinner } from '../components/ui'
 
 export function ItemList() {
   const [search, setSearch] = useState('')
@@ -88,5 +88,43 @@ export function ItemForm() {
       </Card>
       <Button size="lg" className="mt-4 w-full md:w-auto" loading={busy}>Save item</Button>
     </form>
+  )
+}
+
+/** "Add new item" popup used on invoice lines. Saves to Items & Stock and fills the line. */
+export function QuickItem({ open, name, priceLabel, onClose, onCreated, onUseText }: { open: boolean; name: string; priceLabel: 'sale' | 'purchase'; onClose: () => void; onCreated: (i: Item) => void; onUseText: (t: string) => void }) {
+  const qc = useQueryClient()
+  const { data: units = [] } = useUnits()
+  const [f, setF] = useState({ name: '', type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', price: '' })
+  const [error, setError] = useState<ApiError | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { if (open) { setF({ name, type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', price: '' }); setError(null) } }, [open])
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((p) => ({ ...p, [k]: e.target.value }))
+
+  const save = async () => {
+    setBusy(true); setError(null)
+    try {
+      const it = await post<Item>('/items', { name: f.name, type: f.type, hsn_sac: f.hsn_sac || null, unit_id: f.unit_id || null, gst_rate: f.gst_rate,
+        sale_price: priceLabel === 'sale' ? f.price || 0 : 0, purchase_price: priceLabel === 'purchase' ? f.price || 0 : 0 })
+      await qc.invalidateQueries({ queryKey: ['items'] })
+      onCreated(it)
+    } catch (e) { setError(e as ApiError) } finally { setBusy(false) }
+  }
+
+  return (
+    <Modal open={open} onClose={onClose} title="Add new item">
+      <ErrorBox error={error} />
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Item name" error={error?.field('name')} className="col-span-2"><Input value={f.name} onChange={set('name')} autoFocus /></Field>
+        <Field label="Type"><Select value={f.type} onChange={set('type')}><option value="goods">Product</option><option value="service">Service</option></Select></Field>
+        <Field label={f.type === 'goods' ? 'HSN code' : 'SAC code'}><Input value={f.hsn_sac} onChange={set('hsn_sac')} inputMode="numeric" /></Field>
+        <Field label="GST rate"><Select value={f.gst_rate} onChange={set('gst_rate')}>{[0, 0.25, 1.5, 3, 5, 12, 18, 28, 40].map((r) => <option key={r} value={r}>{r}%</option>)}</Select></Field>
+        <Field label="Unit"><Select value={f.unit_id} onChange={set('unit_id')}><option value="">—</option>{units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></Field>
+        <Field label={priceLabel === 'sale' ? 'Sale price ₹' : 'Purchase price ₹'} className="col-span-2"><Input value={f.price} onChange={set('price')} inputMode="decimal" /></Field>
+      </div>
+      <p className="mt-3 text-xs text-slate-500">It is saved in Items & Stock too, so next time just search it.</p>
+      <Button className="mt-4 w-full" loading={busy} onClick={save}>Save and use</Button>
+      <button type="button" onClick={() => onUseText(f.name)} className="mt-2 w-full py-2 text-sm font-medium text-slate-500 hover:text-slate-800">Just write it on this bill (don't save as item)</button>
+    </Modal>
   )
 }

@@ -4,11 +4,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
 import { ApiError, api, post, put } from '../lib/api'
 import { useAuth } from '../lib/auth'
-import { useItems, useLedgers, useStates } from '../lib/hooks'
+import { useItems, useLedgers, useStates, type Item } from '../lib/hooks'
 import { money, rupees, today } from '../lib/format'
 import { Button, Card, ErrorBox, Field, Input, PageHeader, Select, Spinner } from '../components/ui'
 import { Picker } from '../components/Picker'
 import { QuickParty } from './Parties'
+import { QuickItem } from './Items'
 
 type Line = { key: number; item_id: number | null; description: string; hsn_sac: string; qty: string; unit: string; rate: string; discount_percent: string; gst_rate: string }
 
@@ -42,6 +43,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const [narration, setNarration] = useState('')
   const [lines, setLines] = useState<Line[]>([blank()])
   const [newParty, setNewParty] = useState<string | null>(null)
+  const [newItem, setNewItem] = useState<{ key: number; name: string } | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
   const nextNo = useQuery({ queryKey: ['next', type, vDate], queryFn: () => api('/vouchers/next-number', { query: { type, date: vDate } }), enabled: !id })
@@ -72,8 +74,8 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   }, [lines, inter])
 
   const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)))
-  const pickItem = (key: number, itemId: number | null) => {
-    const it = items.find((i) => i.id === itemId)
+  const pickItem = (key: number, itemId: number | null, created?: Item) => {
+    const it = created ?? items.find((i) => i.id === itemId)
     if (!it) return setLine(key, { item_id: null })
     setLine(key, { item_id: it.id, description: it.name, hsn_sac: it.hsn_sac ?? '', unit: it.unit?.name ?? '', rate: String(Number(it[cfg.priceField]) || ''), gst_rate: String(Number(it.gst_rate)) })
     if (lines[lines.length - 1].key === key) setLines((ls) => [...ls, blank()])
@@ -115,8 +117,9 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
 
       <Card className="mb-4 grid gap-4 p-4 md:grid-cols-4 md:p-5">
         <Field label={cfg.party} className="md:col-span-2" error={error?.field('party_ledger_id')}>
-          <Picker autoFocus value={partyId} onChange={(v) => setPartyId(v)} placeholder={`Search ${cfg.party.toLowerCase()} by name, GSTIN, phone`}
-            options={parties.map((p) => ({ id: p.id, label: p.name, sub: [p.gstin, p.state_name, p.phone].filter(Boolean).join(' · ') || (p.type !== 'party' ? 'Cash / bank (walk-in)' : '') }))}
+          <Picker autoFocus={!id} value={partyId} onChange={(v) => setPartyId(v)} placeholder={`Type ${cfg.party.toLowerCase()} name, GSTIN or phone`}
+            options={[...parties].sort((a, b) => Number(a.type !== 'party') - Number(b.type !== 'party') || a.name.localeCompare(b.name))
+              .map((p) => ({ id: p.id, label: p.type === 'party' ? p.name : `${p.name} (${cfg.party === 'Customer' ? 'cash sale' : 'cash purchase'})`, sub: p.type === 'party' ? [p.gstin, p.state_name, p.phone].filter(Boolean).join(' · ') : 'No party name needed, paid on the spot' }))}
             onCreate={(t) => setNewParty(t)} createLabel={`Add new ${cfg.party.toLowerCase()}`} />
         </Field>
         <Field label="Date" error={error?.field('date')}><Input type="date" value={vDate} onChange={(e) => setVDate(e.target.value)} /></Field>
@@ -138,20 +141,20 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
           <span>Item / service</span><span>HSN</span><span className="text-right">Qty</span><span className="text-right">Rate ₹</span><span className="text-right">Disc %</span><span className="text-right">GST %</span><span className="text-right">Amount ₹</span><span />
         </div>
         {lines.map((l, i) => (
-          <div key={l.key} className="grid grid-cols-6 gap-2 border-b border-slate-100 p-3 md:grid-cols-[1fr_80px_70px_110px_70px_80px_110px_36px] md:items-center md:px-4 md:py-2">
+          <div key={l.key} className="grid grid-cols-6 gap-2 border-b border-slate-100 p-3 md:grid-cols-[1fr_84px_72px_110px_72px_92px_110px_36px] md:items-center md:px-4 md:py-2">
             <div className="col-span-6 md:col-span-1">
               <Picker value={l.item_id} onChange={(v) => pickItem(l.key, v)} options={itemOptions} placeholder={l.description || 'Search item or type description'}
-                onCreate={(t) => setLine(l.key, { item_id: null, description: t })} createLabel="Use as description" />
+                onCreate={(t) => setNewItem({ key: l.key, name: t })} createLabel="Add new item" />
             </div>
-            <Input className="col-span-2 md:col-span-1" placeholder="HSN" value={l.hsn_sac} onChange={(e) => setLine(l.key, { hsn_sac: e.target.value })} />
-            <Input className="col-span-2 text-right md:col-span-1" inputMode="decimal" placeholder="Qty" value={l.qty} onChange={(e) => setLine(l.key, { qty: e.target.value })} />
-            <Input className="col-span-2 text-right md:col-span-1" inputMode="decimal" placeholder="Rate" value={l.rate} onChange={(e) => setLine(l.key, { rate: e.target.value })} />
-            <Input className="col-span-2 text-right md:col-span-1" inputMode="decimal" placeholder="Disc %" value={l.discount_percent} onChange={(e) => setLine(l.key, { discount_percent: e.target.value })} />
-            <Select className="col-span-2 md:col-span-1" value={l.gst_rate} onChange={(e) => setLine(l.key, { gst_rate: e.target.value })}>
+            <L label="HSN"><Input placeholder="HSN" value={l.hsn_sac} onChange={(e) => setLine(l.key, { hsn_sac: e.target.value })} /></L>
+            <L label="Qty"><Input className="text-right" inputMode="decimal" placeholder="Qty" value={l.qty} onChange={(e) => setLine(l.key, { qty: e.target.value })} /></L>
+            <L label="Rate ₹"><Input className="text-right" inputMode="decimal" placeholder="Rate" value={l.rate} onChange={(e) => setLine(l.key, { rate: e.target.value })} /></L>
+            <L label="Disc %"><Input className="text-right" inputMode="decimal" placeholder="Disc %" value={l.discount_percent} onChange={(e) => setLine(l.key, { discount_percent: e.target.value })} /></L>
+            <L label="GST"><Select value={l.gst_rate} onChange={(e) => setLine(l.key, { gst_rate: e.target.value })}>
               {[0, 0.25, 1.5, 3, 5, 12, 18, 28, 40].map((r) => <option key={r} value={r}>{r}%</option>)}
-            </Select>
-            <p className="col-span-2 self-center text-right font-medium num md:col-span-1">{money(totals.rows[i]?.value + totals.rows[i]?.tax)}</p>
-            <button type="button" onClick={() => setLines(lines.length > 1 ? lines.filter((x) => x.key !== l.key) : [blank()])} className="justify-self-end rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label="Remove line"><Trash2 className="size-4" /></button>
+            </Select></L>
+            <L label="Amount ₹"><p className="flex h-11 items-center justify-end font-semibold text-slate-900 num md:h-10">{money(totals.rows[i]?.value + totals.rows[i]?.tax)}</p></L>
+            <button type="button" onClick={() => setLines(lines.length > 1 ? lines.filter((x) => x.key !== l.key) : [blank()])} className="col-span-6 flex items-center justify-center gap-1 justify-self-end rounded-lg p-2 text-xs text-slate-400 hover:bg-red-50 hover:text-red-600 md:col-span-1" aria-label="Remove line"><Trash2 className="size-4" /><span className="md:hidden">Remove</span></button>
           </div>
         ))}
         <button type="button" onClick={() => setLines([...lines, blank()])} className="flex items-center gap-1 px-4 py-3 text-sm font-medium text-brand-700"><Plus className="size-4" /> Add line</button>
@@ -172,9 +175,17 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
         {!id && <Button size="lg" variant="secondary" onClick={() => save(true)} disabled={busy}>Save & new</Button>}
       </div>
 
+      <QuickItem open={newItem !== null} name={newItem?.name ?? ''} priceLabel={cfg.priceField === 'sale_price' ? 'sale' : 'purchase'} onClose={() => setNewItem(null)}
+        onCreated={(it) => { if (newItem) pickItem(newItem.key, it.id, it); setNewItem(null) }}
+        onUseText={(t) => { if (newItem) setLine(newItem.key, { item_id: null, description: t }); setNewItem(null) }} />
       <QuickParty open={newParty !== null} name={newParty ?? ''} kind={cfg.partyKind} onClose={() => setNewParty(null)} onCreated={(p) => { setPartyId(p.id); setNewParty(null) }} />
     </div>
   )
+}
+
+/** Line cell: a small label on mobile (where there is no table header), plain on desktop. */
+function L({ label, children }: { label: string; children: React.ReactNode }) {
+  return <label className="col-span-2 block md:col-span-1"><span className="mb-0.5 block text-[11px] font-medium text-slate-500 md:hidden">{label}</span>{children}</label>
 }
 
 function Row({ label, value }: { label: string; value: number }) {

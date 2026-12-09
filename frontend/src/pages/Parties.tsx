@@ -110,26 +110,68 @@ export function PartyForm() {
   )
 }
 
-/** Small add-party popup used inside invoice screens. */
-export function QuickParty({ open, name, kind, onClose, onCreated }: { open: boolean; name: string; kind: 'customer' | 'supplier'; onClose: () => void; onCreated: (l: Ledger) => void }) {
+export type QuickKind = 'customer' | 'supplier' | 'expense' | 'income' | 'bank'
+const KIND_LABEL: Record<QuickKind, string> = { customer: 'Customer', supplier: 'Supplier', expense: 'Expense', income: 'Income', bank: 'Bank' }
+const KIND_GROUP: Partial<Record<QuickKind, string>> = { expense: 'Indirect Expenses', income: 'Indirect Incomes' }
+
+/**
+ * "Add new" popup used wherever an account is picked (invoices, money in/out, journal, bank statement).
+ * Saves straight into the masters and hands the new account back so it is selected right away.
+ */
+export function QuickLedger({ open, name, kinds, onClose, onCreated }: { open: boolean; name: string; kinds: QuickKind[]; onClose: () => void; onCreated: (l: Ledger) => void }) {
   const qc = useQueryClient()
-  const form = usePartyForm({ ...empty, name, party_kind: kind })
+  const [kind, setKind] = useState<QuickKind>(kinds[0])
+  const form = usePartyForm({ ...empty, name, party_kind: kinds[0] === 'supplier' ? 'supplier' : 'customer' })
+  const [other, setOther] = useState({ name: '', bank_account_no: '', bank_ifsc: '' })
   const [error, setError] = useState<ApiError | null>(null)
-  useEffect(() => { if (open) form.setF({ ...empty, name, party_kind: kind }) }, [open])
+  const [busy, setBusy] = useState(false)
+  const groups = useQuery({ queryKey: ['groups'], queryFn: () => api<{ id: number; name: string }[]>('/groups'), enabled: open && kinds.some((k) => KIND_GROUP[k]) })
+  useEffect(() => {
+    if (!open) return
+    setKind(kinds[0]); setError(null)
+    form.setF({ ...empty, name, party_kind: kinds[0] === 'supplier' ? 'supplier' : 'customer' })
+    setOther({ name, bank_account_no: '', bank_ifsc: '' })
+  }, [open])
+  const isParty = kind === 'customer' || kind === 'supplier'
 
   const save = async () => {
-    setError(null)
+    setError(null); setBusy(true)
     try {
-      const l = await post<Ledger>('/ledgers', form.body())
+      const body = isParty ? { ...form.body(), party_kind: kind } : {
+        name: other.name, type: kind === 'bank' ? 'bank' : 'general', opening_balance: 0,
+        group_id: KIND_GROUP[kind] ? groups.data?.find((g) => g.name === KIND_GROUP[kind])?.id : undefined,
+        bank_account_no: other.bank_account_no || null, bank_ifsc: other.bank_ifsc || null,
+      }
+      const l = await post<Ledger>('/ledgers', body)
       await qc.invalidateQueries({ queryKey: ['ledgers'] })
       onCreated(l)
-    } catch (e) { setError(e as ApiError) }
+    } catch (e) { setError(e as ApiError) } finally { setBusy(false) }
   }
+
   return (
-    <Modal open={open} onClose={onClose} title={`Add ${kind}`}>
+    <Modal open={open} onClose={onClose} title={`Add new ${KIND_LABEL[kind].toLowerCase()}`}>
+      {kinds.length > 1 && (
+        <div className="mb-4 flex flex-wrap gap-1 rounded-2xl bg-slate-100 p-1 text-sm">
+          {kinds.map((k) => (
+            <button key={k} type="button" onClick={() => { setKind(k); if (k === 'customer' || k === 'supplier') form.setF((p) => ({ ...p, party_kind: k })) }}
+              className={`flex-1 rounded-xl px-3 py-2 font-semibold transition ${kind === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>{KIND_LABEL[k]}</button>
+          ))}
+        </div>
+      )}
       <ErrorBox error={error} />
-      <PartyFieldsView form={form} error={error} full={false} />
-      <Button className="mt-4 w-full" onClick={save}>Save and use</Button>
+      {isParty ? <PartyFieldsView form={form} error={error} full={false} /> : (
+        <div className="space-y-4">
+          <Field label="Name" error={error?.field('name')}><Input value={other.name} onChange={(e) => setOther({ ...other, name: e.target.value })} placeholder={kind === 'bank' ? 'e.g. SBI Current A/c' : kind === 'expense' ? 'e.g. Shop Rent, Petrol' : 'e.g. Interest received'} autoFocus /></Field>
+          {kind === 'bank' && <div className="grid grid-cols-2 gap-3"><Field label="Account no."><Input value={other.bank_account_no} onChange={(e) => setOther({ ...other, bank_account_no: e.target.value })} /></Field><Field label="IFSC"><Input value={other.bank_ifsc} onChange={(e) => setOther({ ...other, bank_ifsc: e.target.value.toUpperCase() })} /></Field></div>}
+        </div>
+      )}
+      <p className="mt-3 text-xs text-slate-500">It is saved in your {isParty ? 'customers & suppliers' : 'accounts'} list too, so next time just search it.</p>
+      <Button className="mt-4 w-full" loading={busy} onClick={save}>Save and use</Button>
     </Modal>
   )
+}
+
+/** Small add-party popup used inside invoice screens. */
+export function QuickParty({ open, name, kind, onClose, onCreated }: { open: boolean; name: string; kind: 'customer' | 'supplier'; onClose: () => void; onCreated: (l: Ledger) => void }) {
+  return <QuickLedger open={open} name={name} kinds={[kind]} onClose={onClose} onCreated={onCreated} />
 }
