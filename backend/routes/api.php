@@ -53,7 +53,7 @@ Route::prefix('v1')->group(function () {
             Route::post('vouchers/{voucher}/cancel', [VoucherController::class, 'cancel']);
             Route::get('vouchers/{voucher}/einvoice-json', [VoucherController::class, 'einvoiceJson']);
             Route::post('vouchers/{voucher}/einvoice-result', [VoucherController::class, 'einvoiceResult']);
-            Route::apiResource('vouchers', VoucherController::class)->except('destroy');
+            Route::apiResource('vouchers', VoucherController::class);
 
             Route::prefix('reports')->group(function () {
                 Route::get('dashboard', [ReportController::class, 'dashboard']);

@@ -76,6 +76,7 @@ class VoucherController extends Controller
             'hsn_summary' => $hsn,
             'title' => $this->title($voucher, $company),
             'udyam' => ($settings['udyam_no'] ?? null) ? ['no' => $settings['udyam_no'], 'type' => $settings['udyam_type'] ?? null, 'activity' => $settings['udyam_activity'] ?? null] : null,
+            'ship_state' => IndianStates::STATES[$voucher->meta['ship_to']['state_code'] ?? ''] ?? null,
             'balance' => $this->partyBalance($voucher),
             'logo' => $settings['logo'] ?? null,
             'theme' => $settings['invoice_theme'] ?? 'navy',
@@ -168,6 +169,14 @@ class VoucherController extends Controller
         return ['found' => array_keys($got), 'meta' => $meta];
     }
 
+    public function destroy(Request $request, Voucher $voucher)
+    {
+        $this->ensureCan($request, 'vouchers.cancel');
+        $this->service->delete($voucher);
+
+        return response()->noContent();
+    }
+
     public function preview(Request $request)
     {
         $this->ensureCan($request, 'vouchers.view');
@@ -227,6 +236,7 @@ class VoucherController extends Controller
             'items.*.cess_rate' => 'nullable|numeric|min:0',
             'items.*.tax_category' => 'nullable|in:taxable,exempt,nil,non_gst',
             'items.*.price_includes_tax' => 'nullable|boolean',
+            'items.*.unit_factor' => 'nullable|numeric|gt:0',
 
             'entries' => 'nullable|array|min:2',
             'entries.*.ledger_id' => ['required_with:entries', 'integer', $ledgerExists],

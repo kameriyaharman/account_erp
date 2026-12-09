@@ -6,13 +6,13 @@ import { ApiError, api, post, put } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useItems, useLedgers, useStates, type Item } from '../lib/hooks'
 import { money, rupees, today, VOUCHER_LABEL } from '../lib/format'
-import { Button, Card, ErrorBox, Field, Input, PageHeader, Select, Spinner } from '../components/ui'
+import { Button, Card, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner } from '../components/ui'
 import { Picker } from '../components/Picker'
 import { QuickParty } from './Parties'
 import { QuickItem, rateOptions } from './Items'
 import { TDS_SECTIONS, tdsRate } from '../lib/tds'
 
-type Line = { key: number; item_id: number | null; description: string; hsn_sac: string; qty: string; unit: string; rate: string; discount_percent: string; gst_rate: string }
+type Line = { key: number; item_id: number | null; description: string; hsn_sac: string; qty: string; unit: string; rate: string; discount_percent: string; gst_rate: string; incl: boolean }
 
 const CONFIG: Record<string, { title: string; party: string; partyKind: 'customer' | 'supplier'; base: string; priceField: 'sale_price' | 'purchase_price' }> = {
   sales: { title: 'Sale invoice', party: 'Customer', partyKind: 'customer', base: '/sales', priceField: 'sale_price' },
@@ -35,7 +35,7 @@ const noNulls = (o: Record<string, any>) => Object.fromEntries(Object.entries(o)
 const CHARGE_NAMES = ['Freight', 'Packing', 'Loading', 'Insurance', 'Transport', 'Other charges']
 
 let seq = 1
-const blank = (): Line => ({ key: seq++, item_id: null, description: '', hsn_sac: '', qty: '1', unit: '', rate: '', discount_percent: '', gst_rate: '18' })
+const blank = (): Line => ({ key: seq++, item_id: null, description: '', hsn_sac: '', qty: '1', unit: '', rate: '', discount_percent: '', gst_rate: '18', incl: false })
 const r2 = (n: number) => Math.round(n * 100) / 100
 
 export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
@@ -53,6 +53,8 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const source = useQuery({ queryKey: ['voucher', fromId], queryFn: () => api(`/vouchers/${fromId}`), enabled: !!fromId })
 
   const [partyId, setPartyId] = useState<number | null>(null)
+  const [partyUnlocked, setPartyUnlocked] = useState(false)
+  const [confirmParty, setConfirmParty] = useState(false)
   const [vDate, setVDate] = useState(today())
   const [pos, setPos] = useState('')
   const [refNo, setRefNo] = useState('')
@@ -97,10 +99,16 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     if (m.ship_to) { setShipOn(true); setShip({ ...noShip, ...noNulls(m.ship_to) }) }
     if (m.einvoice || m.eway) { setEdocOn(true); setEdoc({ ...noEDoc, ...noNulls(m.einvoice ?? {}), ...noNulls(m.eway ?? {}) }) }
     setCharges(v.items.filter((i: any) => i.line_kind === 'charge').map((i: any) => ({ key: seq++, name: i.description, amount: String(Math.abs(Number(i.rate))), minus: Number(i.rate) < 0, gst: i.tax_category === 'taxable' ? String(Number(i.gst_rate)) : '' })))
-    setLines(v.items.filter((i: any) => i.line_kind !== 'charge').map((i: any) => ({ key: seq++, item_id: i.item_id, description: i.description, hsn_sac: i.hsn_sac ?? '', qty: String(Number(i.qty)), unit: i.unit ?? '', rate: String(Number(i.rate)), discount_percent: Number(i.discount_percent) ? String(Number(i.discount_percent)) : '', gst_rate: String(Number(i.gst_rate)) })))
+    setLines(v.items.filter((i: any) => i.line_kind !== 'charge').map((i: any) => ({ key: seq++, item_id: i.item_id, description: i.description, hsn_sac: i.hsn_sac ?? '', qty: String(Number(i.qty)), unit: i.unit ?? '', rate: String(Number(i.rate)), discount_percent: Number(i.discount_percent) ? String(Number(i.discount_percent)) : '', gst_rate: String(Number(i.gst_rate)), incl: !!i.price_includes_tax })))
   }, [existing.data, source.data])
 
   const party = parties.find((p) => p.id === partyId)
+  // a customer with a saved ship-to address: use it on new bills
+  useEffect(() => {
+    if (id || fromId || !party) return
+    const st = party.ship_to
+    if (st?.address) { setShipOn(true); setShip({ ...noShip, ...noNulls(st as Record<string, unknown>) } as Ship) } else { setShipOn(false); setShip(noShip) }
+  }, [partyId])
   const placeOfSupply = pos || party?.state_code || company?.state_code || ''
   const inter = placeOfSupply !== company?.state_code
   const salesSide = type === 'sales' || type === 'credit_note'
@@ -113,8 +121,9 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     let taxable = 0, tax = 0
     const rows = lines.map((l) => {
       const gross = r2(Number(l.qty || 0) * Number(l.rate || 0))
-      const value = r2(gross - r2((gross * Number(l.discount_percent || 0)) / 100))
       const rate = noGst ? 0 : Number(l.gst_rate)
+      const net = r2(gross - r2((gross * Number(l.discount_percent || 0)) / 100))
+      const value = l.incl && rate > 0 ? r2(net / (1 + rate / 100)) : net
       const t = inter ? r2((value * rate) / 100) : 2 * r2((value * rate) / 200)
       taxable += value; tax += t
       return { value, tax: t }
@@ -134,13 +143,13 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)))
   const writeText = (key: number, t: string) => {
     setLine(key, { item_id: null, description: t })
-    if (lines[lines.length - 1].key === key) setLines((ls) => [...ls, blank()])
+    if (lines[lines.length - 1].key === key) setLines((ls) => [...ls, { ...blank(), incl: ls.every((x) => x.incl) }])
   }
   const pickItem = (key: number, itemId: number | null, created?: Item) => {
     const it = created ?? items.find((i) => i.id === itemId)
     if (!it) return setLine(key, { item_id: null })
-    setLine(key, { item_id: it.id, description: it.name, hsn_sac: it.hsn_sac ?? '', unit: it.unit?.name ?? '', rate: String(Number(it[cfg.priceField]) || ''), gst_rate: String(Number(it.gst_rate)) })
-    if (lines[lines.length - 1].key === key) setLines((ls) => [...ls, blank()])
+    setLine(key, { item_id: it.id, description: it.name, hsn_sac: it.hsn_sac ?? '', unit: it.unit?.name ?? '', rate: String(Number(it[cfg.priceField]) || ''), gst_rate: String(Number(it.gst_rate)), incl: !!it.price_includes_tax })
+    if (lines[lines.length - 1].key === key) setLines((ls) => [...ls, { ...blank(), incl: ls.every((x) => x.incl) }])
   }
 
   const save = async (andNew = false) => {
@@ -159,7 +168,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       },
       items: lines.filter((l) => l.description || l.item_id).map((l) => ({
         item_id: l.item_id, description: l.description, hsn_sac: l.hsn_sac || null, qty: Number(l.qty), unit: l.unit || null,
-        rate: Number(l.rate || 0), discount_percent: Number(l.discount_percent || 0), gst_rate: Number(l.gst_rate),
+        rate: Number(l.rate || 0), discount_percent: Number(l.discount_percent || 0), gst_rate: Number(l.gst_rate), price_includes_tax: l.incl,
       })),
     }
     try {
@@ -194,10 +203,18 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
 
       <Card className="mb-4 grid gap-4 p-4 md:grid-cols-4 md:p-5">
         <Field label={cfg.party} className="md:col-span-2" error={error?.field('party_ledger_id')}>
+          {id && partyId && !partyUnlocked ? (
+            <div className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2">
+              <div className="min-w-0"><p className="truncate font-medium text-slate-900">{party?.name ?? existing.data?.party?.name ?? existing.data?.party_name}</p>
+                {(party?.gstin ?? existing.data?.party?.gstin) && <p className="font-mono text-xs text-slate-500">{party?.gstin ?? existing.data?.party?.gstin}</p>}</div>
+              <button type="button" onClick={() => setConfirmParty(true)} className="shrink-0 text-sm font-medium text-brand-700 hover:underline">Change</button>
+            </div>
+          ) : (
           <Picker autoFocus={!id} value={partyId} onChange={(v) => setPartyId(v)} placeholder={`Type ${cfg.party.toLowerCase()} name, GSTIN or phone`}
             options={[...parties].sort((a, b) => Number(a.type !== 'party') - Number(b.type !== 'party') || a.name.localeCompare(b.name))
               .map((p) => ({ id: p.id, label: p.type === 'party' ? p.name : `${p.name} (${cfg.party === 'Customer' ? 'cash sale' : 'cash purchase'})`, sub: p.type === 'party' ? [p.gstin, p.state_name, p.phone].filter(Boolean).join(' · ') : 'No party name needed, paid on the spot' }))}
             onCreate={(t) => setNewParty(t)} createLabel={`Add new ${cfg.party.toLowerCase()}`} />
+          )}
         </Field>
         <Field label="Date" error={error?.field('date')}><Input type="date" value={vDate} onChange={(e) => setVDate(e.target.value)} /></Field>
         <Field label={type === 'purchase' ? 'Our ref. no.' : type === 'sales' ? 'Invoice no.' : 'Note no.'} error={error?.field('number')} hint={id ? 'You can change it' : 'Leave as is for the next number'}>
@@ -250,6 +267,12 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       )}
 
       <Card className="mb-4">
+        {!noGst && (
+          <label className="flex items-center gap-2 border-b border-slate-100 px-4 py-2.5 text-sm text-slate-700">
+            <input type="checkbox" checked={lines.every((l) => l.incl)} onChange={(e) => setLines((ls) => ls.map((l) => ({ ...l, incl: e.target.checked })))} className="size-4 accent-brand-700" />
+            Rates include GST <span className="text-slate-400">(GST is worked out from inside the rate)</span>
+          </label>
+        )}
         <div className="hidden grid-cols-[1fr_80px_70px_110px_70px_80px_110px_36px] gap-2 border-b border-slate-100 px-4 py-2 text-xs font-medium uppercase text-slate-500 md:grid">
           <span>Item / service</span><span>HSN</span><span className="text-right">Qty</span><span className="text-right">Rate ₹</span><span className="text-right">Disc %</span><span className="text-right">GST %</span><span className="text-right">Amount ₹</span><span />
         </div>
@@ -258,6 +281,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             <div className="col-span-6 md:col-span-1">
               <Picker value={l.item_id} onChange={(v) => pickItem(l.key, v)} options={itemOptions} placeholder="Search item or type description" freeText={l.item_id ? undefined : l.description}
                 onCreate={(t) => setNewItem({ key: l.key, name: t })} createLabel="Create new item" onUseText={(t) => writeText(l.key, t)} />
+              <LineExtras l={l} item={items.find((x) => x.id === l.item_id)} priceField={cfg.priceField} noGst={noGst} onChange={(patch) => setLine(l.key, patch)} />
             </div>
             <L label="HSN"><Input placeholder="HSN" value={l.hsn_sac} onChange={(e) => setLine(l.key, { hsn_sac: e.target.value })} /></L>
             <L label="Qty"><Input className="text-right" inputMode="decimal" placeholder="Qty" value={l.qty} onChange={(e) => setLine(l.key, { qty: e.target.value })} /></L>
@@ -352,6 +376,10 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       <QuickItem open={newItem !== null} name={newItem?.name ?? ''} priceLabel={cfg.priceField === 'sale_price' ? 'sale' : 'purchase'} onClose={() => setNewItem(null)}
         onCreated={(it) => { if (newItem) pickItem(newItem.key, it.id, it); setNewItem(null) }}
         onUseText={(t) => { if (newItem) writeText(newItem.key, t); setNewItem(null) }} />
+      <Modal open={confirmParty} onClose={() => setConfirmParty(false)} title={`Change the ${cfg.party.toLowerCase()} on this bill?`}>
+        <p className="text-sm text-slate-600">The bill will move to another {cfg.party.toLowerCase()}'s account. Their outstanding and GST details will change too. Are you sure?</p>
+        <div className="mt-5 flex gap-2"><Button variant="secondary" className="flex-1" onClick={() => setConfirmParty(false)}>No, keep it</Button><Button className="flex-1" onClick={() => { setPartyUnlocked(true); setConfirmParty(false) }}>Yes, change</Button></div>
+      </Modal>
       <QuickParty open={newParty !== null} name={newParty ?? ''} kind={cfg.partyKind} onClose={() => setNewParty(null)} onCreated={(p) => { setPartyId(p.id); setNewParty(null) }} />
     </div>
   )
@@ -364,4 +392,33 @@ function L({ label, children }: { label: string; children: React.ReactNode }) {
 
 function Row({ label, value }: { label: string; value: number }) {
   return <div className="flex justify-between text-slate-600"><span>{label}</span><span className="num">{money(value)}</span></div>
+}
+
+/** Under an item line: pick the second unit (e.g. BOX of 12 PCS) and say whether this rate has GST inside. */
+function LineExtras({ l, item, priceField, noGst, onChange }: { l: Line; item?: Item; priceField: 'sale_price' | 'purchase_price'; noGst: boolean; onChange: (p: Partial<Line>) => void }) {
+  if (!l.item_id && !l.description) return null
+  const base = item?.unit?.name ?? ''
+  const alt = item?.alt_unit && Number(item.alt_factor) > 0 ? item.alt_unit : null
+  if (!alt && (noGst || !Number(l.gst_rate))) return l.incl && !noGst ? <p className="mt-1 text-[11px] text-slate-500">Rate includes GST</p> : null
+  const factor = Number(item?.alt_factor || 1)
+  const basePrice = Number(item?.[priceField] || 0)
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-3 text-[11.5px] text-slate-500">
+      {alt && (
+        <span className="flex items-center gap-1">Unit
+          <select value={l.unit || base} onChange={(e) => {
+            const u = e.target.value
+            const r = Number(l.rate || 0)
+            // switch the rate with the unit: 1 BOX = factor × base units
+            const rate = u === alt && (l.unit || base) !== alt ? (r || basePrice) * factor : u !== alt && (l.unit || base) === alt ? r / factor : r
+            onChange({ unit: u, rate: rate ? String(Math.round(rate * 100) / 100) : l.rate })
+          }} className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[11.5px] text-slate-700">
+            <option value={base}>{base || 'Base'}</option>
+            <option value={alt}>{alt} (= {factor} {base})</option>
+          </select>
+        </span>
+      )}
+      {!noGst && Number(l.gst_rate) > 0 && <label className="flex items-center gap-1"><input type="checkbox" checked={l.incl} onChange={(e) => onChange({ incl: e.target.checked })} className="size-3.5 accent-brand-700" /> Rate includes GST</label>}
+    </div>
+  )
 }

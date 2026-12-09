@@ -2,18 +2,19 @@ import { IfscField } from '../components/IfscField'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
-import { ApiError, api, post } from '../lib/api'
-import { useLedgers } from '../lib/hooks'
+import { Pencil, Plus } from 'lucide-react'
+import { ApiError, api, post, put } from '../lib/api'
+import { useLedgers, type Ledger } from '../lib/hooks'
+import { money } from '../lib/format'
 import { Badge, Button, Card, ErrorBox, Field, Input, SearchInput, Modal, PageHeader, Select, Spinner } from '../components/ui'
 
 /** value → [label, account group, normal side, needs opening balance] */
 const KINDS: { value: string; label: string; group?: string; credit: boolean; noOpening?: boolean }[] = [
   { value: 'bank', label: 'Bank account', credit: false },
-  { value: 'indirect_expense', label: 'Indirect expense (rent, salary, electricity…)', group: 'Indirect Expenses', credit: false, noOpening: true },
-  { value: 'direct_expense', label: 'Direct expense (freight in, wages, power for factory…)', group: 'Direct Expenses', credit: false, noOpening: true },
-  { value: 'indirect_income', label: 'Indirect income (interest, commission, discount received…)', group: 'Indirect Incomes', credit: true, noOpening: true },
-  { value: 'direct_income', label: 'Direct income (job work, freight charged…)', group: 'Direct Incomes', credit: true, noOpening: true },
+  { value: 'indirect_expense', label: 'Indirect expense, goes to Profit & Loss (rent, salary, electricity…)', group: 'Indirect Expenses', credit: false, noOpening: true },
+  { value: 'direct_expense', label: 'Direct expense, goes to Trading account (freight in, wages, factory power…)', group: 'Direct Expenses', credit: false, noOpening: true },
+  { value: 'indirect_income', label: 'Indirect income, goes to Profit & Loss (interest, commission…)', group: 'Indirect Incomes', credit: true, noOpening: true },
+  { value: 'direct_income', label: 'Direct income, goes to Trading account (job work, freight charged…)', group: 'Direct Incomes', credit: true, noOpening: true },
   { value: 'fixed_asset', label: 'Fixed asset (machinery, furniture, vehicle…)', group: 'Fixed Assets', credit: false },
   { value: 'investment', label: 'Investment (FD, shares, mutual fund…)', group: 'Investments', credit: false },
   { value: 'loans_advances', label: 'Loan or advance given (to staff, supplier advance…)', group: 'Loans & Advances (Asset)', credit: false },
@@ -25,7 +26,10 @@ const KINDS: { value: string; label: string; group?: string; credit: boolean; no
   { value: 'advance_customer', label: 'Advance received from customer', group: 'Current Liabilities', credit: true },
   { value: 'current_liability', label: 'Other current liability (salary payable, expenses payable…)', group: 'Current Liabilities', credit: true },
   { value: 'provision', label: 'Provision (for tax, expenses…)', group: 'Provisions', credit: true },
-  { value: 'capital', label: 'Capital (partner / proprietor)', group: 'Capital Account', credit: true },
+  { value: 'capital', label: 'Capital of owner / partner / director (one account each)', group: 'Capital Account', credit: true },
+  { value: 'income_tax_owner', label: 'Income tax paid by proprietor / partner (reduces their capital)', group: 'Capital Account', credit: false, noOpening: true },
+  { value: 'income_tax_company', label: 'Income tax of the business (shown in Profit & Loss)', group: 'Indirect Expenses', credit: false, noOpening: true },
+  { value: 'tax_provision', label: 'Provision for income tax (payable)', group: 'Provisions', credit: true },
   { value: 'drawings', label: 'Drawings (owner withdrawals)', group: 'Capital Account', credit: false },
   { value: 'reserves', label: 'Reserves & surplus', group: 'Reserves & Surplus', credit: true },
 ]
@@ -33,6 +37,7 @@ const KINDS: { value: string; label: string; group?: string; credit: boolean; no
 export default function Accounts() {
   const [search, setSearch] = useState('')
   const [open, setOpen] = useState(false)
+  const [editing, setEditing] = useState<Ledger | null>(null)
   const { data = [], isLoading } = useLedgers(undefined, search)
   const grouped = data.reduce<Record<string, typeof data>>((acc, l) => { (acc[l.group?.name ?? 'Other'] ??= []).push(l); return acc }, {})
   return (
@@ -45,16 +50,52 @@ export default function Accounts() {
             <Card key={group} className="p-4">
               <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{group}</p>
               {ledgers.map((l) => (
-                <Link key={l.id} to={`/reports/ledger/${l.id}`} className="flex items-center justify-between rounded-lg px-2 py-1.5 text-sm hover:bg-slate-50">
-                  <span>{l.name}</span>{l.system_code && <Badge>Built-in</Badge>}
-                </Link>
+                <div key={l.id} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-sm hover:bg-slate-50">
+                  <Link to={`/reports/ledger/${l.id}`} className="min-w-0 flex-1 truncate py-0.5">{l.name}</Link>
+                  <span className="flex shrink-0 items-center gap-2">
+                    {Number(l.opening_balance) !== 0 && <span className="text-xs text-slate-500 num">Opening {money(Math.abs(Number(l.opening_balance)))} {Number(l.opening_balance) < 0 ? 'Cr' : 'Dr'}</span>}
+                    {l.system_code && <Badge>Built-in</Badge>}
+                    {l.type !== 'party' && l.type !== 'tax' && <button type="button" onClick={() => setEditing(l)} className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-brand-700" aria-label={`Edit ${l.name}`}><Pencil className="size-3.5" /></button>}
+                  </span>
+                </div>
               ))}
             </Card>
           ))}
         </div>
       )}
       <AddAccount open={open} onClose={() => setOpen(false)} />
+      {editing && <EditAccount ledger={editing} onClose={() => setEditing(null)} />}
     </div>
+  )
+}
+
+/** Rename an account or set its opening balance (e.g. owner's / each partner's capital on the books start date). */
+function EditAccount({ ledger, onClose }: { ledger: Ledger; onClose: () => void }) {
+  const qc = useQueryClient()
+  const ob = Number(ledger.opening_balance)
+  const capital = ledger.group?.name === 'Capital Account' || ledger.group?.name?.includes('Loan')
+  const [f, setF] = useState({ name: ledger.name, opening_balance: ob ? String(Math.abs(ob)) : '', opening_side: ob < 0 || (!ob && capital) ? 'cr' : 'dr' })
+  const [error, setError] = useState<ApiError | null>(null)
+  const save = async () => {
+    setError(null)
+    try {
+      await put(`/ledgers/${ledger.id}`, { name: f.name, type: ledger.type, group_id: ledger.group_id, opening_balance: f.opening_balance || 0, opening_side: f.opening_side })
+      qc.invalidateQueries(); onClose()
+    } catch (e) { setError(e as ApiError) }
+  }
+  return (
+    <Modal open onClose={onClose} title={`Edit ${ledger.name}`}>
+      <ErrorBox error={error} />
+      <div className="space-y-4">
+        <Field label="Name" error={error?.field('name')}><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Opening balance ₹" hint="On the day your books start"><Input inputMode="decimal" value={f.opening_balance} onChange={(e) => setF({ ...f, opening_balance: e.target.value })} /></Field>
+          <Field label="It is"><Select value={f.opening_side} onChange={(e) => setF({ ...f, opening_side: e.target.value })}><option value="dr">Dr (asset / we are owed)</option><option value="cr">Cr (capital / we owe)</option></Select></Field>
+        </div>
+        {ledger.group?.name === 'Capital Account' && <p className="text-xs text-slate-500">Partnership or company? Add one capital account per partner / director (Add account → Capital) and give each its own opening balance.</p>}
+        <Button className="w-full" onClick={save}>Save</Button>
+      </div>
+    </Modal>
   )
 }
 

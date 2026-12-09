@@ -44,9 +44,12 @@ export function PartyList() {
   )
 }
 
-type PartyFields = { name: string; party_kind: string; gstin: string; gst_type: string; state_code: string; phone: string; email: string; pan: string; tan: string; tds_section: string; address: string; city: string; pincode: string; credit_days: string; opening_balance: string; opening_side: string; bank_account_no: string; bank_ifsc: string; bank_name: string; bank_branch: string }
-const empty: PartyFields = { name: '', party_kind: 'customer', gstin: '', gst_type: 'unregistered', state_code: '', phone: '', email: '', pan: '', tan: '', tds_section: '', address: '', city: '', pincode: '', credit_days: '', opening_balance: '', opening_side: 'dr', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '' }
+type PartyFields = { name: string; party_kind: string; gstin: string; gst_type: string; state_code: string; phone: string; email: string; pan: string; tan: string; tds_section: string; address: string; city: string; pincode: string; credit_days: string; opening_balance: string; opening_side: string; bank_account_no: string; bank_ifsc: string; bank_name: string; bank_branch: string; ship_same: boolean; ship_name: string; ship_address: string; ship_city: string; ship_state: string; ship_pincode: string; ship_gstin: string }
+const empty: PartyFields = { name: '', party_kind: 'customer', gstin: '', gst_type: 'unregistered', state_code: '', phone: '', email: '', pan: '', tan: '', tds_section: '', address: '', city: '', pincode: '', credit_days: '', opening_balance: '', opening_side: 'dr', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '', ship_same: true, ship_name: '', ship_address: '', ship_city: '', ship_state: '', ship_pincode: '', ship_gstin: '' }
 const GST_TYPES: [string, string][] = [['regular', 'Regular (has GSTIN)'], ['composition', 'Composition'], ['unregistered', 'Unregistered (no GSTIN)'], ['consumer', 'Consumer'], ['sez', 'SEZ'], ['overseas', 'Overseas / export']]
+
+/** Form fields without the ship-to inputs (those go as one ship_to object). */
+const shipless = ({ ship_same: _a, ship_name: _b, ship_address: _c, ship_city: _d, ship_state: _e, ship_pincode: _f, ship_gstin: _g, ...rest }: PartyFields) => rest
 
 function usePartyForm(initial: PartyFields) {
   const [f, setF] = useState(initial)
@@ -55,7 +58,7 @@ function usePartyForm(initial: PartyFields) {
   const onGstin = (r: GstinInfo) => setF((p) => fillFromGstin(p, r, { name: 'name', address: 'address', city: 'city', pincode: 'pincode', pan: 'pan', gst_type: 'gst_type' }))
   const onPartial = (x: { state_code?: string; pan?: string }) => setF((p) => ({ ...p, ...(x.state_code ? { state_code: x.state_code } : {}), ...(x.pan ? { pan: x.pan } : {}) }))
   const nul = (v: string) => v.trim() || null
-  const body = () => ({ ...f, type: 'party', gstin: nul(f.gstin), gst_type: f.gstin ? (f.gst_type === 'unregistered' || f.gst_type === 'consumer' ? 'regular' : f.gst_type) : f.gst_type, state_code: f.state_code || null, credit_days: f.credit_days || null, opening_balance: f.opening_balance || 0,
+  const body = () => ({ ...shipless(f), ship_to: f.ship_same || !f.ship_address.trim() ? null : { name: nul(f.ship_name), address: nul(f.ship_address), city: nul(f.ship_city), state_code: f.ship_state || null, pincode: nul(f.ship_pincode), gstin: nul(f.ship_gstin) }, type: 'party', gstin: nul(f.gstin), gst_type: f.gstin ? (f.gst_type === 'unregistered' || f.gst_type === 'consumer' ? 'regular' : f.gst_type) : f.gst_type, state_code: f.state_code || null, credit_days: f.credit_days || null, opening_balance: f.opening_balance || 0,
     email: nul(f.email), pan: nul(f.pan), tan: nul(f.tan), tds_section: nul(f.tds_section), bank_account_no: nul(f.bank_account_no), bank_ifsc: nul(f.bank_ifsc), bank_name: nul(f.bank_name), bank_branch: nul(f.bank_branch) })
   return { f, setF, set, onGstin, onPartial, states, body }
 }
@@ -83,6 +86,21 @@ function PartyFieldsView({ form, error, full = true }: { form: ReturnType<typeof
       <Field label="Address" className="md:col-span-2"><Input value={f.address} onChange={set('address')} placeholder="Shop / building, street, area" /></Field>
       <Field label="City"><Input value={f.city} onChange={set('city')} /></Field>
       <Field label="PIN code"><Input value={f.pincode} onChange={set('pincode')} inputMode="numeric" maxLength={6} /></Field>
+      <div className="rounded-xl border border-slate-200 p-3 md:col-span-2">
+        <label className="flex items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={f.ship_same} onChange={(e) => setF((p) => ({ ...p, ship_same: e.target.checked }))} className="size-4 accent-brand-700" /> Ship-to address is the same as billing address</label>
+        {!f.ship_same && (
+          <div className="mt-3 grid gap-3 md:grid-cols-2">
+            <Field label="Ship-to name"><Input value={f.ship_name} onChange={set('ship_name')} placeholder={f.name} /></Field>
+            <Field label="Ship-to GSTIN (optional)"><Input value={f.ship_gstin} onChange={upper('ship_gstin')} maxLength={15} className="font-mono" /></Field>
+            <Field label="Ship-to address" className="md:col-span-2"><Input value={f.ship_address} onChange={set('ship_address')} placeholder="Godown / site address" /></Field>
+            <Field label="City"><Input value={f.ship_city} onChange={set('ship_city')} /></Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="State"><Select value={f.ship_state} onChange={set('ship_state')}><option value="">Select</option>{states.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}</Select></Field>
+              <Field label="PIN code"><Input value={f.ship_pincode} onChange={set('ship_pincode')} inputMode="numeric" maxLength={6} /></Field>
+            </div>
+          </div>
+        )}
+      </div>
       {full && (
         <>
           <Field label="PAN" error={error?.field('pan')} hint={f.gstin ? 'Taken from the GSTIN' : undefined}><Input value={f.pan} onChange={upper('pan')} maxLength={10} className="font-mono" placeholder="ABCDE1234F" /></Field>
@@ -128,7 +146,8 @@ export function PartyForm() {
     const t = (k: string) => (l[k] ?? '') as string
     form.setF({ name: l.name, party_kind: l.group?.name === 'Sundry Creditors' ? 'supplier' : 'customer', gstin: t('gstin'), gst_type: l.gst_type ?? (l.gstin ? 'regular' : 'unregistered'), state_code: t('state_code'), phone: t('phone'), email: t('email'), pan: t('pan'), tan: t('tan'), tds_section: t('tds_section'),
       address: t('address'), city: t('city'), pincode: t('pincode'), credit_days: l.credit_days ? String(l.credit_days) : '', opening_balance: ob ? String(Math.abs(ob)) : '', opening_side: ob < 0 ? 'cr' : 'dr',
-      bank_account_no: t('bank_account_no'), bank_ifsc: t('bank_ifsc'), bank_name: t('bank_name'), bank_branch: t('bank_branch') })
+      bank_account_no: t('bank_account_no'), bank_ifsc: t('bank_ifsc'), bank_name: t('bank_name'), bank_branch: t('bank_branch'),
+      ship_same: !l.ship_to?.address, ship_name: l.ship_to?.name ?? '', ship_address: l.ship_to?.address ?? '', ship_city: l.ship_to?.city ?? '', ship_state: l.ship_to?.state_code ?? '', ship_pincode: l.ship_to?.pincode ?? '', ship_gstin: l.ship_to?.gstin ?? '' })
   }, [existing.data])
 
   const submit = async (e: React.FormEvent) => {

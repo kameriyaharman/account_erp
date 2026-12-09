@@ -12,7 +12,7 @@ type Print = {
   note: string | null
   upi: string | null
   hsn_summary: { hsn_sac: string | null; gst_rate: number; taxable: number; cgst: number; sgst: number; igst: number }[]
-  udyam?: { no: string; type: string | null; activity: string | null } | null; balance?: { previous: number; this_bill: number; total: number } | null
+  ship_state?: string | null; udyam?: { no: string; type: string | null; activity: string | null } | null; balance?: { previous: number; this_bill: number; total: number } | null
   title?: string; logo?: string | null; theme?: string; layout?: string; signature?: string | null; share_path?: string | null
   company?: Company
 }
@@ -21,6 +21,15 @@ const TITLE: Record<string, string> = { sales: 'Tax Invoice', purchase: 'Purchas
   quotation: 'Quotation', proforma: 'Proforma Invoice', sales_order: 'Sales Order', purchase_order: 'Purchase Order', delivery_challan: 'Delivery Challan' }
 const DOC_NO: Record<string, string> = { quotation: 'Quotation no.', proforma: 'Proforma no.', sales_order: 'Order no.', purchase_order: 'PO no.', delivery_challan: 'Challan no.' }
 const addr = (...p: (string | null | undefined)[]) => p.filter(Boolean).join(', ')
+/** Address, City, State - PIN; skips any part the address line already has (portal addresses often include them). */
+const fullAddr = (a?: string | null, city?: string | null, state?: string | null, pin?: string | null) => {
+  const base = (a ?? '').trim().replace(/[,\s]+$/, '')
+  const low = base.toLowerCase()
+  const has = (x?: string | null) => !!x && low.includes(x.toLowerCase())
+  const tail = [!has(city) && city, !has(state) && state].filter(Boolean).join(', ')
+  const pinPart = pin && !has(pin) ? pin : ''
+  return [base, [tail, pinPart].filter(Boolean).join(' - ')].filter(Boolean).join(', ')
+}
 const n = (v: unknown) => Number(v ?? 0)
 
 function Qr({ text, className = 'size-24', dark = '#0d2d57' }: { text: string; className?: string; dark?: string }) {
@@ -48,6 +57,7 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
   const goodsTax = goods.reduce((s: number, i: any) => s + n(i.cgst) + n(i.sgst) + n(i.igst), 0)
   const initials = (company?.name ?? '').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase()
   const ship = v.meta?.ship_to
+  const hasShip = !!(ship && (ship.address || ship.name))
   const einv = v.meta?.einvoice
   const eway = v.meta?.eway
   const theme = THEMES[(p.theme as keyof typeof THEMES) ?? 'navy'] ?? THEMES.navy
@@ -73,7 +83,7 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
               : <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[var(--inv1)] to-[var(--inv2)] font-display text-xl font-extrabold text-white">{initials}</div>}
             <div>
               <p className="font-display text-xl font-extrabold text-[var(--inv1)]">{company?.name}</p>
-              <p className="max-w-xs text-slate-500">{addr(company?.address, company?.city, company?.pincode && `${company?.state_name ?? ''} - ${company.pincode}`)}</p>
+              <p className="max-w-xs text-slate-500">{fullAddr(company?.address, company?.city, company?.state_name, company?.pincode)}</p>
               <p className="mt-1 text-slate-500">{[company?.phone && `Ph: ${company.phone}`, company?.email].filter(Boolean).join(' · ')}</p>
               {company?.gstin && <p className="mt-1 font-semibold text-slate-800">GSTIN: <span className="font-mono tracking-wide">{company.gstin}</span></p>}
               {p.udyam && <p className="text-[12px] text-slate-600">Udyam: <span className="font-mono">{p.udyam.no}</span>{(p.udyam.type || p.udyam.activity) && ` (${[p.udyam.type && `${p.udyam.type} enterprise`, p.udyam.activity].filter(Boolean).join(', ')})`}</p>}
@@ -115,15 +125,20 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
           <div className="rounded-xl border border-slate-200 p-4">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--inv2)]">{sales ? 'Bill to' : 'Supplier'}</p>
             <p className="mt-1 font-display text-[15px] font-bold text-slate-900">{party.name ?? v.party_name ?? 'Cash sale'}</p>
-            <p className="text-slate-500">{addr(party.address, party.city, party.state_name, party.pincode)}</p>
+            <p className="text-slate-500">{fullAddr(party.address, party.city, party.state_name, party.pincode)}</p>
             {party.phone && <p className="text-slate-500">Ph: {party.phone}</p>}
             {(party.gstin || v.party_gstin) && <p className="mt-1 font-semibold text-slate-800">GSTIN: <span className="font-mono">{party.gstin || v.party_gstin}</span></p>}
           </div>
           <div className="rounded-xl border border-slate-200 p-4">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--inv2)]">{sales ? 'Ship to' : 'Deliver to'}</p>
-            <p className="mt-1 font-display text-[15px] font-bold text-slate-900">{ship ? ship.name : sales ? party.name ?? v.party_name ?? '—' : company?.name}</p>
-            <p className="text-slate-500">{ship ? addr(ship.address, ship.city, ship.pincode) : sales ? addr(party.address, party.city, party.state_name, party.pincode) : addr(company?.address, company?.city, company?.state_name)}</p>
-            {ship?.gstin && <p className="font-semibold text-slate-800">GSTIN: <span className="font-mono">{ship.gstin}</span></p>}
+            {hasShip ? <>
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--inv2)]">{sales ? 'Ship to' : 'Deliver to'}</p>
+              <p className="mt-1 font-display text-[15px] font-bold text-slate-900">{ship.name || party.name || v.party_name}</p>
+              <p className="text-slate-500">{fullAddr(ship.address, ship.city, p.ship_state, ship.pincode)}</p>
+              {ship.gstin && <p className="font-semibold text-slate-800">GSTIN: <span className="font-mono">{ship.gstin}</span></p>}
+            </> : <>
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--inv2)]">Other details</p>
+              {(party.state_name || v.place_of_supply) && <p className="mt-1 text-slate-500">State: <b className="text-slate-700">{party.state_name ?? v.place_of_supply}</b>{party.state_code && ` (${party.state_code})`}</p>}
+            </>}
             <p className="mt-1 text-slate-500">Reverse charge: <b className="text-slate-700">{v.reverse_charge ? 'Yes' : 'No'}</b>{v.type !== 'purchase' && v.reference_no && <> · Ref: <b className="text-slate-700">{v.reference_no}</b></>}</p>
           </div>
         </div>

@@ -139,6 +139,7 @@ export function VoucherView({ base }: { base: string }) {
   const { data: v, isLoading } = useQuery({ queryKey: ['voucher', id], queryFn: () => api(`/vouchers/${id}`) })
   const [error, setError] = useState<ApiError | null>(null)
   const [cancelOpen, setCancelOpen] = useState(false)
+  const [delOpen, setDelOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [copied, setCopied] = useState(false)
   if (isLoading || !v) return <Spinner />
@@ -150,6 +151,9 @@ export function VoucherView({ base }: { base: string }) {
 
   const cancel = async () => {
     try { await post(`/vouchers/${v.id}/cancel`, { reason: reason || null }); setCancelOpen(false); qc.invalidateQueries() } catch (e) { setError(e as ApiError); setCancelOpen(false) }
+  }
+  const del = async () => {
+    try { await api(`/vouchers/${v.id}`, { method: 'DELETE' }); setDelOpen(false); navigate(base); qc.removeQueries({ queryKey: ['voucher', id] }); qc.invalidateQueries({ queryKey: ['vouchers'] }); qc.invalidateQueries({ queryKey: ['dashboard'] }) } catch (e) { setError(e as ApiError); setDelOpen(false) }
   }
   const share = () => {
     const who = v.party?.name ?? v.party_name
@@ -170,8 +174,13 @@ export function VoucherView({ base }: { base: string }) {
           {link && <Button variant="secondary" onClick={copy}><LinkIcon className="size-4" /> {copied ? 'Link copied' : 'Copy link'}</Button>}
           {v.status !== 'cancelled' && <Button variant="secondary" onClick={() => navigate(editTo)}><Pencil className="size-4" /> Edit</Button>}
           {v.status !== 'cancelled' && <Button variant="danger" onClick={() => { setReason(''); setCancelOpen(true) }}><XCircle className="size-4" /> Cancel</Button>}
+          <Button variant="danger" onClick={() => setDelOpen(true)}><Trash2 className="size-4" /> Delete</Button>
         </>} /></div>
       <ErrorBox error={error} />
+      <Modal open={delOpen} onClose={() => setDelOpen(false)} title={`Delete ${VOUCHER_LABEL[v.type].toLowerCase()} ${v.number}?`}>
+        <p className="text-sm text-slate-600">It will be removed completely{isDoc ? '' : ' from your books, stock and GST'}. This cannot be undone. To keep a record instead, use Cancel.</p>
+        <div className="mt-5 flex gap-2"><Button variant="secondary" className="flex-1" onClick={() => setDelOpen(false)}>Keep it</Button><Button variant="danger" className="flex-1" onClick={del}>Yes, delete</Button></div>
+      </Modal>
       <Modal open={cancelOpen} onClose={() => setCancelOpen(false)} title={`Cancel ${VOUCHER_LABEL[v.type].toLowerCase()} ${v.number}?`}>
         <p className="text-sm text-slate-600">{isDoc ? 'It stays in the list marked "Cancelled".' : 'It stays in the list marked "Cancelled" but no longer counts in your books, stock or GST.'}</p>
         <Field label="Reason (optional)" className="mt-4"><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Wrong rate, made a new bill" autoFocus /></Field>
@@ -231,6 +240,13 @@ export function MoneyForm() {
   const [tdsAmt, setTdsAmt] = useState('')
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
+  // many parties in one entry (e.g. several GPay receipts that came into the bank together)
+  const [multi, setMulti] = useState(false)
+  const [rows, setRows] = useState<{ ledger_id: number | null; amount: string; note: string }[]>([{ ledger_id: null, amount: '', note: '' }, { ledger_id: null, amount: '', note: '' }])
+  const [addingRow, setAddingRow] = useState<{ row: number; name: string } | null>(null)
+  const multiTotal = rows.reduce((s, r) => s + Number(r.amount || 0), 0)
+  const canMulti = type === 'receipt' || type === 'payment'
+  const isMulti = multi && canMulti
   const partyId = type === 'payment' ? to : type === 'receipt' ? from : null
   const partyLedger = all.find((l) => l.id === partyId) as any
   useEffect(() => { if (!id && type === 'payment' && partyLedger?.tds_section) { setTdsOn(true); setTdsSection(partyLedger.tds_section) } }, [partyId])
@@ -242,6 +258,16 @@ export function MoneyForm() {
     setType(v.type); setVDate(v.date); setRefNo(v.reference_no ?? ''); setNarration(v.narration ?? ''); setAmount(String(Number(v.total)))
     const tdsE = v.entries.find((e: any) => e.ledger?.name === 'TDS Payable' || e.ledger?.name === 'TDS Receivable')
     const rest = v.entries.filter((e: any) => e !== tdsE)
+    if (!tdsE && rest.length > 2 && (v.type === 'receipt' || v.type === 'payment')) {
+      const bankSide = v.type === 'receipt' ? rest.filter((e: any) => Number(e.debit) > 0) : rest.filter((e: any) => Number(e.credit) > 0)
+      const others = rest.filter((e: any) => !bankSide.includes(e))
+      if (bankSide.length === 1) {
+        setMulti(true)
+        v.type === 'receipt' ? setTo(bankSide[0].ledger_id) : setFrom(bankSide[0].ledger_id)
+        setRows(others.map((e: any) => ({ ledger_id: e.ledger_id, amount: String(Number(e.debit) || Number(e.credit)), note: e.narration ?? '' })))
+        return
+      }
+    }
     const dr = rest.find((e: any) => Number(e.debit) > 0), cr = rest.find((e: any) => Number(e.credit) > 0)
     setTo(dr?.ledger_id); setFrom(cr?.ledger_id)
     if (tdsE) { setTdsOn(true); setTdsAmt(String(Number(tdsE.debit) || Number(tdsE.credit))); setAmount(String(Math.max(Number(dr?.debit), Number(cr?.credit)))) }
@@ -252,7 +278,14 @@ export function MoneyForm() {
   const save = async () => {
     setBusy(true); setError(null)
     const tds = tdsOn && type !== 'contra' ? Number(tdsAmt || 0) : 0
-    const body = { type, date: vDate, from_ledger_id: from, to_ledger_id: to, amount: Number(amount), reference_no: refNo || null, narration: narration || null, tds_amount: tds || null, tds_section: tds ? tdsSection : null }
+    const filled = rows.filter((r) => r.ledger_id && Number(r.amount))
+    const bank = type === 'receipt' ? to : from
+    const body = isMulti
+      ? { type, date: vDate, reference_no: refNo || null, narration: narration || null, entries: type === 'receipt'
+          ? [{ ledger_id: bank, debit: multiTotal, credit: 0 }, ...filled.map((r) => ({ ledger_id: r.ledger_id, debit: 0, credit: Number(r.amount), narration: r.note || null }))]
+          : [...filled.map((r) => ({ ledger_id: r.ledger_id, debit: Number(r.amount), credit: 0, narration: r.note || null })), { ledger_id: bank, debit: 0, credit: multiTotal }] }
+      : { type, date: vDate, from_ledger_id: from, to_ledger_id: to, amount: Number(amount), reference_no: refNo || null, narration: narration || null, tds_amount: tds || null, tds_section: tds ? tdsSection : null }
+    if (isMulti && (!bank || filled.length === 0)) { setBusy(false); setError(new ApiError(422, `Choose the ${type === 'receipt' ? 'bank / cash it came into' : 'bank / cash it was paid from'} and at least one party with an amount.`)); return }
     try {
       const v = id ? await put(`/vouchers/${id}`, body) : await post('/vouchers', body)
       qc.invalidateQueries()
@@ -264,25 +297,57 @@ export function MoneyForm() {
     <div className="mx-auto max-w-xl">
       <PageHeader title={id ? `Edit ${cfg.title.toLowerCase()}` : cfg.title} back="/money" />
       {!id && (
-        <div className="mb-4 grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1 text-sm">
+        <div className="mb-4 grid grid-cols-4 gap-1 rounded-2xl bg-slate-100 p-1 text-sm">
           {Object.entries(MONEY_TYPES).map(([k, c]) => (
             <button key={k} onClick={() => { setType(k); setFrom(null); setTo(null) }} className={`rounded-xl py-2 font-medium ${type === k ? 'bg-white shadow-sm' : 'text-slate-500'}`}>{c.title.split(' (')[0]}</button>
           ))}
+          <Link to="/journal/new" className="rounded-xl py-2 text-center font-medium text-slate-500 hover:text-slate-800">Journal</Link>
         </div>
       )}
       <ErrorBox error={error} />
       <Card className="space-y-4 p-5">
+        {canMulti && (
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm">
+            <button type="button" onClick={() => setMulti(false)} className={`rounded-lg py-1.5 font-medium ${!multi ? 'bg-white shadow-sm' : 'text-slate-500'}`}>One party</button>
+            <button type="button" onClick={() => setMulti(true)} className={`rounded-lg py-1.5 font-medium ${multi ? 'bg-white shadow-sm' : 'text-slate-500'}`}>Many parties in one entry</button>
+          </div>
+        )}
+        {!isMulti && <>
         <Field label="Amount ₹" error={error?.field('amount')}><Input className="!h-14 text-2xl font-semibold" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus /></Field>
         <Field label={cfg.from} error={error?.field('from_ledger_id')}><Picker value={from} onChange={setFrom} options={opts(cfg.fromTypes)} placeholder="Search or add new"
           onCreate={(t) => setAdding({ side: 'from', name: t })} createLabel="Add new" /></Field>
         <Field label={cfg.to} error={error?.field('to_ledger_id') ?? error?.field('entries')}><Picker value={to} onChange={setTo} options={opts(cfg.toTypes)} placeholder="Search or add new"
           onCreate={(t) => setAdding({ side: 'to', name: t })} createLabel="Add new" /></Field>
+        </>}
+        {isMulti && <>
+          {type === 'receipt'
+            ? <Field label={cfg.to} error={error?.field('entries')}><Picker value={to} onChange={setTo} options={opts(cfg.toTypes)} placeholder="Bank or cash" onCreate={(t) => setAdding({ side: 'to', name: t })} createLabel="Add new" /></Field>
+            : <Field label={cfg.from} error={error?.field('entries')}><Picker value={from} onChange={setFrom} options={opts(cfg.fromTypes)} placeholder="Bank or cash" onCreate={(t) => setAdding({ side: 'from', name: t })} createLabel="Add new" /></Field>}
+          <div>
+            <p className="mb-1.5 text-sm font-medium text-slate-700">{type === 'receipt' ? 'Received from' : 'Paid to'}</p>
+            <div className="space-y-2">
+              {rows.map((r, i) => (
+                <div key={i} className="grid grid-cols-[1fr_110px_32px] gap-2 rounded-xl border border-slate-200 p-2">
+                  <Picker value={r.ledger_id} onChange={(v) => setRows(rows.map((x, j) => (j === i ? { ...x, ledger_id: v } : x)))} options={opts(type === 'receipt' ? cfg.fromTypes : cfg.toTypes)} placeholder="Party or account"
+                    onCreate={(t) => setAddingRow({ row: i, name: t })} createLabel="Add new" />
+                  <Input className="text-right" inputMode="decimal" placeholder="₹" value={r.amount} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))} />
+                  <button type="button" onClick={() => setRows(rows.length > 1 ? rows.filter((_, j) => j !== i) : rows)} className="flex items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label="Remove"><Trash2 className="size-4" /></button>
+                  <Input className="col-span-3 !h-9 text-sm" placeholder="Note for this line (e.g. GPay ref / name in bank)" value={r.note} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, note: e.target.value } : x)))} />
+                </div>
+              ))}
+            </div>
+            <div className="mt-2 flex items-center justify-between">
+              <button type="button" onClick={() => setRows([...rows, { ledger_id: null, amount: '', note: '' }])} className="flex items-center gap-1 text-sm font-medium text-brand-700"><Plus className="size-4" /> Add line</button>
+              <p className="text-sm">Total <b className="num text-slate-900">{rupees(multiTotal)}</b></p>
+            </div>
+          </div>
+        </>}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Date"><Input type="date" value={vDate} onChange={(e) => setVDate(e.target.value)} /></Field>
           <Field label="Cheque / UTR no."><Input value={refNo} onChange={(e) => setRefNo(e.target.value)} /></Field>
         </div>
         <Field label="Note"><Input value={narration} onChange={(e) => setNarration(e.target.value)} /></Field>
-        {type !== 'contra' && (
+        {type !== 'contra' && !isMulti && (
           <div className="rounded-xl border border-slate-200 p-3">
             <label className="flex items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={tdsOn} onChange={(e) => setTdsOn(e.target.checked)} className="size-4 accent-brand-700" /> {type === 'payment' ? 'Deduct TDS' : 'Customer deducted TDS'}</label>
             {tdsOn && (
@@ -299,6 +364,9 @@ export function MoneyForm() {
       <QuickLedger open={adding !== null} name={adding?.name ?? ''} onClose={() => setAdding(null)}
         kinds={kindsFor(adding?.side === 'from' ? cfg.fromTypes : cfg.toTypes, type, adding?.side)}
         onCreated={(l) => { adding?.side === 'from' ? setFrom(l.id) : setTo(l.id); setAdding(null) }} />
+      <QuickLedger open={addingRow !== null} name={addingRow?.name ?? ''} onClose={() => setAddingRow(null)}
+        kinds={kindsFor(type === 'receipt' ? cfg.fromTypes : cfg.toTypes, type, type === 'receipt' ? 'from' : 'to')}
+        onCreated={(l) => { if (addingRow) setRows(rows.map((x, j) => (j === addingRow.row ? { ...x, ledger_id: l.id } : x))); setAddingRow(null) }} />
     </div>
   )
 }

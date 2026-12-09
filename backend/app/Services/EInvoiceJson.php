@@ -66,7 +66,8 @@ class EInvoiceJson
                 $problems[] = "Add the HSN/SAC code for \"{$it->description}\".";
             }
             $qty = (float) $it->qty;
-            $gross = round((float) $it->rate * $qty, 2);
+            $unitPrice = $it->price_includes_tax && (float) $it->gst_rate > 0 ? (float) $it->rate / (1 + (float) $it->gst_rate / 100) : (float) $it->rate;
+            $gross = round($unitPrice * $qty, 2);
             $items[] = [
                 'SlNo' => (string) ++$n,
                 'PrdDesc' => mb_substr($it->description, 0, 300),
@@ -75,7 +76,7 @@ class EInvoiceJson
                 'Qty' => round($qty, 3),
                 'FreeQty' => 0,
                 'Unit' => $this->unit($it->unit),
-                'UnitPrice' => round((float) $it->rate, 3),
+                'UnitPrice' => round($unitPrice, 3),
                 'TotAmt' => $gross,
                 'Discount' => round(max(0, $gross - $taxable), 2),
                 'PreTaxVal' => 0,

@@ -218,4 +218,39 @@ class InvoiceExtrasTest extends TestCase
         $this->api('POST', "vouchers/{$v['id']}/einvoice-result", ['text' => 'hello'])->assertUnprocessable();
         $this->assertNotEmpty($this->api('GET', "vouchers/{$v['id']}/einvoice-json?kind=eway")->json('json.billLists'));
     }
+
+    public function test_alt_unit_inclusive_rate_delete_and_many_parties_receipt(): void
+    {
+        $party = $this->party();
+        $pcs = $this->api('GET', 'units')->json();
+        $pcsId = collect($pcs)->firstWhere('name', 'PCS')['id'];
+        $item = $this->api('POST', 'items', ['name' => 'Glass', 'type' => 'goods', 'unit_id' => $pcsId, 'gst_rate' => 18, 'sale_price' => 118,
+            'price_includes_tax' => true, 'alt_unit' => 'BOX', 'alt_factor' => 12])->assertCreated()->json();
+        $this->assertSame('BOX', $item['alt_unit']);
+
+        // 2 boxes at 1,180 a box, GST inside the rate: 2,000 taxable + 360 GST; stock goes out 24 pcs
+        $v = $this->api('POST', 'vouchers', ['type' => 'sales', 'date' => now()->toDateString(), 'party_ledger_id' => $party, 'items' => [['item_id' => $item['id'], 'qty' => 2, 'unit' => 'BOX', 'rate' => 1180, 'gst_rate' => 18, 'price_includes_tax' => true]]])->assertCreated()->json();
+        $this->assertEquals(2000, $v['taxable_amount']);
+        $this->assertEquals(2360, $v['total']);
+        $this->assertEquals(12, $v['items'][0]['unit_factor']);
+        $this->assertTrue((bool) $v['items'][0]['price_includes_tax']);
+        $stock = collect($this->api('GET', 'reports/stock')->json('items') ?? $this->api('GET', 'reports/stock')->json())->firstWhere('item_id', $item['id']);
+        $this->assertEquals(24, $stock['outward']);
+
+        // delete removes it from the books
+        $this->api('DELETE', "vouchers/{$v['id']}")->assertNoContent();
+        $this->api('GET', "vouchers/{$v['id']}")->assertNotFound();
+        $this->assertEquals(0, $this->api('GET', "reports/ledger/{$party}")->json('closing'));
+
+        // one bank receipt from two customers
+        $other = $this->api('POST', 'ledgers', ['name' => 'Ravi GPay', 'type' => 'party', 'party_kind' => 'customer'])->assertCreated()->json('id');
+        $bank = $this->api('POST', 'ledgers', ['name' => 'SBI', 'type' => 'bank'])->assertCreated()->json('id');
+        $r = $this->api('POST', 'vouchers', ['type' => 'receipt', 'date' => now()->toDateString(), 'entries' => [
+            ['ledger_id' => $bank, 'debit' => 1500],
+            ['ledger_id' => $party, 'credit' => 1000, 'narration' => 'GPay 123'],
+            ['ledger_id' => $other, 'credit' => 500, 'narration' => 'GPay 456'],
+        ]])->assertCreated()->json();
+        $this->assertEquals(1500, $r['total']);
+        $this->assertEquals(-1000, $this->api('GET', "reports/ledger/{$party}")->json('closing'));
+    }
 }

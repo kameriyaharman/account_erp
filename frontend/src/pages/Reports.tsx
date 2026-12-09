@@ -389,13 +389,31 @@ export function Register() {
   const { type = 'sales' } = useParams()
   const { from, to, bar } = usePeriod()
   const { data } = useQuery({ queryKey: ['register', type, from, to], queryFn: () => api(`/reports/register/${type}`, { query: { from, to } }) })
-  const csv = () => exportCsv(`${type}-register`, [['Date', 'Number', 'Party', 'GSTIN', 'Place of supply', 'Taxable', 'CGST', 'SGST', 'IGST', 'Cess', 'Total', 'Status'],
-    ...data.map((v: any) => [v.date, v.number, v.party_name, v.party_gstin ?? '', v.place_of_supply ?? '', v.taxable_amount, v.cgst, v.sgst, v.igst, v.cess, v.total, v.status])])
+  const [detail, setDetail] = useState(false)
+  const csv = () => detail
+    ? exportCsv(`${type}-register-items`, [['Date', 'Number', 'Party', 'GSTIN', 'Item', 'HSN/SAC', 'Qty', 'Unit', 'Rate', 'Disc %', 'Taxable', 'GST %', 'CGST', 'SGST', 'IGST', 'Cess', 'Total', 'Status'],
+      ...data.flatMap((v: any) => (v.items ?? []).map((i: any) => [v.date, v.number, v.party_name, v.party_gstin ?? '', i.description, i.hsn_sac ?? '', i.qty, i.unit ?? '', i.rate, i.discount_percent, i.taxable_value, i.gst_rate, i.cgst, i.sgst, i.igst, i.cess, i.total, v.status]))])
+    : exportCsv(`${type}-register`, [['Date', 'Number', 'Party', 'GSTIN', 'Place of supply', 'Taxable', 'CGST', 'SGST', 'IGST', 'Cess', 'Total', 'Status'],
+      ...data.map((v: any) => [v.date, v.number, v.party_name, v.party_gstin ?? '', v.place_of_supply ?? '', v.taxable_amount, v.cgst, v.sgst, v.igst, v.cess, v.total, v.status])])
   return (
     <div>
       <PageHeader title={`${VOUCHER_LABEL[type] ?? type} register`} back="/reports" actions={data && <Actions onCsv={csv} />} />
       {bar}
-      {!data ? <Spinner /> : (
+      <div className="mb-3 inline-grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm no-print">
+        <button type="button" onClick={() => setDetail(false)} className={`rounded-lg px-3 py-1.5 font-medium ${!detail ? 'bg-white shadow-sm' : 'text-slate-500'}`}>Bill-wise</button>
+        <button type="button" onClick={() => setDetail(true)} className={`rounded-lg px-3 py-1.5 font-medium ${detail ? 'bg-white shadow-sm' : 'text-slate-500'}`}>With items (qty, HSN, rate, tax)</button>
+      </div>
+      {!data ? <Spinner /> : detail ? (
+        <Table head={<tr><th className="px-4 py-2">Date</th><th>Number</th><th>Party</th><th>Item</th><th>HSN</th><th className="text-right">Qty</th><th className="text-right">Rate</th><th className="text-right">Taxable</th><th className="text-right">GST %</th><th className="text-right">Tax</th><th className="px-4 text-right">Total</th></tr>}>
+          {data.flatMap((v: any) => (v.items ?? []).map((i: any, k: number) => (
+            <tr key={`${v.id}-${i.id}`} className={`${k === 0 ? 'border-t border-slate-100' : ''} ${v.status === 'cancelled' ? 'text-slate-400 line-through' : ''}`}>
+              <td className="px-4 py-1.5">{k === 0 && date(v.date)}</td><td>{k === 0 && <Link to={`/${voucherPath(v.type)}/${v.id}`} className="text-brand-700">{v.number}</Link>}</td><td>{k === 0 && v.party_name}</td>
+              <td>{i.description}</td><td className="font-mono text-xs">{i.hsn_sac}</td><td className="text-right num">{Number(i.qty)} {i.unit}</td><td className="text-right num">{money(i.rate)}</td>
+              <td className="text-right num">{money(i.taxable_value)}</td><td className="text-right num">{Number(i.gst_rate)}%</td><td className="text-right num">{money(Number(i.cgst) + Number(i.sgst) + Number(i.igst) + Number(i.cess))}</td><td className="px-4 text-right num">{money(i.total)}</td>
+            </tr>
+          )))}
+        </Table>
+      ) : (
         <Table head={<tr><th className="px-4 py-2">Date</th><th>Number</th><th>Party</th><th>GSTIN</th><th className="text-right">Taxable</th><th className="text-right">Tax</th><th className="px-4 text-right">Total</th></tr>}>
           {data.map((v: any) => (
             <tr key={v.id} className={`border-b border-slate-50 ${v.status === 'cancelled' ? 'text-slate-400 line-through' : ''}`}>

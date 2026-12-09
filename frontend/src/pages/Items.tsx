@@ -43,19 +43,20 @@ export function ItemForm() {
   const qc = useQueryClient()
   const { data: units = [] } = useUnits()
   const existing = useQuery({ queryKey: ['item', id], queryFn: () => api<Item>(`/items/${id}`), enabled: !!id })
-  const [f, setF] = useState({ name: '', type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', sale_price: '', purchase_price: '', price_includes_tax: false, opening_qty: '', opening_value: '', reorder_level: '', sku: '', barcode: '' })
+  const [f, setF] = useState({ name: '', type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', sale_price: '', purchase_price: '', price_includes_tax: false, alt_on: false, alt_unit: '', alt_factor: '', opening_qty: '', opening_value: '', reorder_level: '', sku: '', barcode: '' })
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((p) => ({ ...p, [k]: e.target.value }))
 
   useEffect(() => {
     const i = existing.data
-    if (i) setF({ name: i.name, type: i.type, hsn_sac: i.hsn_sac ?? '', unit_id: i.unit_id ? String(i.unit_id) : '', gst_rate: String(Number(i.gst_rate)), sale_price: String(Number(i.sale_price) || ''), purchase_price: String(Number(i.purchase_price) || ''), price_includes_tax: i.price_includes_tax, opening_qty: String(Number(i.opening_qty) || ''), opening_value: String(Number(i.opening_value) || ''), reorder_level: i.reorder_level ? String(Number(i.reorder_level)) : '', sku: i.sku ?? '', barcode: i.barcode ?? '' })
+    if (i) setF({ name: i.name, type: i.type, hsn_sac: i.hsn_sac ?? '', unit_id: i.unit_id ? String(i.unit_id) : '', gst_rate: String(Number(i.gst_rate)), sale_price: String(Number(i.sale_price) || ''), purchase_price: String(Number(i.purchase_price) || ''), price_includes_tax: i.price_includes_tax, alt_on: !!i.alt_unit, alt_unit: i.alt_unit ?? '', alt_factor: i.alt_factor ? String(Number(i.alt_factor)) : '', opening_qty: String(Number(i.opening_qty) || ''), opening_value: String(Number(i.opening_value) || ''), reorder_level: i.reorder_level ? String(Number(i.reorder_level)) : '', sku: i.sku ?? '', barcode: i.barcode ?? '' })
   }, [existing.data])
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setError(null)
-    const body = { ...f, unit_id: f.unit_id || null, sale_price: f.sale_price || 0, purchase_price: f.purchase_price || 0, opening_qty: f.opening_qty || 0, opening_value: f.opening_value || 0, reorder_level: f.reorder_level || null }
+    const { alt_on, ...rest } = f
+    const body = { ...rest, alt_unit: alt_on && f.alt_unit ? f.alt_unit : null, alt_factor: alt_on && f.alt_unit ? f.alt_factor || null : null, unit_id: f.unit_id || null, sale_price: f.sale_price || 0, purchase_price: f.purchase_price || 0, opening_qty: f.opening_qty || 0, opening_value: f.opening_value || 0, reorder_level: f.reorder_level || null }
     try {
       id ? await put(`/items/${id}`, body) : await post('/items', body)
       qc.invalidateQueries({ queryKey: ['items'] })
@@ -77,6 +78,19 @@ export function ItemForm() {
         <Field label="Sale price ₹"><Input value={f.sale_price} onChange={set('sale_price')} inputMode="decimal" /></Field>
         <Field label="Purchase price ₹"><Input value={f.purchase_price} onChange={set('purchase_price')} inputMode="decimal" /></Field>
         <label className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" checked={f.price_includes_tax} onChange={(e) => setF({ ...f, price_includes_tax: e.target.checked })} className="size-4 accent-brand-700" /> Prices include GST</label>
+        <div className="rounded-xl border border-slate-200 p-3 md:col-span-3">
+          <label className="flex items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={f.alt_on} onChange={(e) => setF({ ...f, alt_on: e.target.checked })} className="size-4 accent-brand-700" /> Also sell / buy in a second unit (e.g. Box of 12 Pcs)</label>
+          {f.alt_on && (
+            <div className="mt-3 flex flex-wrap items-end gap-2 text-sm">
+              <span className="pb-2.5">1</span>
+              <Field label="Second unit" error={error?.field('alt_unit')}><Select value={f.alt_unit} onChange={set('alt_unit')} className="w-40"><option value="">Choose</option>{units.filter((u) => String(u.id) !== f.unit_id).map((u) => <option key={u.id} value={u.name}>{u.label ?? u.name}</option>)}</Select></Field>
+              <span className="pb-2.5">=</span>
+              <Field label="How many" error={error?.field('alt_factor')}><Input value={f.alt_factor} onChange={set('alt_factor')} inputMode="decimal" className="w-24" placeholder="12" /></Field>
+              <span className="pb-2.5 font-medium">{units.find((u) => String(u.id) === f.unit_id)?.name ?? 'base unit'}</span>
+              <p className="w-full text-xs text-slate-500">On a bill you can pick either unit. Stock is always kept in {units.find((u) => String(u.id) === f.unit_id)?.name ?? 'the base unit'}.</p>
+            </div>
+          )}
+        </div>
         {f.type === 'goods' && (
           <>
             <Field label="Opening stock (qty)"><Input value={f.opening_qty} onChange={set('opening_qty')} inputMode="decimal" /></Field>

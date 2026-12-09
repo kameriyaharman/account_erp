@@ -96,6 +96,8 @@ class ItemController extends Controller
             'sale_price' => 'nullable|numeric|min:0',
             'purchase_price' => 'nullable|numeric|min:0',
             'price_includes_tax' => 'nullable|boolean',
+            'alt_unit' => 'nullable|string|max:20',
+            'alt_factor' => 'nullable|required_with:alt_unit|numeric|gt:0',
             'opening_qty' => 'nullable|numeric',
             'opening_value' => 'nullable|numeric|min:0',
             'reorder_level' => 'nullable|numeric|min:0',

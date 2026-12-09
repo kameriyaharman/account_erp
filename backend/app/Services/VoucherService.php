@@ -98,6 +98,28 @@ class VoucherService
         $made->update(['meta' => [...($made->meta ?? []), 'source' => ['id' => $source->id, 'type' => $source->type, 'number' => $source->number]]]);
     }
 
+    /** Removes a voucher for good (books, stock and the number). The audit log keeps a copy. */
+    public function delete(Voucher $voucher): void
+    {
+        DB::transaction(function () use ($voucher) {
+            $this->assertDateOpen($voucher->date);
+            AuditLog::record('deleted', $voucher, $this->snapshot($voucher), null);
+            $this->clearPostings($voucher);
+            $voucher->items()->delete();
+            DB::table('bank_statement_lines')->where('voucher_id', $voucher->id)->update(['status' => 'pending', 'voucher_id' => null]);
+            // a quotation / order that this bill was made from becomes open again
+            if ($src = $voucher->meta['source']['id'] ?? null) {
+                $s = Voucher::find($src);
+                if ($s && ($s->meta['converted_to']['id'] ?? null) === $voucher->id) {
+                    $m = $s->meta;
+                    unset($m['converted_to']);
+                    $s->update(['status' => 'open', 'meta' => $m]);
+                }
+            }
+            $voucher->delete();
+        });
+    }
+
     public function cancel(Voucher $voucher, ?string $reason = null): Voucher
     {
         return DB::transaction(function () use ($voucher, $reason) {
@@ -166,7 +188,9 @@ class VoucherService
                     'hsn_sac' => $line['hsn_sac'] ?? null,
                     'qty' => $line['qty'],
                     'unit' => $line['unit'] ?? null,
+                    'unit_factor' => $line['unit_factor'] ?? 1,
                     'rate' => $line['rate'],
+                    'price_includes_tax' => ! empty($line['price_includes_tax']),
                     'discount_percent' => $line['discount_percent'],
                     'discount_amount' => $line['discount_amount'],
                     'taxable_value' => $line['taxable_value'],
@@ -221,6 +245,8 @@ class VoucherService
                 'description' => $row['description'] ?? $item?->name ?? 'Item',
                 'hsn_sac' => $row['hsn_sac'] ?? $item?->hsn_sac,
                 'unit' => $row['unit'] ?? $item?->unit?->name,
+                // billed in the item's second unit (e.g. BOX of 12 PCS): stock moves in base units
+                'unit_factor' => $item && $item->alt_unit && $item->alt_factor > 0 && isset($row['unit']) && strcasecmp($row['unit'], $item->alt_unit) === 0 ? (float) $item->alt_factor : 1,
                 'qty' => $row['qty'] ?? 1,
                 'rate' => $row['rate'] ?? ($isSalesSide ? $item?->sale_price : $item?->purchase_price) ?? 0,
                 'discount_percent' => $row['discount_percent'] ?? 0,
@@ -445,13 +471,14 @@ class VoucherService
             if (empty($line['track_stock'])) {
                 continue;
             }
+            $qty = round((float) $line['qty'] * (float) ($line['unit_factor'] ?? 1), 3);
             StockMovement::create([
                 'voucher_id' => $voucher->id,
                 'item_id' => $line['item_id'],
                 'date' => $voucher->date,
-                'qty_in' => $inward ? $line['qty'] : 0,
-                'qty_out' => $inward ? 0 : $line['qty'],
-                'rate' => $line['qty'] > 0 ? round($line['taxable_value'] / $line['qty'], 2) : 0,
+                'qty_in' => $inward ? $qty : 0,
+                'qty_out' => $inward ? 0 : $qty,
+                'rate' => $qty > 0 ? round($line['taxable_value'] / $qty, 2) : 0,
                 'value' => $line['taxable_value'],
             ]);
         }
