@@ -72,19 +72,19 @@ class GstinLookupService
         }
 
         $token = Str::random(32);
-        Cache::put('gstin-captcha:'.$token, $jar->toArray(), now()->addMinutes(5));
+        Cache::put('gstin-captcha:'.$token, ['cookies' => $jar->toArray()], now()->addMinutes(5));
 
         return ['token' => $token, 'image' => 'data:'.$res->header('Content-Type').';base64,'.base64_encode($res->body())];
     }
 
     private function portal(string $gstin, string $token, string $captcha): ?array
     {
-        $cookies = Cache::pull('gstin-captcha:'.$token);
-        if (! $cookies) {
+        $session = Cache::pull('gstin-captcha:'.$token);
+        if (! $session) {
             return ['error' => 'The captcha expired. Please try the new one.'];
         }
         try {
-            $res = Http::timeout(20)->withOptions(['cookies' => new CookieJar(false, $cookies)])->acceptJson()
+            $res = Http::timeout(20)->withOptions(['cookies' => new CookieJar(false, $session['cookies'])])->acceptJson()
                 ->post(self::PORTAL.'/services/api/search/taxpayerDetails', ['gstin' => $gstin, 'captcha' => $captcha]);
         } catch (Throwable $e) {
             Log::warning('GST portal lookup failed', ['error' => $e->getMessage()]);

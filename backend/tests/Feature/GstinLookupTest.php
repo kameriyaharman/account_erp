@@ -36,8 +36,7 @@ class GstinLookupTest extends TestCase
     private function fakePortal(array $details): void
     {
         Http::fake([
-            'services.gst.gov.in/services/searchtp' => Http::response('<html></html>', 200, ['Set-Cookie' => 'CaptchaCookie=abc; Path=/']),
-            'services.gst.gov.in/services/captcha*' => Http::response('PNGDATA', 200, ['Content-Type' => 'image/png']),
+            'services.gst.gov.in/services/captcha*' => Http::response('PNGDATA', 200, ['Content-Type' => 'image/png', 'Set-Cookie' => 'CaptchaCookie=abc; Path=/']),
             'services.gst.gov.in/services/api/search/taxpayerDetails' => Http::response($details),
         ]);
     }
