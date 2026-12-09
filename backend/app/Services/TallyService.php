@@ -765,7 +765,7 @@ class TallyService
     private function exportVouchers(\XMLWriter $w, string $from, string $to): void
     {
         $vouchers = Voucher::with('items.item.unit', 'entries.ledger', 'party')->where('status', 'posted')
-            ->whereBetween('date', [$from, $to])->orderBy('date')->orderBy('id')->get();
+            ->whereIn('type', array_keys(self::TYPE_TO_TALLY))->whereBetween('date', [$from, $to])->orderBy('date')->orderBy('id')->get();
 
         foreach ($vouchers as $v) {
             $this->message($w, function () use ($w, $v) {

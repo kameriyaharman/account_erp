@@ -20,6 +20,11 @@ const REPORTS = [
   { to: '/gst', label: 'GST summary', text: 'Tax collected, paid and payable', icon: Landmark },
   { to: '/reports/register/sales', label: 'Sales register', text: 'Invoice-wise with tax breakup', icon: FileSpreadsheet },
   { to: '/reports/register/purchase', label: 'Purchase register', text: 'Bill-wise with tax breakup', icon: FileSpreadsheet },
+  { to: '/reports/register/journal', label: 'Journal register', text: 'All journal entries with Dr / Cr', icon: BookOpen },
+  { to: '/reports/register/payment', label: 'Payment register', text: 'All payments made', icon: FileSpreadsheet },
+  { to: '/reports/register/receipt', label: 'Receipt register', text: 'All money received', icon: FileSpreadsheet },
+  { to: '/reports/register/contra', label: 'Contra register', text: 'Cash deposits, withdrawals, bank transfers', icon: FileSpreadsheet },
+  { to: '/reports/register/stock_journal', label: 'Stock journal register', text: 'Stock moved between items', icon: Package },
 ]
 
 export function ReportsHome() {
@@ -390,6 +395,8 @@ export function Register() {
   const { from, to, bar } = usePeriod()
   const { data } = useQuery({ queryKey: ['register', type, from, to], queryFn: () => api(`/reports/register/${type}`, { query: { from, to } }) })
   const [detail, setDetail] = useState(false)
+  if (['journal', 'receipt', 'payment', 'contra'].includes(type)) return <EntryRegister type={type} data={data} bar={bar} />
+  if (type === 'stock_journal') return <StockJournalRegister data={data} bar={bar} />
   const csv = () => detail
     ? exportCsv(`${type}-register-items`, [['Date', 'Number', 'Party', 'GSTIN', 'Item', 'HSN/SAC', 'Qty', 'Unit', 'Rate', 'Disc %', 'Taxable', 'GST %', 'CGST', 'SGST', 'IGST', 'Cess', 'Total', 'Status'],
       ...data.flatMap((v: any) => (v.items ?? []).map((i: any) => [v.date, v.number, v.party_name, v.party_gstin ?? '', i.description, i.hsn_sac ?? '', i.qty, i.unit ?? '', i.rate, i.discount_percent, i.taxable_value, i.gst_rate, i.cgst, i.sgst, i.igst, i.cess, i.total, v.status]))])
@@ -464,3 +471,67 @@ export function Gst() {
   )
 }
 
+
+/** Journal / payment / receipt / contra register, Tally style: each entry's Dr and Cr accounts with narration. */
+function EntryRegister({ type, data, bar }: { type: string; data: any; bar: ReactNode }) {
+  const rows = (data ?? []) as any[]
+  const live = rows.filter((v) => v.status !== 'cancelled')
+  const total = live.reduce((s, v) => s + Number(v.total), 0)
+  const csv = () => exportCsv(`${type}-register`, [['Date', 'Number', 'Account', 'Debit', 'Credit', 'Narration', 'Status'],
+    ...rows.flatMap((v) => (v.entries ?? []).map((e: any, k: number) => [k === 0 ? v.date : '', k === 0 ? v.number : '', e.ledger?.name ?? '', Number(e.debit) || '', Number(e.credit) || '', k === 0 ? v.narration ?? '' : '', k === 0 ? v.status : '']))])
+  return (
+    <div>
+      <PageHeader title={`${VOUCHER_LABEL[type] ?? type} register`} subtitle={`${live.length} entries · total ${money(total)}`} back="/reports" actions={data && <Actions onCsv={csv} />} />
+      {bar}
+      {!data ? <Spinner /> : rows.length === 0 ? <Card className="p-8 text-center text-sm text-slate-500">No entries in this period.</Card> : (
+        <Table head={<tr><th className="px-4 py-2">Date</th><th>Particulars</th><th>Number</th><th className="text-right">Debit ₹</th><th className="px-4 text-right">Credit ₹</th></tr>}>
+          {rows.map((v) => {
+            const es = [...(v.entries ?? [])].sort((a: any, b: any) => Number(b.debit) - Number(a.debit))
+            const off = v.status === 'cancelled' ? 'text-slate-400 line-through' : ''
+            return [
+              ...es.map((e: any, k: number) => (
+                <tr key={`${v.id}-${e.id}`} className={`${k === 0 ? 'border-t border-slate-100' : ''} ${off}`}>
+                  <td className="px-4 py-1">{k === 0 && date(v.date)}</td>
+                  <td className={Number(e.debit) > 0 ? 'font-medium' : 'pl-6'}>{Number(e.debit) > 0 ? '' : 'To '}{e.ledger?.name}{Number(e.debit) > 0 ? ' Dr' : ''}</td>
+                  <td>{k === 0 && <Link to={`/money/${v.id}`} className="text-brand-700">{v.number}</Link>}</td>
+                  <td className="text-right num">{Number(e.debit) ? money(e.debit) : ''}</td>
+                  <td className="px-4 text-right num">{Number(e.credit) ? money(e.credit) : ''}</td>
+                </tr>
+              )),
+              v.narration ? <tr key={`${v.id}-n`} className={off}><td /><td colSpan={4} className="pb-2 pl-6 text-xs italic text-slate-500">({v.narration})</td></tr> : null,
+            ]
+          })}
+          <tr className="border-t-2 border-slate-200 font-semibold"><td className="px-4 py-2" colSpan={3}>Total</td><td className="text-right num">{money(total)}</td><td className="px-4 text-right num">{money(total)}</td></tr>
+        </Table>
+      )}
+    </div>
+  )
+}
+
+/** Stock journal register: what was used up and what was made, entry by entry. */
+function StockJournalRegister({ data, bar }: { data: any; bar: ReactNode }) {
+  const rows = (data ?? []) as any[]
+  const csv = () => exportCsv('stock-journal-register', [['Date', 'Number', 'Out / In', 'Item', 'Qty', 'Unit', 'Rate', 'Value', 'Note', 'Status'],
+    ...rows.flatMap((v) => (v.items ?? []).map((i: any) => [v.date, v.number, i.line_kind === 'in' ? 'In' : 'Out', i.description, i.qty, i.unit ?? '', i.rate, i.taxable_value, v.narration ?? '', v.status]))])
+  return (
+    <div>
+      <PageHeader title="Stock journal register" back="/reports" actions={data && <Actions onCsv={csv} />} />
+      {bar}
+      {!data ? <Spinner /> : rows.length === 0 ? <Card className="p-8 text-center text-sm text-slate-500">No stock journals in this period.</Card> : (
+        <Table head={<tr><th className="px-4 py-2">Date</th><th>Number</th><th>Item</th><th className="text-right">Out</th><th className="text-right">In</th><th className="text-right">Rate</th><th className="px-4 text-right">Value ₹</th></tr>}>
+          {rows.flatMap((v) => (v.items ?? []).map((i: any, k: number) => (
+            <tr key={`${v.id}-${i.id}`} className={`${k === 0 ? 'border-t border-slate-100' : ''} ${v.status === 'cancelled' ? 'text-slate-400 line-through' : ''}`}>
+              <td className="px-4 py-1.5">{k === 0 && date(v.date)}</td>
+              <td>{k === 0 && <Link to={`/stock-journal/${v.id}`} className="text-brand-700">{v.number}</Link>}</td>
+              <td>{i.description}</td>
+              <td className="text-right num">{i.line_kind === 'out' ? `${Number(i.qty)} ${i.unit ?? ''}` : ''}</td>
+              <td className="text-right num">{i.line_kind === 'in' ? `${Number(i.qty)} ${i.unit ?? ''}` : ''}</td>
+              <td className="text-right num">{money(i.rate)}</td>
+              <td className="px-4 text-right num">{money(i.taxable_value)}</td>
+            </tr>
+          )))}
+        </Table>
+      )}
+    </div>
+  )
+}

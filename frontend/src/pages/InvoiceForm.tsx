@@ -45,6 +45,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const qc = useQueryClient()
   const { company } = useAuth()
   const { data: parties = [] } = useLedgers('party,cash,bank')
+  const banks = parties.filter((l) => l.type === 'bank')
   const { data: items = [] } = useItems()
   const { data: states = [] } = useStates()
   const existing = useQuery({ queryKey: ['voucher', id], queryFn: () => api(`/vouchers/${id}`), enabled: !!id })
@@ -93,7 +94,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       setVDate(v.date); setRefNo(v.reference_no ?? ''); setRefDate(v.reference_date ?? ''); setNumber(v.number ?? '')
     }
     const { converted_to: _c, source: _s, einvoice: _e, ...m } = v.meta ?? {}
-    setMeta(copy ? { ship_to: m.ship_to } : (v.meta ?? {}))
+    setMeta(copy ? { ship_to: m.ship_to, bank_ledger_id: m.bank_ledger_id } : (v.meta ?? {}))
     setShowBal(!!m.show_balance)
     if (m.tds) { setTdsOn(true); setTdsAmt(String(m.tds.amount)); if (m.tds.section) setTdsSection(m.tds.section) }
     if (m.ship_to) { setShipOn(true); setShip({ ...noShip, ...noNulls(m.ship_to) }) }
@@ -355,6 +356,14 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-3">
           <Field label="Note (optional)"><Input value={narration} onChange={(e) => setNarration(e.target.value)} placeholder="Shown on the invoice" /></Field>
+          {(salesSide || ['quotation', 'proforma', 'sales_order'].includes(type)) && banks.length > 1 && (
+            <Field label="Bank shown on this bill" hint="For customers who pay into a different bank">
+              <Select value={meta.bank_ledger_id ?? ''} onChange={(e) => setMeta({ ...meta, bank_ledger_id: e.target.value ? Number(e.target.value) : null })}>
+                <option value="">Default (from Settings)</option>
+                {banks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </Select>
+            </Field>
+          )}
           {type === 'sales' && <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={showBal} onChange={(e) => setShowBal(e.target.checked)} className="size-4 accent-brand-700" /> Show customer's total outstanding on this bill</label>}
           {(type === 'sales' || type === 'purchase') && (
             <div className="rounded-xl border border-slate-200 bg-white p-3">

@@ -69,7 +69,7 @@ export function Settings() {
       <CompanyFields f={f} set={(k, v) => setF((p) => ({ ...p, [k]: v }))} setAll={setF} error={error} />
       <h2 className="mb-3 mt-8 text-lg font-bold text-slate-900">Invoice settings</h2>
       <Card className="grid gap-4 p-5 md:grid-cols-2">
-        <Field label="Bank account shown on invoice" hint="Customers see this to pay you">
+        <Field label="Bank account shown on invoice" hint="Default for every bill. Have more banks? Add them in Accounts (Add account → Bank account), then pick a different bank on any bill.">
           <Select value={inv.invoice_bank_ledger_id} onChange={(e) => setInv({ ...inv, invoice_bank_ledger_id: e.target.value })}>
             <option value="">First bank account with details</option>
             {banks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}

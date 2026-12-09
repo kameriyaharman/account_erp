@@ -34,7 +34,10 @@ class Voucher extends Model
         'purchase_order' => ['purchase'],
     ];
 
-    public const TYPES = [...self::INVOICE_TYPES, ...self::ENTRY_TYPES, ...self::DOC_TYPES];
+    /** Stock journal: moves stock between items (consumed → produced) with no ledger entries, like Tally. */
+    public const STOCK_TYPES = ['stock_journal'];
+
+    public const TYPES = [...self::INVOICE_TYPES, ...self::ENTRY_TYPES, ...self::DOC_TYPES, ...self::STOCK_TYPES];
 
     protected $fillable = [
         'company_id', 'type', 'number', 'series', 'date', 'party_ledger_id', 'party_name', 'party_gstin', 'place_of_supply',
@@ -127,6 +130,7 @@ class Voucher extends Model
             'payment' => $dr->implode(', '),
             'receipt' => $cr->implode(', '),
             'contra', 'journal' => trim($cr->implode(', ').' → '.$dr->implode(', '), ' →'),
+            'stock_journal' => $this->narration,
             default => null,
         };
     }

@@ -94,7 +94,7 @@ class ReportController extends Controller
 
     public function register(Request $request, string $type)
     {
-        abort_unless(in_array($type, ['sales', 'purchase', 'credit_note', 'debit_note', 'receipt', 'payment', 'contra', 'journal'], true), 404);
+        abort_unless(in_array($type, ['sales', 'purchase', 'credit_note', 'debit_note', 'receipt', 'payment', 'contra', 'journal', 'stock_journal'], true), 404);
         [$from, $to] = $this->period($request);
 
         return $this->reports->register($type, $from, $to);

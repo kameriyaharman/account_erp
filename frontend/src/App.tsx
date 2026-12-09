@@ -8,6 +8,7 @@ import { Login, Signup } from './pages/Auth'
 import Dashboard from './pages/Dashboard'
 import InvoiceForm from './pages/InvoiceForm'
 import { JournalForm, MoneyForm, VoucherList, VoucherView } from './pages/Vouchers'
+import { StockJournalForm } from './pages/StockJournal'
 import { PartyForm, PartyList } from './pages/Parties'
 import { ItemForm, ItemList } from './pages/Items'
 import Accounts from './pages/Accounts'
@@ -61,6 +62,10 @@ export default function App() {
         <Route path="money/new" element={<MoneyForm />} />
         <Route path="money/:id/edit" element={<MoneyForm />} />
         <Route path="money/:id" element={<VoucherView base="/money" />} />
+        <Route path="stock-journal" element={<VoucherList types="stock_journal" title="Stock journal" base="/stock-journal" newLabel="New stock journal" />} />
+        <Route path="stock-journal/new" element={<StockJournalForm />} />
+        <Route path="stock-journal/:id/edit" element={<StockJournalForm />} />
+        <Route path="stock-journal/:id" element={<VoucherView base="/stock-journal" />} />
         <Route path="journal/new" element={<JournalForm />} />
         <Route path="journal/:id/edit" element={<JournalForm />} />
         <Route path="parties" element={<PartyList />} />

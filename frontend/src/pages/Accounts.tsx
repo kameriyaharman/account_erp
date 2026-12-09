@@ -74,12 +74,14 @@ function EditAccount({ ledger, onClose }: { ledger: Ledger; onClose: () => void 
   const qc = useQueryClient()
   const ob = Number(ledger.opening_balance)
   const capital = ledger.group?.name === 'Capital Account' || ledger.group?.name?.includes('Loan')
-  const [f, setF] = useState({ name: ledger.name, opening_balance: ob ? String(Math.abs(ob)) : '', opening_side: ob < 0 || (!ob && capital) ? 'cr' : 'dr' })
+  const [f, setF] = useState({ name: ledger.name, opening_balance: ob ? String(Math.abs(ob)) : '', opening_side: ob < 0 || (!ob && capital) ? 'cr' : 'dr', bank_account_no: ledger.bank_account_no ?? '', bank_ifsc: ledger.bank_ifsc ?? '', bank_name: ledger.bank_name ?? '', bank_branch: ledger.bank_branch ?? '' })
+  const isBank = ledger.type === 'bank'
   const [error, setError] = useState<ApiError | null>(null)
   const save = async () => {
     setError(null)
     try {
-      await put(`/ledgers/${ledger.id}`, { name: f.name, type: ledger.type, group_id: ledger.group_id, opening_balance: f.opening_balance || 0, opening_side: f.opening_side })
+      await put(`/ledgers/${ledger.id}`, { name: f.name, type: ledger.type, group_id: ledger.group_id, opening_balance: f.opening_balance || 0, opening_side: f.opening_side,
+        ...(isBank ? { bank_account_no: f.bank_account_no.trim() || null, bank_ifsc: f.bank_ifsc.trim().toUpperCase() || null, bank_name: f.bank_name.trim() || null, bank_branch: f.bank_branch.trim() || null } : {}) })
       qc.invalidateQueries(); onClose()
     } catch (e) { setError(e as ApiError) }
   }
@@ -92,6 +94,17 @@ function EditAccount({ ledger, onClose }: { ledger: Ledger; onClose: () => void 
           <Field label="Opening balance ₹" hint="On the day your books start"><Input inputMode="decimal" value={f.opening_balance} onChange={(e) => setF({ ...f, opening_balance: e.target.value })} /></Field>
           <Field label="It is"><Select value={f.opening_side} onChange={(e) => setF({ ...f, opening_side: e.target.value })}><option value="dr">Dr (asset / we are owed)</option><option value="cr">Cr (capital / we owe)</option></Select></Field>
         </div>
+        {isBank && (
+          <div className="space-y-3 rounded-xl border border-slate-200 p-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Bank details (printed on invoices)</p>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Account no."><Input value={f.bank_account_no} inputMode="numeric" onChange={(e) => setF({ ...f, bank_account_no: e.target.value })} /></Field>
+              <IfscField value={f.bank_ifsc} onChange={(v) => setF((p) => ({ ...p, bank_ifsc: v }))} onResult={(r) => setF((p) => ({ ...p, bank_name: r.bank ?? p.bank_name, bank_branch: r.branch ?? p.bank_branch }))} />
+              <Field label="Bank name"><Input value={f.bank_name} onChange={(e) => setF({ ...f, bank_name: e.target.value })} /></Field>
+              <Field label="Branch"><Input value={f.bank_branch} onChange={(e) => setF({ ...f, bank_branch: e.target.value })} /></Field>
+            </div>
+          </div>
+        )}
         {ledger.group?.name === 'Capital Account' && <p className="text-xs text-slate-500">Partnership or company? Add one capital account per partner / director (Add account → Capital) and give each its own opening balance.</p>}
         <Button className="w-full" onClick={save}>Save</Button>
       </div>

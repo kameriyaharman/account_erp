@@ -15,7 +15,7 @@ export function ItemList() {
   const qty = (id: number) => stock.data?.find((s) => s.item_id === id)
   return (
     <div>
-      <PageHeader title="Items & stock" actions={<><Link to="/reports/stock"><Button variant="secondary">Stock report</Button></Link><Link to="/items/new"><Button><Plus className="size-4" /> Add item</Button></Link></>} />
+      <PageHeader title="Items & stock" actions={<><Link to="/reports/stock"><Button variant="secondary">Stock report</Button></Link><Link to="/stock-journal"><Button variant="secondary">Stock journal</Button></Link><Link to="/items/new"><Button><Plus className="size-4" /> Add item</Button></Link></>} />
       <SearchInput placeholder="Search by name, code, HSN or barcode" value={search} onChange={(e) => setSearch(e.target.value)} className="mb-4" />
       <Card>
         {isLoading ? <Spinner /> : data.length === 0 ? (

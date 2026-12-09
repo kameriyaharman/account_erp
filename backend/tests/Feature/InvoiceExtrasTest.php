@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AccountGroup;
 use App\Models\Ledger;
 use App\Support\Gstin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -260,5 +261,50 @@ class InvoiceExtrasTest extends TestCase
         $this->assertGreaterThan(800, $r['km']);
         $this->assertLessThan(1110, $r['km']); // never above the portal's own figure (1,109 km) + 10%
         $this->assertNull($this->getJson('/api/v1/distance?from=999999&to=482002')->json('km'));
+    }
+
+    public function test_stock_journal_moves_stock_only_and_registers(): void
+    {
+        $kg = collect($this->api('GET', 'units')->json())->first()['id'];
+        $sugar = $this->api('POST', 'items', ['name' => 'Sugar bulk', 'type' => 'goods', 'unit_id' => $kg, 'gst_rate' => 5, 'opening_qty' => 100, 'opening_value' => 4000])->assertCreated()->json('id');
+        $pack = $this->api('POST', 'items', ['name' => 'Sugar 1kg pack', 'type' => 'goods', 'unit_id' => $kg, 'gst_rate' => 5])->assertCreated()->json('id');
+
+        $v = $this->api('POST', 'vouchers', ['type' => 'stock_journal', 'date' => now()->toDateString(), 'narration' => 'Packing', 'stock_lines' => [
+            ['item_id' => $sugar, 'direction' => 'out', 'qty' => 50],
+            ['item_id' => $pack, 'direction' => 'in', 'qty' => 50],
+        ]])->assertCreated()->json();
+        $this->assertStringStartsWith('SJ', $v['number']);
+        $this->assertEquals(2000, $v['total']); // 50 kg at average cost 40
+        $this->assertCount(0, $v['entries']);
+
+        $stock = collect($this->api('GET', 'reports/stock')->json());
+        $this->assertEquals(50, $stock->firstWhere('item_id', $sugar)['closing_qty']);
+        $this->assertEquals(50, $stock->firstWhere('item_id', $pack)['closing_qty']);
+        $this->assertEquals(40, $stock->firstWhere('item_id', $pack)['rate']);
+
+        $this->api('GET', 'reports/register/stock_journal')->assertOk()->assertJsonCount(1);
+        $this->api('GET', 'vouchers?type=stock_journal')->assertOk()->assertJsonPath('data.0.account_label', 'Packing');
+
+        // journal register carries the Dr / Cr accounts
+        $cash = Ledger::where('company_id', $this->companyId)->where('type', 'cash')->value('id');
+        $rent = $this->api('POST', 'ledgers', ['name' => 'Rent', 'type' => 'general', 'group_id' => AccountGroup::where('company_id', $this->companyId)->where('name', 'Indirect Expenses')->value('id')])->assertCreated()->json('id');
+        $this->api('POST', 'vouchers', ['type' => 'journal', 'date' => now()->toDateString(), 'entries' => [['ledger_id' => $rent, 'debit' => 500], ['ledger_id' => $cash, 'credit' => 500]]])->assertCreated();
+        $this->assertCount(2, $this->api('GET', 'reports/register/journal')->json('0.entries'));
+
+        // Tally export skips stock journals instead of failing
+        $this->api('GET', 'tally/export')->assertOk();
+    }
+
+    public function test_bill_can_pick_its_own_bank(): void
+    {
+        $bank = fn ($name, $no) => $this->api('POST', 'ledgers', ['name' => $name, 'type' => 'bank', 'group_id' => AccountGroup::where('company_id', $this->companyId)->where('name', 'Bank Accounts')->value('id'), 'bank_account_no' => $no, 'bank_ifsc' => 'HDFC0000001'])->assertCreated()->json('id');
+        $bank('HDFC', '111');
+        $sbi = $bank('SBI', '222');
+        $this->api('PUT', "ledgers/{$sbi}", ['name' => 'SBI Current', 'type' => 'bank', 'group_id' => Ledger::find($sbi)->group_id, 'bank_account_no' => '333'])->assertOk();
+        $party = $this->party();
+        $v = $this->sale($party, ['meta' => ['bank_ledger_id' => $sbi]])->assertCreated()->json('id');
+        $this->assertSame('333', $this->api('GET', "vouchers/{$v}")->json('print.bank.account_no'));
+        $w = $this->sale($party)->assertCreated()->json('id');
+        $this->assertSame('111', $this->api('GET', "vouchers/{$w}")->json('print.bank.account_no'));
     }
 }

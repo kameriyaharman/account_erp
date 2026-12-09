@@ -27,6 +27,7 @@ class VoucherService
         'sales' => 'INV', 'purchase' => 'PUR', 'receipt' => 'RCT', 'payment' => 'PAY',
         'contra' => 'CON', 'journal' => 'JV', 'credit_note' => 'CN', 'debit_note' => 'DN',
         'quotation' => 'QT', 'proforma' => 'PI', 'sales_order' => 'SO', 'purchase_order' => 'PO', 'delivery_challan' => 'DC',
+        'stock_journal' => 'SJ',
     ];
 
     /** Sales-side types (price from sale price, output GST). */
@@ -174,6 +175,12 @@ class VoucherService
     private function fillAndPost(Voucher $voucher, array $data): void
     {
         $company = $this->current->require();
+
+        if (($voucher->type ?? $data['type']) === 'stock_journal') {
+            $this->postStockJournal($voucher, $data);
+
+            return;
+        }
 
         if (Voucher::hasLines($voucher->type ?? $data['type'])) {
             [$header, $lines] = $this->computeInvoice($company, $data);
@@ -481,6 +488,64 @@ class VoucherService
                 'rate' => $qty > 0 ? round($line['taxable_value'] / $qty, 2) : 0,
                 'value' => $line['taxable_value'],
             ]);
+        }
+    }
+
+    /**
+     * Stock journal: items consumed (out) and items produced or received (in), e.g. raw material into
+     * finished goods, or repacking. Consumed lines are valued at average cost unless a rate is given;
+     * produced lines without a rate share the consumed value by quantity. No ledger entries.
+     */
+    private function postStockJournal(Voucher $voucher, array $data): void
+    {
+        $lines = collect($data['stock_lines'] ?? []);
+        $out = $lines->where('direction', 'out');
+        $in = $lines->where('direction', 'in');
+        if ($out->isEmpty() && $in->isEmpty()) {
+            throw ValidationException::withMessages(['stock_lines' => 'Add at least one item.']);
+        }
+        $items = Item::with('unit:id,name')->whereIn('id', $lines->pluck('item_id'))->get()->keyBy('id');
+        if ($items->count() !== $lines->pluck('item_id')->unique()->count()) {
+            throw ValidationException::withMessages(['stock_lines' => 'One of the items does not exist in this company.']);
+        }
+        $avg = app(ReportService::class)->stockSummary(Carbon::parse($data['date'])->toDateString())->keyBy('item_id');
+
+        $rows = [];
+        foreach ($out as $l) {
+            $rate = isset($l['rate']) && $l['rate'] !== '' && $l['rate'] !== null ? (float) $l['rate'] : (float) ($avg[$l['item_id']]['rate'] ?? $items[$l['item_id']]->purchase_price ?? 0);
+            $rows[] = [...$l, 'rate' => round($rate, 2), 'value' => round($rate * (float) $l['qty'], 2)];
+        }
+        $outValue = round(array_sum(array_column($rows, 'value')), 2);
+        $fixedIn = $in->filter(fn ($l) => isset($l['rate']) && $l['rate'] !== '' && $l['rate'] !== null);
+        $share = max($outValue - $fixedIn->sum(fn ($l) => (float) $l['rate'] * (float) $l['qty']), 0);
+        $freeQty = $in->reject(fn ($l) => isset($l['rate']) && $l['rate'] !== '' && $l['rate'] !== null)->sum(fn ($l) => (float) $l['qty']);
+        foreach ($in as $l) {
+            $given = isset($l['rate']) && $l['rate'] !== '' && $l['rate'] !== null;
+            $rate = $given ? (float) $l['rate'] : ($freeQty > 0 ? $share / $freeQty : 0);
+            $rows[] = [...$l, 'rate' => round($rate, 2), 'value' => round($rate * (float) $l['qty'], 2)];
+        }
+
+        $voucher->fill([
+            'date' => $data['date'], 'reference_no' => $data['reference_no'] ?? null, 'narration' => $data['narration'] ?? null,
+            'party_ledger_id' => null, 'taxable_amount' => $outValue, 'total' => $outValue,
+            'meta' => $data['meta'] ?? $voucher->meta,
+        ])->save();
+
+        foreach ($rows as $i => $r) {
+            $item = $items[$r['item_id']];
+            $voucher->items()->create([
+                'line_kind' => $r['direction'], 'item_id' => $item->id, 'description' => $item->name, 'hsn_sac' => $item->hsn_sac,
+                'qty' => $r['qty'], 'unit' => $item->unit?->name, 'unit_factor' => 1, 'rate' => $r['rate'],
+                'discount_percent' => 0, 'discount_amount' => 0, 'taxable_value' => $r['value'], 'tax_category' => 'non_gst',
+                'gst_rate' => 0, 'cgst' => 0, 'sgst' => 0, 'igst' => 0, 'cess' => 0, 'total' => $r['value'], 'sort' => $i,
+            ]);
+            if ($item->type === 'goods' && $item->track_stock) {
+                StockMovement::create([
+                    'voucher_id' => $voucher->id, 'item_id' => $item->id, 'date' => $voucher->date,
+                    'qty_in' => $r['direction'] === 'in' ? $r['qty'] : 0, 'qty_out' => $r['direction'] === 'out' ? $r['qty'] : 0,
+                    'rate' => $r['rate'], 'value' => $r['value'],
+                ]);
+            }
         }
     }
 

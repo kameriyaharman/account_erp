@@ -11,6 +11,7 @@ import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, SearchInput,
 import { Picker } from '../components/Picker'
 import { InvoiceDocument, VoucherDocument } from '../components/InvoicePrint'
 import { QuickLedger, type QuickKind } from './Parties'
+import { StockJournalDocument } from './StockJournal'
 
 /** List page shared by sales, purchases, returns and money entries. */
 export function VoucherList({ types, title, base, newLabel }: { types: string; title: string; base: string; newLabel: string }) {
@@ -26,6 +27,14 @@ export function VoucherList({ types, title, base, newLabel }: { types: string; t
           {DOC_TYPES.map((t) => <Link key={t} to={`/${voucherPath(t)}`} className={`whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-medium ring-1 ${t === types ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'}`}>{VOUCHER_LABEL[t]}</Link>)}
         </div>
       )}
+      {types.includes('journal') && (
+        <div className="-mx-1 mb-4 flex gap-1.5 overflow-x-auto px-1 pb-1 text-sm">
+          {[['/reports/cash-book', 'Cash book'], ['/reports/bank-book', 'Bank book'], ['/reports/register/journal', 'Journal register'], ['/reports/register/payment', 'Payment register'], ['/reports/register/receipt', 'Receipt register'], ['/reports/register/contra', 'Contra register']].map(([to, label]) => (
+            <Link key={to} to={to} className="whitespace-nowrap rounded-full bg-white px-3.5 py-1.5 font-medium text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50">{label}</Link>
+          ))}
+        </div>
+      )}
+      {types === 'stock_journal' && <p className="mb-4 text-sm text-slate-500">Use it to turn raw material into finished goods, repack items, or write off damaged stock. It changes only stock, not your accounts. <Link to="/reports/register/stock_journal" className="text-brand-700 underline">Stock journal register</Link></p>}
       <SearchInput placeholder="Search by number, party or reference" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }} className="mb-4" />
       <Card>
         {isLoading ? <Spinner /> : data.data.length === 0 ? (
@@ -149,7 +158,7 @@ export function VoucherView({ base }: { base: string }) {
   const isInvoice = isDoc || ['sales', 'purchase', 'credit_note', 'debit_note'].includes(v.type)
   const converts: string[] = v.print?.converts_to ?? []
   const link = v.print?.share_path ? window.location.origin + v.print.share_path : ''
-  const editTo = isInvoice ? `${base}/${v.id}/edit` : v.type === 'journal' ? `/journal/${v.id}/edit` : `/money/${v.id}/edit`
+  const editTo = isInvoice || v.type === 'stock_journal' ? `${base}/${v.id}/edit` : v.type === 'journal' ? `/journal/${v.id}/edit` : `/money/${v.id}/edit`
 
   const cancel = async () => {
     try { await post(`/vouchers/${v.id}/cancel`, { reason: reason || null }); setCancelOpen(false); qc.invalidateQueries() } catch (e) { setError(e as ApiError); setCancelOpen(false) }
@@ -172,7 +181,7 @@ export function VoucherView({ base }: { base: string }) {
       <div className="no-print"><PageHeader title={`${VOUCHER_LABEL[v.type]} ${v.number}`} back={base}
         actions={<>
           <Button variant="secondary" onClick={() => window.print()}><Printer className="size-4" /> Print / PDF</Button>
-          <Button variant="secondary" onClick={share}><Share2 className="size-4" /> WhatsApp</Button>
+          {v.type !== 'stock_journal' && <Button variant="secondary" onClick={share}><Share2 className="size-4" /> WhatsApp</Button>}
           {link && <Button variant="secondary" onClick={copy}><LinkIcon className="size-4" /> {copied ? 'Link copied' : 'Copy link'}</Button>}
           {v.status !== 'cancelled' && <Button variant="secondary" onClick={() => navigate(editTo)}><Pencil className="size-4" /> Edit</Button>}
           {v.status !== 'cancelled' && <Button variant="danger" onClick={() => { setReason(''); setCancelOpen(true) }}><XCircle className="size-4" /> Cancel</Button>}
@@ -180,7 +189,7 @@ export function VoucherView({ base }: { base: string }) {
         </>} /></div>
       <ErrorBox error={error} />
       <Modal open={delOpen} onClose={() => setDelOpen(false)} title={`Delete ${VOUCHER_LABEL[v.type].toLowerCase()} ${v.number}?`}>
-        <p className="text-sm text-slate-600">It will be removed completely{isDoc ? '' : ' from your books, stock and GST'}. This cannot be undone. To keep a record instead, use Cancel.</p>
+        <p className="text-sm text-slate-600">It will be removed completely{isDoc ? '' : v.type === 'stock_journal' ? ' from your stock' : ' from your books, stock and GST'}. This cannot be undone. To keep a record instead, use Cancel.</p>
         <div className="mt-5 flex gap-2"><Button variant="secondary" className="flex-1" onClick={() => setDelOpen(false)}>Keep it</Button><Button variant="danger" className="flex-1" onClick={del}>Yes, delete</Button></div>
       </Modal>
       <Modal open={cancelOpen} onClose={() => setCancelOpen(false)} title={`Cancel ${VOUCHER_LABEL[v.type].toLowerCase()} ${v.number}?`}>
@@ -211,7 +220,7 @@ export function VoucherView({ base }: { base: string }) {
         </div>
       )}
       <div style={{ zoom: scale }}>
-        {isInvoice ? <InvoiceDocument v={v} company={company} /> : <VoucherDocument v={v} company={company} />}
+        {v.type === 'stock_journal' ? <StockJournalDocument v={v} company={company} /> : isInvoice ? <InvoiceDocument v={v} company={company} /> : <VoucherDocument v={v} company={company} />}
       </div>
 
       {['sales', 'credit_note', 'debit_note'].includes(v.type) && v.status !== 'cancelled' && <EInvoicePanel v={v} />}

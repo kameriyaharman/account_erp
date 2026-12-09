@@ -323,7 +323,9 @@ class ReportService
 
     public function register(string $type, string $from, string $to): Collection
     {
-        return Voucher::with('party:id,name,gstin', 'items:id,voucher_id,line_kind,description,hsn_sac,qty,unit,rate,discount_percent,taxable_value,gst_rate,cgst,sgst,igst,cess,total')->where('type', $type)->whereBetween('date', [$from, $to])
+        return Voucher::with('party:id,name,gstin', 'items:id,voucher_id,line_kind,description,hsn_sac,qty,unit,rate,discount_percent,taxable_value,gst_rate,cgst,sgst,igst,cess,total')
+            ->when(in_array($type, Voucher::ENTRY_TYPES, true), fn ($q) => $q->with('entries:id,voucher_id,ledger_id,debit,credit', 'entries.ledger:id,name'))
+            ->where('type', $type)->whereBetween('date', [$from, $to])
             ->orderBy('date')->orderBy('id')->get();
     }
 

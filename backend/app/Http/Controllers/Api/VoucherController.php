@@ -53,9 +53,9 @@ class VoucherController extends Controller
     {
         $company = app(CurrentCompany::class)->require();
         $settings = $company->settings ?? [];
-        $bank = Ledger::where('type', 'bank')
-            ->when($settings['invoice_bank_ledger_id'] ?? null, fn ($q, $id) => $q->where('id', $id), fn ($q) => $q->whereNotNull('bank_account_no'))
-            ->first();
+        $bankId = $voucher->meta['bank_ledger_id'] ?? $settings['invoice_bank_ledger_id'] ?? null;
+        $bank = ($bankId ? Ledger::where('type', 'bank')->find($bankId) : null)
+            ?? Ledger::where('type', 'bank')->whereNotNull('bank_account_no')->first();
 
         $hsn = $voucher->items->reject(fn ($i) => $i->line_kind === 'charge' && $i->tax_category === 'non_gst')->groupBy(fn ($i) => ($i->hsn_sac ?: '-').'|'.(float) $i->gst_rate)->map(fn ($rows) => [
             'hsn_sac' => $rows->first()->hsn_sac,
@@ -246,6 +246,12 @@ class VoucherController extends Controller
             'from_ledger_id' => ['nullable', 'integer', $ledgerExists],
             'to_ledger_id' => ['nullable', 'integer', $ledgerExists, 'different:from_ledger_id'],
             'amount' => 'nullable|numeric|gt:0',
+
+            'stock_lines' => [$request->input('type') === 'stock_journal' ? 'required' : 'nullable', 'array', 'min:1', 'max:100'],
+            'stock_lines.*.item_id' => ['required_with:stock_lines', 'integer', Rule::exists('items', 'id')->where('company_id', $companyId)],
+            'stock_lines.*.direction' => 'required_with:stock_lines|in:in,out',
+            'stock_lines.*.qty' => 'required_with:stock_lines|numeric|gt:0',
+            'stock_lines.*.rate' => 'nullable|numeric|min:0',
         ]);
     }
 }
