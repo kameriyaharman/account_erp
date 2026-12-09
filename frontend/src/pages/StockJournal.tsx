@@ -8,6 +8,7 @@ import { date, money, today } from '../lib/format'
 import { Button, Card, ErrorBox, Field, Input, PageHeader } from '../components/ui'
 import { Picker } from '../components/Picker'
 import type { Company } from '../lib/auth'
+import { useSaveKeys } from '../lib/shortcuts'
 
 type Row = { item_id: number | null; qty: string; rate: string }
 const blank = (): Row => ({ item_id: null, qty: '', rate: '' })
@@ -55,6 +56,7 @@ export function StockJournalForm() {
     } catch (e) { setError(e as ApiError) } finally { setBusy(false) }
   }
 
+  useSaveKeys(() => { if (!busy) save() })
   const side = (title: string, hint: string, rows: Row[], set: (r: Row[]) => void, ratePlaceholder: string) => (
     <Card className="space-y-3 p-5">
       <div>

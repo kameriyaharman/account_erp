@@ -11,6 +11,7 @@ import { Picker } from '../components/Picker'
 import { QuickParty } from './Parties'
 import { QuickItem, rateOptions } from './Items'
 import { TDS_SECTIONS, tdsRate } from '../lib/tds'
+import { useSaveKeys } from '../lib/shortcuts'
 
 type Line = { key: number; item_id: number | null; description: string; hsn_sac: string; qty: string; unit: string; rate: string; discount_percent: string; gst_rate: string; incl: boolean }
 
@@ -187,11 +188,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     }
   }
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); save() } }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  })
+  useSaveKeys(() => { if (!busy) save() })
 
   if ((id && existing.isLoading) || (fromId && source.isLoading)) return <Spinner />
   const itemOptions = items.map((i) => ({ id: i.id, label: i.name, sub: [i.hsn_sac && `HSN ${i.hsn_sac}`, `GST ${Number(i.gst_rate)}%`, `₹${money(i[cfg.priceField])}`].filter(Boolean).join(' · ') }))
@@ -388,7 +385,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       </div>
 
       <div className="sticky bottom-20 z-10 mt-5 flex gap-2 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-lg backdrop-blur md:bottom-4">
-        <Button size="lg" className="flex-1 md:flex-none" loading={busy} onClick={() => save()}>Save <kbd className="hidden rounded bg-white/20 px-1 text-xs md:inline">Ctrl+Enter</kbd></Button>
+        <Button size="lg" className="flex-1 md:flex-none" loading={busy} onClick={() => save()}>Save <kbd className="hidden rounded bg-white/20 px-1 text-xs md:inline">Ctrl+A</kbd></Button>
         {!id && <Button size="lg" variant="secondary" onClick={() => save(true)} disabled={busy}>Save & new</Button>}
       </div>
 

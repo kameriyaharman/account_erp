@@ -3,7 +3,8 @@ import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { ArrowLeftRight, BarChart3, BookOpen, Building2, Landmark, ChevronDown, FileText, Home, LogOut, Menu, Package, Plus, Receipt, Search, Settings, ShoppingCart, Users, Wallet, X, ClipboardList } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { Wordmark } from './Logo'
-import { cx } from './ui'
+import { cx, Modal } from './ui'
+import { OTHER_KEYS, TALLY_KEYS, typing } from '../lib/shortcuts'
 
 const NAV: { to: string; label: string; icon: typeof Home; end?: boolean }[] = [
   { to: '/', label: 'Home', icon: Home, end: true },
@@ -57,11 +58,25 @@ export default function Layout() {
   const [drawer, setDrawer] = useState(false)
   const [fab, setFab] = useState(false)
   const [palette, setPalette] = useState(false)
+  const [keys, setKeys] = useState<'' | 'voucher' | 'help'>('')
   const navigate = useNavigate()
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette(true) }
+      // Tally keys: F4 contra … F9 purchase, Ctrl+F8/F9 notes
+      const t = TALLY_KEYS.find((k) => k.match(e))
+      if (t) { e.preventDefault(); setKeys(''); setPalette(false); navigate(t.to); return }
+      const overlay = !!document.querySelector('.fixed.inset-0.z-50')
+      if (e.key === 'Escape' && !typing()) {
+        if (overlay) { setKeys(''); setPalette(false); return }
+        if (window.history.length > 1) { e.preventDefault(); navigate(-1) }
+        return
+      }
+      if (typing() || overlay || e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.key === 'v' || e.key === 'V') { e.preventDefault(); setKeys('voucher') }
+      else if (e.key === 'd' || e.key === 'D') { e.preventDefault(); navigate('/reports/day-book') }
+      else if (e.key === '?') { e.preventDefault(); setKeys('help') }
       if (e.altKey && !e.ctrlKey) {
         const q = QUICK.find((x) => x.key && x.key === e.key.toLowerCase())
         if (q) { e.preventDefault(); navigate(q.to) }
@@ -136,8 +151,29 @@ export default function Layout() {
           <Search className="size-4" /> <span className="hidden md:inline">Search or jump to…</span>
           <kbd className="ml-auto hidden rounded-md bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-500 shadow-sm ring-1 ring-slate-200 md:inline">Ctrl K</kbd>
         </button>
+        <button onClick={() => setKeys('help')} className="hidden h-10 items-center gap-1.5 rounded-xl px-3 text-sm text-slate-500 hover:bg-slate-100 lg:flex" title="Keyboard shortcuts (Tally keys)">
+          <kbd className="rounded-md bg-white px-1.5 py-0.5 text-[11px] font-semibold shadow-sm ring-1 ring-slate-200">F8</kbd> Shortcuts
+        </button>
         <Link to="/sales/new" className="ml-auto hidden h-10 items-center gap-1.5 rounded-xl bg-gradient-to-b from-brand-600 to-brand-700 px-4 text-sm font-semibold text-white shadow-[0_4px_12px_-2px_rgb(18_122_110/.45)] transition hover:to-brand-800 md:flex"><Plus className="size-4" /> New invoice</Link>
       </header>
+
+      <Modal open={keys !== ''} onClose={() => setKeys('')} title={keys === 'voucher' ? 'Voucher entry' : 'Keyboard shortcuts (like Tally)'}>
+        <div className="grid gap-1">
+          {TALLY_KEYS.map((k) => (
+            <button key={k.keys} type="button" onClick={() => { setKeys(''); navigate(k.to) }} className="flex items-center justify-between rounded-lg px-3 py-2 text-left text-sm hover:bg-brand-50">
+              <span>{k.label}</span><kbd className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600 ring-1 ring-slate-200">{k.keys}</kbd>
+            </button>
+          ))}
+        </div>
+        {keys === 'help' && (
+          <div className="mt-3 grid gap-1 border-t border-slate-100 pt-3">
+            {OTHER_KEYS.map(([k, label]) => (
+              <div key={k} className="flex items-center justify-between px-3 py-1.5 text-sm"><span className="text-slate-600">{label}</span><kbd className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600 ring-1 ring-slate-200">{k}</kbd></div>
+            ))}
+          </div>
+        )}
+        {keys === 'voucher' && <p className="mt-3 text-xs text-slate-500">Press the key or click. Press ? for all shortcuts.</p>}
+      </Modal>
 
       <main className="mx-auto max-w-6xl px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-8"><Outlet /></main>
 

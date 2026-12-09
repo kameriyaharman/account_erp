@@ -12,6 +12,7 @@ import { Picker } from '../components/Picker'
 import { InvoiceDocument, VoucherDocument } from '../components/InvoicePrint'
 import { QuickLedger, type QuickKind } from './Parties'
 import { StockJournalDocument } from './StockJournal'
+import { useSaveKeys } from '../lib/shortcuts'
 
 /** List page shared by sales, purchases, returns and money entries. */
 export function VoucherList({ types, title, base, newLabel }: { types: string; title: string; base: string; newLabel: string }) {
@@ -317,6 +318,7 @@ export function MoneyForm() {
     } catch (e) { setError(e as ApiError) } finally { setBusy(false) }
   }
 
+  useSaveKeys(() => { save() })
   return (
     <div className="mx-auto max-w-xl">
       <PageHeader title={id ? `Edit ${cfg.title.toLowerCase()}` : cfg.title} back="/money" />
@@ -436,6 +438,7 @@ export function JournalForm() {
     } catch (e) { setError(e as ApiError) }
   }
 
+  useSaveKeys(() => { save() })
   return (
     <div className="mx-auto max-w-2xl">
       <PageHeader title={id ? 'Edit journal' : 'Journal entry'} subtitle="For adjustments. Total debit must equal total credit." back="/money" />

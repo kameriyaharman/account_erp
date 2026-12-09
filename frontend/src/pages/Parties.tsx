@@ -8,6 +8,7 @@ import { Badge, Button, Card, Empty, ErrorBox, Field, Input, SearchInput, Modal,
 import { GstinField, fillFromGstin, type GstinInfo } from '../components/GstinField'
 import { IfscField } from '../components/IfscField'
 import { TDS_SECTIONS } from '../lib/tds'
+import { useSaveKeys } from '../lib/shortcuts'
 
 const isSupplier = (p: Ledger) => p.group?.name === 'Sundry Creditors'
 
@@ -159,6 +160,7 @@ export function PartyForm() {
     } catch (err) { setError(err as ApiError) } finally { setBusy(false) }
   }
 
+  useSaveKeys(() => { if (!busy) submit({ preventDefault() {} } as React.FormEvent) })
   if (id && existing.isLoading) return <Spinner />
   return (
     <form onSubmit={submit}>

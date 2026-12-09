@@ -7,6 +7,7 @@ import { useItems, useUnits, type Item } from '../lib/hooks'
 import { money } from '../lib/format'
 import { HsnInput, type HsnHit } from '../components/HsnInput'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, SearchInput, PageHeader, Select, Spinner } from '../components/ui'
+import { useSaveKeys } from '../lib/shortcuts'
 
 export function ItemList() {
   const [search, setSearch] = useState('')
@@ -64,6 +65,7 @@ export function ItemForm() {
     } catch (err) { setError(err as ApiError) } finally { setBusy(false) }
   }
 
+  useSaveKeys(() => { if (!busy) submit({ preventDefault() {} } as React.FormEvent) })
   if (id && existing.isLoading) return <Spinner />
   return (
     <form onSubmit={submit}>
