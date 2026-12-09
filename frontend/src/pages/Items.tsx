@@ -5,6 +5,7 @@ import { Package, Plus } from 'lucide-react'
 import { ApiError, api, post, put } from '../lib/api'
 import { useItems, useUnits, type Item } from '../lib/hooks'
 import { money } from '../lib/format'
+import { HsnInput, type HsnHit } from '../components/HsnInput'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, SearchInput, PageHeader, Select, Spinner } from '../components/ui'
 
 export function ItemList() {
@@ -70,9 +71,9 @@ export function ItemForm() {
       <Card className="grid gap-4 p-5 md:grid-cols-3">
         <Field label="Item name" error={error?.field('name')} className="md:col-span-2"><Input value={f.name} onChange={set('name')} required autoFocus /></Field>
         <Field label="Type"><Select value={f.type} onChange={set('type')}><option value="goods">Product (has stock)</option><option value="service">Service</option></Select></Field>
-        <Field label={f.type === 'goods' ? 'HSN code' : 'SAC code'}><Input value={f.hsn_sac} onChange={set('hsn_sac')} /></Field>
-        <Field label="GST rate"><Select value={f.gst_rate} onChange={set('gst_rate')}>{[0, 0.25, 1.5, 3, 5, 12, 18, 28, 40].map((r) => <option key={r} value={r}>{r}%</option>)}</Select></Field>
-        <Field label="Unit"><Select value={f.unit_id} onChange={set('unit_id')}><option value="">—</option>{units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></Field>
+        <Field label={f.type === 'goods' ? 'HSN code' : 'SAC code'}><HsnInput value={f.hsn_sac} onChange={(v) => setF((p) => ({ ...p, hsn_sac: v }))} onPick={(h) => setF((p) => fromHsn(p, h))} /></Field>
+        <Field label="GST rate"><Select value={f.gst_rate} onChange={set('gst_rate')}>{rateOptions(f.gst_rate)}</Select></Field>
+        <Field label="Unit"><Select value={f.unit_id} onChange={set('unit_id')}><option value="">—</option>{units.map((u) => <option key={u.id} value={u.id}>{u.label ?? u.name}</option>)}</Select></Field>
         <Field label="Sale price ₹"><Input value={f.sale_price} onChange={set('sale_price')} inputMode="decimal" /></Field>
         <Field label="Purchase price ₹"><Input value={f.purchase_price} onChange={set('purchase_price')} inputMode="decimal" /></Field>
         <label className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" checked={f.price_includes_tax} onChange={(e) => setF({ ...f, price_includes_tax: e.target.checked })} className="size-4 accent-brand-700" /> Prices include GST</label>
@@ -117,9 +118,9 @@ export function QuickItem({ open, name, priceLabel, onClose, onCreated, onUseTex
       <div className="grid grid-cols-2 gap-3">
         <Field label="Item name" error={error?.field('name')} className="col-span-2"><Input value={f.name} onChange={set('name')} autoFocus /></Field>
         <Field label="Type"><Select value={f.type} onChange={set('type')}><option value="goods">Product</option><option value="service">Service</option></Select></Field>
-        <Field label={f.type === 'goods' ? 'HSN code' : 'SAC code'}><Input value={f.hsn_sac} onChange={set('hsn_sac')} inputMode="numeric" /></Field>
-        <Field label="GST rate"><Select value={f.gst_rate} onChange={set('gst_rate')}>{[0, 0.25, 1.5, 3, 5, 12, 18, 28, 40].map((r) => <option key={r} value={r}>{r}%</option>)}</Select></Field>
-        <Field label="Unit"><Select value={f.unit_id} onChange={set('unit_id')}><option value="">—</option>{units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></Field>
+        <Field label={f.type === 'goods' ? 'HSN code' : 'SAC code'}><HsnInput value={f.hsn_sac} onChange={(v) => setF((p) => ({ ...p, hsn_sac: v }))} onPick={(h) => setF((p) => fromHsn(p, h))} /></Field>
+        <Field label="GST rate"><Select value={f.gst_rate} onChange={set('gst_rate')}>{rateOptions(f.gst_rate)}</Select></Field>
+        <Field label="Unit"><Select value={f.unit_id} onChange={set('unit_id')}><option value="">—</option>{units.map((u) => <option key={u.id} value={u.id}>{u.label ?? u.name}</option>)}</Select></Field>
         <Field label={priceLabel === 'sale' ? 'Sale price ₹' : 'Purchase price ₹'} className="col-span-2"><Input value={f.price} onChange={set('price')} inputMode="decimal" /></Field>
       </div>
       <p className="mt-3 text-xs text-slate-500">It is saved in Items & Stock too, so next time just search it.</p>
@@ -127,4 +128,15 @@ export function QuickItem({ open, name, priceLabel, onClose, onCreated, onUseTex
       <button type="button" onClick={() => onUseText(f.name)} className="mt-2 w-full py-2 text-sm font-medium text-slate-500 hover:text-slate-800">Just write it on this bill (don't save as item)</button>
     </Modal>
   )
+}
+
+const RATES = [0, 0.1, 0.25, 1.5, 3, 5, 12, 18, 28, 40]
+export function rateOptions(current: string) {
+  const list = RATES.includes(Number(current)) ? RATES : [...RATES, Number(current)].sort((a, b) => a - b)
+  return list.map((r) => <option key={r} value={r}>{r}%</option>)
+}
+
+/** Fill code, type, GST rate (when the list knows it) and the name (when empty) from a picked HSN/SAC. */
+function fromHsn<T extends { hsn_sac: string; type: string; gst_rate: string; name: string }>(p: T, h: HsnHit): T {
+  return { ...p, hsn_sac: h.code, type: h.type, gst_rate: h.gst_rate != null ? String(h.gst_rate) : p.gst_rate, name: p.name.trim() ? p.name : h.description.split(/ [—-] /).pop()!.slice(0, 80) }
 }

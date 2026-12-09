@@ -81,4 +81,39 @@ class Voucher extends Model
     {
         return $this->belongsTo(User::class, 'created_by');
     }
+
+    /**
+     * Who the entry is with, for lists: the party, or for money entries without a party
+     * the other account ("Electricity", "HDFC Bank → Cash"). Needs entries.ledger loaded.
+     */
+    public function accountLabel(): ?string
+    {
+        if ($this->party) {
+            return $this->party->name;
+        }
+        if ($this->party_name) {
+            return $this->party_name;
+        }
+        if (! $this->relationLoaded('entries')) {
+            return null;
+        }
+        $dr = $this->entries->where('debit', '>', 0)->map(fn ($e) => $e->ledger?->name)->filter()->unique();
+        $cr = $this->entries->where('credit', '>', 0)->map(fn ($e) => $e->ledger?->name)->filter()->unique();
+
+        return match ($this->type) {
+            'payment' => $dr->implode(', '),
+            'receipt' => $cr->implode(', '),
+            'contra', 'journal' => trim($cr->implode(', ').' → '.$dr->implode(', '), ' →'),
+            default => null,
+        };
+    }
+
+    /** Add account_label to each voucher of a list and drop the loaded entries. */
+    public static function labelled(iterable $vouchers): void
+    {
+        foreach ($vouchers as $v) {
+            $v->setAttribute('account_label', $v->accountLabel());
+            $v->unsetRelation('entries');
+        }
+    }
 }

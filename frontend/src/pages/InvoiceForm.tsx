@@ -9,7 +9,7 @@ import { money, rupees, today } from '../lib/format'
 import { Button, Card, ErrorBox, Field, Input, PageHeader, Select, Spinner } from '../components/ui'
 import { Picker } from '../components/Picker'
 import { QuickParty } from './Parties'
-import { QuickItem } from './Items'
+import { QuickItem, rateOptions } from './Items'
 
 type Line = { key: number; item_id: number | null; description: string; hsn_sac: string; qty: string; unit: string; rate: string; discount_percent: string; gst_rate: string }
 
@@ -151,7 +151,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             <L label="Rate ₹"><Input className="text-right" inputMode="decimal" placeholder="Rate" value={l.rate} onChange={(e) => setLine(l.key, { rate: e.target.value })} /></L>
             <L label="Disc %"><Input className="text-right" inputMode="decimal" placeholder="Disc %" value={l.discount_percent} onChange={(e) => setLine(l.key, { discount_percent: e.target.value })} /></L>
             <L label="GST"><Select value={l.gst_rate} onChange={(e) => setLine(l.key, { gst_rate: e.target.value })}>
-              {[0, 0.25, 1.5, 3, 5, 12, 18, 28, 40].map((r) => <option key={r} value={r}>{r}%</option>)}
+              {rateOptions(l.gst_rate)}
             </Select></L>
             <L label="Amount ₹"><p className="flex h-11 items-center justify-end font-semibold text-slate-900 num md:h-10">{money(totals.rows[i]?.value + totals.rows[i]?.tax)}</p></L>
             <button type="button" onClick={() => setLines(lines.length > 1 ? lines.filter((x) => x.key !== l.key) : [blank()])} className="col-span-6 flex items-center justify-center gap-1 justify-self-end rounded-lg p-2 text-xs text-slate-400 hover:bg-red-50 hover:text-red-600 md:col-span-1" aria-label="Remove line"><Trash2 className="size-4" /><span className="md:hidden">Remove</span></button>

@@ -2,11 +2,11 @@
 
 namespace App\Services;
 
+use App\Support\Uqc;
 use App\Models\AccountGroup;
 use App\Models\Company;
 use App\Models\FinancialYear;
 use App\Models\Ledger;
-use App\Models\Unit;
 use App\Models\User;
 use App\Support\CurrentCompany;
 use Illuminate\Support\Facades\DB;
@@ -65,11 +65,6 @@ class CompanySetupService
     ];
 
     /** [name, GST UQC] */
-    private const UNITS = [
-        ['Nos', 'NOS'], ['Pcs', 'PCS'], ['Kg', 'KGS'], ['Gm', 'GMS'], ['Ltr', 'LTR'], ['Mtr', 'MTR'],
-        ['Box', 'BOX'], ['Set', 'SET'], ['Pkt', 'PAC'], ['Hrs', 'OTH'],
-    ];
-
     public function __construct(private CurrentCompany $current) {}
 
     public function create(User $owner, array $data): Company
@@ -115,9 +110,7 @@ class CompanySetupService
                 ]);
             }
 
-            foreach (self::UNITS as [$name, $uqc]) {
-                Unit::create(['name' => $name, 'uqc' => $uqc]);
-            }
+            Uqc::syncUnits($company->id);
 
             $this->current->set($previous);
 

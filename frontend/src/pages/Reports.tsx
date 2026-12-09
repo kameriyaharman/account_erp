@@ -202,7 +202,7 @@ export function DayBook() {
           {data.map((v: any) => (
             <tr key={v.id} className="border-b border-slate-50 hover:bg-slate-50">
               <td className="px-4 py-2">{date(v.date)}</td><td>{VOUCHER_LABEL[v.type]} {v.status === 'cancelled' && <Badge tone="red">Cancelled</Badge>}</td>
-              <td><Link to={`/${voucherPath(v.type)}/${v.id}`} className="text-brand-700">{v.number}</Link></td><td>{v.party?.name ?? v.party_name ?? ''}</td><td className="px-4 text-right num">{money(v.total)}</td>
+              <td><Link to={`/${voucherPath(v.type)}/${v.id}`} className="text-brand-700">{v.number}</Link></td><td>{v.account_label ?? v.party?.name ?? v.party_name ?? ''}</td><td className="px-4 text-right num">{money(v.total)}</td>
             </tr>
           ))}
         </Table>

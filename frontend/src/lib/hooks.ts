@@ -13,4 +13,4 @@ export const useLedgers = (type?: string, search?: string) =>
 export const useItems = (search?: string) =>
   useQuery({ queryKey: ['items', search], queryFn: () => api<{ data: Item[] }>('/items', { query: { search, per_page: 200 } }).then((r) => r.data) })
 
-export const useUnits = () => useQuery({ queryKey: ['units'], queryFn: () => api<{ id: number; name: string }[]>('/units') })
+export const useUnits = () => useQuery({ queryKey: ['units'], queryFn: () => api<{ id: number; name: string; label?: string }[]>('/units') })

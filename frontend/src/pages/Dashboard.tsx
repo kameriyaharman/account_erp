@@ -122,7 +122,7 @@ export default function Dashboard() {
             <Link key={v.id} to={`/${voucherPath(v.type)}/${v.id}`} className="flex items-center gap-3 border-t border-slate-100 px-5 py-3 text-sm transition hover:bg-slate-50/70 md:px-6">
               <span className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${TYPE_TONE[v.type] ?? 'bg-slate-100'}`}><Icon className="size-4" /></span>
               <div className="min-w-0 flex-1">
-                <p className="truncate font-semibold text-slate-800">{v.party?.name ?? v.party_name ?? VOUCHER_LABEL[v.type]}</p>
+                <p className="truncate font-semibold text-slate-800">{v.account_label ?? v.party?.name ?? v.party_name ?? VOUCHER_LABEL[v.type]}</p>
                 <p className="text-xs text-slate-500">{VOUCHER_LABEL[v.type]} · {v.number} · {date(v.date)}</p>
               </div>
               <div className="text-right"><p className="font-semibold text-slate-900 num">{rupees(v.total)}</p>{v.status === 'cancelled' && <Badge tone="red">Cancelled</Badge>}</div>

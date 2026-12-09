@@ -33,7 +33,7 @@ export function VoucherList({ types, title, base, newLabel }: { types: string; t
                   <tr key={v.id} className="border-t border-slate-100 transition-colors hover:bg-slate-50/70">
                     <td className="px-4 py-2.5">{date(v.date)}</td>
                     <td><Link to={`${base}/${v.id}`} className="font-medium text-brand-700">{v.number}</Link></td>
-                    <td>{v.party?.name ?? v.party_name ?? '—'}</td>
+                    <td>{v.account_label ?? v.party?.name ?? v.party_name ?? '—'}</td>
                     <td>{VOUCHER_LABEL[v.type]} {v.status === 'cancelled' && <Badge tone="red">Cancelled</Badge>}</td>
                     <td className="px-4 text-right font-semibold text-slate-900 num">{money(v.total)}</td>
                   </tr>
@@ -43,7 +43,7 @@ export function VoucherList({ types, title, base, newLabel }: { types: string; t
             <div className="md:hidden">
               {data.data.map((v: any) => (
                 <Link key={v.id} to={`${base}/${v.id}`} className="flex justify-between border-b border-slate-100 px-4 py-3 last:border-0">
-                  <div><p className="font-medium">{v.party?.name ?? v.party_name ?? VOUCHER_LABEL[v.type]}</p><p className="text-xs text-slate-500">{v.number} · {date(v.date)}</p></div>
+                  <div><p className="font-medium">{v.account_label ?? v.party?.name ?? v.party_name ?? VOUCHER_LABEL[v.type]}</p><p className="text-xs text-slate-500">{v.number} · {date(v.date)}</p></div>
                   <div className="text-right"><p className="font-medium num">{rupees(v.total)}</p>{v.status === 'cancelled' && <Badge tone="red">Cancelled</Badge>}</div>
                 </Link>
               ))}

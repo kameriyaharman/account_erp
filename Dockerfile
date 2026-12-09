@@ -13,7 +13,8 @@ FROM php:8.3-cli-bookworm
 ADD --chmod=0755 https://github.com/mlocati/docker-php-extension-installer/releases/latest/download/install-php-extensions /usr/local/bin/
 RUN install-php-extensions pdo_mysql zip gd intl bcmath opcache \
     && apt-get update && apt-get install -y --no-install-recommends qpdf unzip \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && printf 'opcache.enable_cli=1\nopcache.memory_consumption=192\nopcache.validate_timestamps=0\nmemory_limit=512M\n' > /usr/local/etc/php/conf.d/zz-app.ini
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
 WORKDIR /app

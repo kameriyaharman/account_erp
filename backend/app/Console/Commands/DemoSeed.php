@@ -64,8 +64,8 @@ class DemoSeed extends Command
             $salary = Ledger::create(['name' => 'Staff Salary', 'type' => 'general', 'group_id' => $this->group('indirect_expenses')]);
             $power = Ledger::create(['name' => 'Electricity', 'type' => 'general', 'group_id' => $this->group('indirect_expenses')]);
 
-            $nos = DB::table('units')->where('company_id', $company->id)->where('name', 'Nos')->value('id');
-            $set = DB::table('units')->where('company_id', $company->id)->where('name', 'Set')->value('id');
+            $nos = DB::table('units')->where('company_id', $company->id)->where('name', 'NOS')->value('id');
+            $set = DB::table('units')->where('company_id', $company->id)->where('name', 'SET')->value('id');
             $items = collect([
                 ['Steel Water Bottle 1L', '7323', 18, 450, 280, 120, $nos, 20],
                 ['Pressure Cooker 5L', '7615', 18, 2200, 1500, 120, $nos, 8],

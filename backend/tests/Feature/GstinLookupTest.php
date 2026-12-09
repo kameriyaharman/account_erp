@@ -80,4 +80,13 @@ class GstinLookupTest extends TestCase
         $this->assertSame('Mumbai Suburban', $r['city']);
         $this->assertSame('400093', $r['pincode']);
     }
+
+    public function test_ifsc_lookup(): void
+    {
+        Http::fake(['ifsc.razorpay.com/HDFC0000123' => Http::response(['BANK' => 'HDFC Bank', 'BRANCH' => 'Laxmi Road', 'CITY' => 'Pune', 'STATE' => 'Maharashtra']),
+            'ifsc.razorpay.com/*' => Http::response('Not Found', 404)]);
+        $this->getJson('/api/v1/ifsc/hdfc0000123')->assertOk()->assertJsonPath('bank', 'HDFC Bank')->assertJsonPath('branch', 'Laxmi Road');
+        $this->getJson('/api/v1/ifsc/SBIN0999999')->assertNotFound();
+        $this->getJson('/api/v1/ifsc/BAD')->assertStatus(422);
+    }
 }

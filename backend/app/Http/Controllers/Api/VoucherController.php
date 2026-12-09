@@ -20,16 +20,20 @@ class VoucherController extends Controller
     {
         $this->ensureCan($request, 'vouchers.view');
 
-        return Voucher::with('party:id,name')
+        $page = Voucher::with('party:id,name', 'entries.ledger:id,name')
             ->when($request->type, fn ($q, $t) => $q->whereIn('type', explode(',', $t)))
             ->when($request->status, fn ($q, $s) => $q->where('status', $s))
             ->when($request->from, fn ($q, $d) => $q->where('date', '>=', $d))
             ->when($request->to, fn ($q, $d) => $q->where('date', '<=', $d))
             ->when($request->party_ledger_id, fn ($q, $p) => $q->where('party_ledger_id', $p))
             ->when($request->search, fn ($q, $s) => $q->where(fn ($q) => $q->where('number', 'like', "%{$s}%")
-                ->orWhere('party_name', 'like', "%{$s}%")->orWhere('reference_no', 'like', "%{$s}%")))
+                ->orWhere('party_name', 'like', "%{$s}%")->orWhere('reference_no', 'like', "%{$s}%")->orWhere('narration', 'like', "%{$s}%")
+                ->orWhereHas('entries.ledger', fn ($l) => $l->where('name', 'like', "%{$s}%"))))
             ->orderByDesc('date')->orderByDesc('id')
             ->paginate((int) $request->input('per_page', 30));
+        Voucher::labelled($page->getCollection());
+
+        return $page;
     }
 
     public function show(Request $request, Voucher $voucher)

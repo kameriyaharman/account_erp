@@ -18,6 +18,8 @@ Route::prefix('v1')->group(function () {
     });
 
     Route::get('states', [LookupController::class, 'states']);
+    Route::get('hsn', [LookupController::class, 'hsn'])->middleware('throttle:120,1');
+    Route::get('ifsc/{code}', [LookupController::class, 'ifsc'])->middleware('throttle:30,1');
     Route::get('gstin-captcha', [LookupController::class, 'gstinCaptcha'])->middleware('throttle:20,1');
     Route::get('gstin/{gstin}', [LookupController::class, 'gstin'])->middleware('throttle:30,1');
 

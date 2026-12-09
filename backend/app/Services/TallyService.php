@@ -120,6 +120,14 @@ class TallyService
         $this->ledgers = Ledger::all()->keyBy(fn ($l) => mb_strtolower($l->name))->all();
         $this->items = Item::all()->keyBy(fn ($i) => mb_strtolower($i->name))->all();
         $this->units = Unit::all()->keyBy(fn ($u) => mb_strtolower($u->name))->all();
+        // common Tally unit names -> GST UQC units
+        foreach (['nos' => 'nos', 'no' => 'nos', 'no.' => 'nos', 'pcs' => 'pcs', 'pc' => 'pcs', 'kg' => 'kgs', 'kgs' => 'kgs', 'gm' => 'gms', 'gms' => 'gms', 'gram' => 'gms',
+            'ltr' => 'ltr', 'ltrs' => 'ltr', 'litre' => 'ltr', 'mtr' => 'mtr', 'mtrs' => 'mtr', 'box' => 'box', 'set' => 'set', 'sets' => 'set', 'pkt' => 'pac',
+            'pack' => 'pac', 'dozen' => 'doz', 'dzn' => 'doz', 'bag' => 'bag', 'bags' => 'bag', 'btl' => 'btl', 'ctn' => 'ctn', 'pair' => 'prs', 'roll' => 'rol', 'qtl' => 'qtl'] as $alias => $code) {
+            if (! isset($this->units[$alias]) && isset($this->units[$code])) {
+                $this->units[$alias] = $this->units[$code];
+            }
+        }
     }
 
     private function name(SimpleXMLElement $node): string
