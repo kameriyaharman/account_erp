@@ -9,7 +9,7 @@ const NAV: { to: string; label: string; icon: typeof Home; end?: boolean }[] = [
   { to: '/', label: 'Home', icon: Home, end: true },
   { to: '/sales', label: 'Sales', icon: FileText },
   { to: '/purchases', label: 'Purchases', icon: ShoppingCart },
-  { to: '/money', label: 'Money in / out', icon: Wallet },
+  { to: '/money', label: 'Payment / Receipt', icon: Wallet },
   { to: '/bank', label: 'Bank statement', icon: Landmark },
   { to: '/parties', label: 'Customers & Suppliers', icon: Users },
   { to: '/items', label: 'Items & Stock', icon: Package },

@@ -21,6 +21,7 @@ Route::prefix('v1')->group(function () {
 
     Route::get('states', [LookupController::class, 'states']);
     Route::get('public/invoices/{id}/{sig}', [PublicInvoiceController::class, 'show'])->whereNumber('id')->middleware('throttle:60,1');
+    Route::get('public/ledger/{id}/{sig}', [PublicInvoiceController::class, 'ledger'])->whereNumber('id')->middleware('throttle:60,1');
     Route::get('hsn', [LookupController::class, 'hsn'])->middleware('throttle:120,1');
     Route::get('ifsc/{code}', [LookupController::class, 'ifsc'])->middleware('throttle:30,1');
     Route::get('gstin-captcha', [LookupController::class, 'gstinCaptcha'])->middleware('throttle:20,1');

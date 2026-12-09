@@ -6,6 +6,7 @@ import { ApiError, api, post, put } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useLedgers } from '../lib/hooks'
 import { date, money, rupees, today, VOUCHER_LABEL } from '../lib/format'
+import { TDS_SECTIONS, tdsRate } from '../lib/tds'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, SearchInput, PageHeader, Select, Spinner } from '../components/ui'
 import { Picker } from '../components/Picker'
 import { InvoiceDocument, VoucherDocument } from '../components/InvoicePrint'
@@ -124,9 +125,9 @@ export function VoucherView({ base }: { base: string }) {
 }
 
 const MONEY_TYPES: Record<string, { title: string; from: string; to: string; fromTypes: string; toTypes: string }> = {
-  receipt: { title: 'Money received', from: 'Received from', to: 'Received into', fromTypes: 'party,general', toTypes: 'cash,bank' },
-  payment: { title: 'Money paid / expense', from: 'Paid from', to: 'Paid to (supplier or expense)', fromTypes: 'cash,bank', toTypes: 'party,general' },
-  contra: { title: 'Bank / cash transfer', from: 'From', to: 'To', fromTypes: 'cash,bank', toTypes: 'cash,bank' },
+  receipt: { title: 'Receipt (money received)', from: 'Received from', to: 'Received into', fromTypes: 'party,general', toTypes: 'cash,bank' },
+  payment: { title: 'Payment (money paid / expense)', from: 'Paid from', to: 'Paid to (supplier or expense)', fromTypes: 'cash,bank', toTypes: 'party,general' },
+  contra: { title: 'Contra (bank / cash transfer)', from: 'From', to: 'To', fromTypes: 'cash,bank', toTypes: 'cash,bank' },
 }
 
 /** Receipt, payment and contra in plain words: money moves from one account to another. */
@@ -146,21 +147,33 @@ export function MoneyForm() {
   const [vDate, setVDate] = useState(today())
   const [refNo, setRefNo] = useState('')
   const [narration, setNarration] = useState('')
+  const [tdsOn, setTdsOn] = useState(false)
+  const [tdsSection, setTdsSection] = useState('194C')
+  const [tdsAmt, setTdsAmt] = useState('')
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
+  const partyId = type === 'payment' ? to : type === 'receipt' ? from : null
+  const partyLedger = all.find((l) => l.id === partyId) as any
+  useEffect(() => { if (!id && type === 'payment' && partyLedger?.tds_section) { setTdsOn(true); setTdsSection(partyLedger.tds_section) } }, [partyId])
+  useEffect(() => { if (tdsOn && Number(amount)) setTdsAmt(String(Math.round((Number(amount) * tdsRate(tdsSection)) / 100))) }, [tdsOn, tdsSection, amount])
 
   useEffect(() => {
     const v = existing.data
     if (!v) return
     setType(v.type); setVDate(v.date); setRefNo(v.reference_no ?? ''); setNarration(v.narration ?? ''); setAmount(String(Number(v.total)))
-    setTo(v.entries.find((e: any) => Number(e.debit) > 0)?.ledger_id); setFrom(v.entries.find((e: any) => Number(e.credit) > 0)?.ledger_id)
+    const tdsE = v.entries.find((e: any) => e.ledger?.name === 'TDS Payable' || e.ledger?.name === 'TDS Receivable')
+    const rest = v.entries.filter((e: any) => e !== tdsE)
+    const dr = rest.find((e: any) => Number(e.debit) > 0), cr = rest.find((e: any) => Number(e.credit) > 0)
+    setTo(dr?.ledger_id); setFrom(cr?.ledger_id)
+    if (tdsE) { setTdsOn(true); setTdsAmt(String(Number(tdsE.debit) || Number(tdsE.credit))); setAmount(String(Math.max(Number(dr?.debit), Number(cr?.credit)))) }
   }, [existing.data])
 
   const opts = (types: string) => all.filter((l) => types.split(',').includes(l.type) && l.type !== 'tax').map((l) => ({ id: l.id, label: l.name, sub: l.group?.name }))
 
   const save = async () => {
     setBusy(true); setError(null)
-    const body = { type, date: vDate, from_ledger_id: from, to_ledger_id: to, amount: Number(amount), reference_no: refNo || null, narration: narration || null }
+    const tds = tdsOn && type !== 'contra' ? Number(tdsAmt || 0) : 0
+    const body = { type, date: vDate, from_ledger_id: from, to_ledger_id: to, amount: Number(amount), reference_no: refNo || null, narration: narration || null, tds_amount: tds || null, tds_section: tds ? tdsSection : null }
     try {
       const v = id ? await put(`/vouchers/${id}`, body) : await post('/vouchers', body)
       qc.invalidateQueries()
@@ -174,7 +187,7 @@ export function MoneyForm() {
       {!id && (
         <div className="mb-4 grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1 text-sm">
           {Object.entries(MONEY_TYPES).map(([k, c]) => (
-            <button key={k} onClick={() => { setType(k); setFrom(null); setTo(null) }} className={`rounded-xl py-2 font-medium ${type === k ? 'bg-white shadow-sm' : 'text-slate-500'}`}>{c.title.split(' / ')[0]}</button>
+            <button key={k} onClick={() => { setType(k); setFrom(null); setTo(null) }} className={`rounded-xl py-2 font-medium ${type === k ? 'bg-white shadow-sm' : 'text-slate-500'}`}>{c.title.split(' (')[0]}</button>
           ))}
         </div>
       )}
@@ -190,6 +203,18 @@ export function MoneyForm() {
           <Field label="Cheque / UTR no."><Input value={refNo} onChange={(e) => setRefNo(e.target.value)} /></Field>
         </div>
         <Field label="Note"><Input value={narration} onChange={(e) => setNarration(e.target.value)} /></Field>
+        {type !== 'contra' && (
+          <div className="rounded-xl border border-slate-200 p-3">
+            <label className="flex items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={tdsOn} onChange={(e) => setTdsOn(e.target.checked)} className="size-4 accent-brand-700" /> {type === 'payment' ? 'Deduct TDS' : 'Customer deducted TDS'}</label>
+            {tdsOn && (
+              <div className="mt-3 grid grid-cols-2 gap-3">
+                <Field label="Section"><Select value={tdsSection} onChange={(e) => setTdsSection(e.target.value)}>{TDS_SECTIONS.map((s) => <option key={s.code} value={s.code}>{s.label}{s.rate ? ` (${s.rate}%)` : ''}</option>)}</Select></Field>
+                <Field label="TDS ₹" error={error?.field('tds_amount')}><Input value={tdsAmt} onChange={(e) => setTdsAmt(e.target.value)} inputMode="decimal" /></Field>
+                <p className="col-span-2 text-xs text-slate-500">{type === 'payment' ? `You pay ₹${money(Number(amount || 0) - Number(tdsAmt || 0))} now. ₹${money(Number(tdsAmt || 0))} goes to "TDS Payable" to deposit with the government.` : `You get ₹${money(Number(amount || 0) - Number(tdsAmt || 0))} in bank. ₹${money(Number(tdsAmt || 0))} goes to "TDS Receivable" (claim it in your income tax return).`}</p>
+              </div>
+            )}
+          </div>
+        )}
       </Card>
       <Button size="lg" className="mt-4 w-full" loading={busy} onClick={save}>Save</Button>
       <QuickLedger open={adding !== null} name={adding?.name ?? ''} onClose={() => setAdding(null)}

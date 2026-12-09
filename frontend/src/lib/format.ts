@@ -27,9 +27,9 @@ export const fyStart = (d = today()) => {
 export const VOUCHER_LABEL: Record<string, string> = {
   sales: 'Sale invoice',
   purchase: 'Purchase bill',
-  receipt: 'Money received',
-  payment: 'Money paid',
-  contra: 'Bank / cash transfer',
+  receipt: 'Receipt',
+  payment: 'Payment',
+  contra: 'Contra (bank / cash transfer)',
   journal: 'Journal',
   credit_note: 'Sales return',
   debit_note: 'Purchase return',

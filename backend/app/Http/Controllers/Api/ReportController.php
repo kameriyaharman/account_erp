@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\Ledger;
 use App\Services\ReportService;
+use App\Services\StatementLayout;
 use Illuminate\Http\Request;
 
 class ReportController extends Controller
@@ -34,7 +35,12 @@ class ReportController extends Controller
     {
         [$from, $to] = $this->period($request);
 
-        return $this->reports->ledgerStatement($ledger, $from, $to);
+        $out = $this->reports->ledgerStatement($ledger, $from, $to);
+        if ($ledger->type === 'party') {
+            $out['share_path'] = PublicInvoiceController::ledgerPath($ledger);
+        }
+
+        return $out;
     }
 
     public function dayBook(Request $request)
@@ -55,14 +61,14 @@ class ReportController extends Controller
     {
         [$from, $to] = $this->period($request);
 
-        return $this->reports->profitAndLoss($from, $to);
+        return [...$this->reports->profitAndLoss($from, $to), 'layout' => app(StatementLayout::class)->profitAndLoss($from, $to)];
     }
 
     public function balanceSheet(Request $request)
     {
         [, $to] = $this->period($request);
 
-        return $this->reports->balanceSheet($to);
+        return [...$this->reports->balanceSheet($to), 'layout' => app(StatementLayout::class)->balanceSheet($to)];
     }
 
     public function stock(Request $request)

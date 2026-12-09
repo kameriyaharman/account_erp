@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
+import { useLedgers } from '../lib/hooks'
 import { useQuery } from '@tanstack/react-query'
-import { BookOpen, Calendar, Download, FileSpreadsheet, Landmark, Package, Scale, TrendingUp, Users } from 'lucide-react'
+import { BookOpen, Calendar, Download, FileSpreadsheet, Landmark, Package, MessageCircle, Scale, Share2, TrendingUp, Users, Wallet } from 'lucide-react'
 import { api } from '../lib/api'
 import { date, drcr, fyStart, money, today, VOUCHER_LABEL, voucherPath } from '../lib/format'
 import { Badge, Button, Card, Input, PageHeader, Spinner } from '../components/ui'
@@ -11,6 +12,8 @@ const REPORTS = [
   { to: '/reports/balance-sheet', label: 'Balance sheet', text: 'What I own and what I owe', icon: Scale },
   { to: '/reports/trial-balance', label: 'Trial balance', text: 'All account balances', icon: BookOpen },
   { to: '/reports/day-book', label: 'Day book', text: 'Every entry, day by day', icon: Calendar },
+  { to: '/reports/cash-book', label: 'Cash book', text: 'Cash in and out with running balance', icon: Wallet },
+  { to: '/reports/bank-book', label: 'Bank book', text: 'Each bank account statement', icon: Landmark },
   { to: '/reports/outstanding?kind=receivable', label: 'Who owes me', text: 'Customer dues with overdue days', icon: Users },
   { to: '/reports/outstanding?kind=payable', label: 'Whom I owe', text: 'Supplier dues', icon: Users },
   { to: '/reports/stock', label: 'Stock summary', text: 'Quantity and value of each item', icon: Package },
@@ -57,141 +60,141 @@ function Actions({ onCsv }: { onCsv?: () => void }) {
   return <>{onCsv && <Button variant="secondary" onClick={onCsv}><Download className="size-4" /> Excel (CSV)</Button>}<Button variant="secondary" onClick={() => window.print()}>Print / PDF</Button></>
 }
 
-function Section({ title, groups, total }: { title: string; groups: any[]; total: number }) {
-  return (
-    <Card className="p-4">
-      <p className="mb-2 font-semibold">{title}</p>
-      {groups.map((g) => (
-        <details key={g.group} className="border-b border-slate-50 py-1.5" open>
-          <summary className="flex cursor-pointer justify-between text-sm font-medium"><span>{g.group}</span><span className="num">{money(g.total)}</span></summary>
-          {g.ledgers.map((l: any, i: number) => (
-            <div key={i} className="flex justify-between py-0.5 pl-4 text-sm text-slate-600">
-              {l.ledger_id ? <Link to={`/reports/ledger/${l.ledger_id}`} className="hover:text-brand-700">{l.ledger}</Link> : <span>{l.ledger}</span>}
-              <span className="num">{money(l.amount)}</span>
-            </div>
-          ))}
-        </details>
-      ))}
-      <div className="mt-2 flex justify-between border-t border-slate-200 pt-2 font-semibold"><span>Total</span><span className="num">{money(total)}</span></div>
-    </Card>
-  )
-}
+type SChild = { label: string; amount: number; ledger_id?: number; ledgers?: { label: string; amount: number; ledger_id: number }[] }
+type SRow = { label: string; amount: number | null; kind: 'group' | 'line' | 'subtotal'; children: SChild[] }
+type Layout = { title: string; from: string; to: string; company: { name: string; address?: string; city?: string; pincode?: string; phone?: string; gstin?: string }
+  left: SRow[]; right: SRow[]; total: number; left_title: string; right_title: string }
 
-type Group = { group: string; total: number; ledgers: { ledger_id: number | null; ledger: string; amount: number }[] }
-type TRow = { label: string; amount: number; group?: Group; bold?: boolean }
+/** Tally style amount: negatives inside a group print as (-)1,234.00 */
+const amt = (v: number | null | undefined) => (v === null || v === undefined ? '' : v < 0 ? `(-)${money(-v)}` : money(v))
+type Mode = 'detailed' | 'annexure' | 'condensed'
 
-/** Tally-style side-by-side statement. With annexure: groups only, details listed below as Annexure 1, 2… */
-function TStatement({ left, right, leftTitle, rightTitle, annex }: { left: TRow[]; right: TRow[]; leftTitle: string; rightTitle: string; annex: boolean }) {
-  const numbered: Group[] = []
-  const ref = (g?: Group) => { if (!g || !g.ledgers.length) return null; numbered.push(g); return numbered.length }
-  const side = (rows: TRow[]) => rows.map((r) => ({ ...r, annexNo: annex ? ref(r.group) : null }))
-  const L = side(left), R = side(right)
-  const total = (rows: TRow[]) => rows.reduce((a, r) => a + r.amount, 0)
-  const Col = ({ rows, title }: { rows: ReturnType<typeof side>; title: string }) => (
+/**
+ * Horizontal statement exactly like Tally: debit side on the left (purchases, expenses, liabilities),
+ * credit side on the right (sales, income, assets). Group totals in the outer column, details in the inner column.
+ */
+function TallyStatement({ data, mode }: { data: Layout; mode: Mode }) {
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const annex: { no: number; title: string; rows: SChild[] }[] = []
+  const annexNo = (title: string, rows: SChild[]) => { annex.push({ no: annex.length + 1, title, rows }); return annex.length }
+  // split each side at the trading sub-total so both halves line up (P&L); balance sheet has one part
+  const parts = (rows: SRow[]) => { const i = rows.findIndex((r) => r.kind === 'subtotal'); return i < 0 ? [rows] : [rows.slice(0, i + 1), rows.slice(i + 1)] }
+  const L = parts(data.left), R = parts(data.right)
+  const prepared = (rows: SRow[]) => rows.map((r) => ({ ...r, annex: mode === 'annexure' && r.children.length ? annexNo(r.label, r.children) : null }))
+  const sections = L.map((l, i) => [prepared(l), prepared(R[i] ?? [])] as const)
+  const c = data.company
+
+  const Side = ({ rows }: { rows: ReturnType<typeof prepared> }) => (
     <div className="flex flex-col">
-      <div className="flex justify-between bg-slate-50 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500"><span>{title}</span><span>Amount ₹</span></div>
       <div className="flex-1">
-        {rows.map((r, i) => (
-          <div key={i} className="border-t border-slate-100 px-4 py-2">
-            <div className={`flex justify-between gap-3 text-sm ${r.bold ? 'font-semibold text-slate-900' : 'font-medium text-slate-800'}`}>
-              <span>{r.label}{r.annexNo && <span className="ml-1.5 text-xs font-normal text-brand-700">(Annexure {r.annexNo})</span>}</span>
-              <span className="num">{money(r.amount)}</span>
+        {rows.filter((r) => r.kind !== 'subtotal').map((r, i) => (
+          <div key={i} className="px-3 py-1.5 md:px-4 print:px-2 print:py-0.5">
+            <div className={`grid grid-cols-[1fr_78px_92px] md:grid-cols-[1fr_110px_120px] gap-2 text-[13.5px] print:text-[11px] ${r.kind === 'line' ? 'font-bold text-slate-900' : 'font-semibold text-slate-900'}`}>
+              <span>{r.label}{r.annex && <span className="ml-1.5 text-xs font-normal text-brand-700">(Annexure {r.annex})</span>}</span><span />
+              <span className="text-right num">{amt(r.amount)}</span>
             </div>
-            {!annex && r.group && r.group.ledgers.map((l, k) => (
-              <div key={k} className="flex justify-between gap-3 py-0.5 pl-4 text-[13px] text-slate-500">
-                {l.ledger_id ? <Link to={`/reports/ledger/${l.ledger_id}`} className="hover:text-brand-700">{l.ledger}</Link> : <span>{l.ledger}</span>}
-                <span className="num">{money(l.amount)}</span>
-              </div>
-            ))}
+            {mode === 'detailed' && r.children.map((ch, k) => {
+              const key = `${r.label}/${ch.label}`
+              return (
+                <div key={k}>
+                  <div className="grid grid-cols-[1fr_78px_92px] md:grid-cols-[1fr_110px_120px] gap-2 text-[13px] text-slate-600 print:text-[10.5px]">
+                    <span className="truncate pl-3 italic">
+                      {ch.ledger_id ? <Link to={`/reports/ledger/${ch.ledger_id}`} className="hover:text-brand-700 hover:underline">{ch.label}</Link>
+                        : ch.ledgers ? <button type="button" onClick={() => setOpen((o) => ({ ...o, [key]: !o[key] }))} className="text-left italic hover:text-brand-700">{open[key] ? '▾' : '▸'} {ch.label}</button>
+                        : ch.label}
+                    </span>
+                    <span className="text-right num italic">{amt(ch.amount)}</span><span />
+                  </div>
+                  {open[key] && ch.ledgers?.map((l, j) => (
+                    <div key={j} className="grid grid-cols-[1fr_78px_92px] md:grid-cols-[1fr_110px_120px] gap-2 text-[12.5px] text-slate-500">
+                      <Link to={`/reports/ledger/${l.ledger_id}`} className="truncate pl-8 hover:text-brand-700 hover:underline">{l.label}</Link><span className="text-right num">{amt(l.amount)}</span><span />
+                    </div>
+                  ))}
+                </div>
+              )
+            })}
           </div>
         ))}
       </div>
-      <div className="flex justify-between border-t-2 border-slate-300 bg-slate-50/70 px-4 py-3 font-bold text-slate-900"><span>Total</span><span className="num">{money(total(rows))}</span></div>
     </div>
   )
+
+  const sub = (rows: SRow[]) => rows.find((r) => r.kind === 'subtotal')?.amount
   return (
-    <>
-      <Card className="grid overflow-hidden md:grid-cols-2 md:divide-x md:divide-slate-200 print:grid-cols-2 print:divide-x">
-        <Col rows={L} title={leftTitle} />
-        <Col rows={R} title={rightTitle} />
-      </Card>
-      {annex && numbered.length > 0 && (
-        <div className="mt-6 grid gap-4 md:grid-cols-2 print:grid-cols-2">
-          {numbered.map((g, i) => (
-            <Card key={i} className="p-4 break-inside-avoid">
-              <p className="mb-2 text-sm font-semibold text-slate-900">Annexure {i + 1}: {g.group}</p>
-              {g.ledgers.map((l, k) => (
-                <div key={k} className="flex justify-between gap-3 border-t border-slate-50 py-1 text-[13px] text-slate-600">
-                  {l.ledger_id ? <Link to={`/reports/ledger/${l.ledger_id}`} className="hover:text-brand-700">{l.ledger}</Link> : <span>{l.ledger}</span>}
-                  <span className="num">{money(l.amount)}</span>
-                </div>
-              ))}
-              <div className="mt-1 flex justify-between border-t border-slate-200 pt-1.5 text-sm font-semibold"><span>Total</span><span className="num">{money(g.total)}</span></div>
-            </Card>
+    <div className="print-area overflow-hidden rounded-2xl bg-white text-slate-800 shadow-card ring-1 ring-slate-200/70 print:rounded-none print:shadow-none print:ring-0">
+      <div className="border-b border-slate-200 px-4 py-4 text-center print:py-2">
+        <p className="font-display text-lg font-extrabold text-slate-900">{c.name}</p>
+        {(c.address || c.city) && <p className="text-xs text-slate-500">{[c.address, c.city, c.pincode].filter(Boolean).join(', ')}</p>}
+        {c.phone && <p className="text-xs text-slate-500">Contact: {c.phone}</p>}
+        <p className="mt-1 font-semibold text-slate-900">{data.title}</p>
+        <p className="text-xs text-slate-500">{date(data.from)} to {date(data.to)}</p>
+      </div>
+      {sections.map(([l, r], i) => (
+        <div key={i} className="grid border-b border-slate-200 last:border-b-0 md:grid-cols-2 md:divide-x md:divide-slate-200 print:grid-cols-2 print:divide-x">
+          {[[l, data.left_title], [r, data.right_title]].map(([rows, title], k) => (
+            <div key={k} className="flex flex-col">
+              {i === 0 && <div className="grid grid-cols-[1fr_230px] gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 md:px-4 print:px-2"><span>{title as string}</span><span className="text-right">{date(data.from) === date(data.to) ? `as at ${date(data.to)}` : data.title === 'Balance Sheet' ? `as at ${date(data.to)}` : `${date(data.from)} to ${date(data.to)}`}</span></div>}
+              <div className="flex-1"><Side rows={rows as ReturnType<typeof prepared>} /></div>
+              {sub(rows as SRow[]) != null && <div className="mx-3 mb-2 grid grid-cols-[1fr_92px] md:grid-cols-[1fr_120px] border-t border-slate-300 pt-1 text-[13.5px] font-semibold md:mx-4"><span /><span className="text-right num">{amt(sub(rows as SRow[]))}</span></div>}
+              {i === sections.length - 1 && <div className="grid grid-cols-[1fr_92px] md:grid-cols-[1fr_120px] gap-2 border-t-2 border-slate-800 bg-slate-50 px-3 py-2.5 font-bold text-slate-900 md:px-4 print:px-2"><span>Total</span><span className="text-right num">{amt(data.total)}</span></div>}
+            </div>
+          ))}
+        </div>
+      ))}
+      {annex.length > 0 && (
+        <div className="grid gap-4 border-t border-slate-200 p-4 md:grid-cols-2 print:grid-cols-2">
+          {annex.map((a) => (
+            <div key={a.no} className="break-inside-avoid rounded-xl ring-1 ring-slate-200 print:rounded-none">
+              <p className="border-b border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold">Annexure {a.no}: {a.title}</p>
+              <div className="p-3">
+                {a.rows.map((ch, k) => (
+                  <div key={k}>
+                    <div className="flex justify-between gap-3 py-0.5 text-[13px] font-medium">{ch.ledger_id ? <Link to={`/reports/ledger/${ch.ledger_id}`} className="hover:text-brand-700">{ch.label}</Link> : <span>{ch.label}</span>}<span className="num">{amt(ch.amount)}</span></div>
+                    {ch.ledgers?.map((l, j) => <div key={j} className="flex justify-between gap-3 pl-4 text-[12.5px] text-slate-500"><Link to={`/reports/ledger/${l.ledger_id}`} className="hover:text-brand-700">{l.label}</Link><span className="num">{amt(l.amount)}</span></div>)}
+                  </div>
+                ))}
+                <div className="mt-1 flex justify-between border-t border-slate-200 pt-1 text-sm font-semibold"><span>Total</span><span className="num">{amt(a.rows.reduce((t, r) => t + r.amount, 0))}</span></div>
+              </div>
+            </div>
           ))}
         </div>
       )}
-    </>
-  )
-}
-
-function ViewToggle({ view, setView, annex, setAnnex }: { view: string; setView: (v: 'side' | 'list') => void; annex: boolean; setAnnex: (b: boolean) => void }) {
-  return (
-    <div className="no-print mb-4 flex flex-wrap items-center gap-3">
-      <div className="flex gap-1 rounded-2xl bg-slate-100 p-1 text-sm">
-        {([['side', 'Side by side (Tally style)'], ['list', 'Simple list']] as const).map(([k, l]) => (
-          <button key={k} type="button" onClick={() => setView(k)} className={`rounded-xl px-3 py-1.5 font-semibold transition ${view === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>{l}</button>
-        ))}
-      </div>
-      {view === 'side' && <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={annex} onChange={(e) => setAnnex(e.target.checked)} className="size-4 accent-brand-700" /> Show details as annexure</label>}
     </div>
   )
 }
 
-const useStatementView = () => {
-  const [view, setView] = useState<'side' | 'list'>(() => (localStorage.getItem('stmt-view') as 'side' | 'list') ?? 'side')
-  const [annex, setAnnex] = useState(() => localStorage.getItem('stmt-annex') === '1')
-  return { view, annex, setView: (v: 'side' | 'list') => { localStorage.setItem('stmt-view', v); setView(v) }, setAnnex: (b: boolean) => { localStorage.setItem('stmt-annex', b ? '1' : '0'); setAnnex(b) } }
+function ModeToggle({ mode, setMode }: { mode: Mode; setMode: (m: Mode) => void }) {
+  return (
+    <div className="no-print mb-4 flex w-fit flex-wrap gap-1 rounded-2xl bg-slate-100 p-1 text-sm">
+      {([['detailed', 'Detailed'], ['condensed', 'Groups only'], ['annexure', 'With annexure']] as const).map(([k, l]) => (
+        <button key={k} type="button" onClick={() => setMode(k)} className={`rounded-xl px-3 py-1.5 font-semibold transition ${mode === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>{l}</button>
+      ))}
+    </div>
+  )
+}
+const useMode = () => {
+  const [mode, set] = useState<Mode>(() => (localStorage.getItem('stmt-mode') as Mode) || 'detailed')
+  return { mode, setMode: (m: Mode) => { localStorage.setItem('stmt-mode', m); set(m) } }
 }
 
 export function ProfitLoss() {
   const { from, to, bar } = usePeriod()
   const { data } = useQuery({ queryKey: ['pl', from, to], queryFn: () => api('/reports/profit-loss', { query: { from, to } }) })
-  const sum = (g: any[]) => g.reduce((s, x) => s + x.total, 0)
-  const sv = useStatementView()
-  const t = (gs: Group[]): TRow[] => gs.map((g) => ({ label: g.group, amount: g.total, group: g }))
-  const gp = data?.gross_profit ?? 0, np = data?.net_profit ?? 0
+  const m = useMode()
+  const np = data?.layout?.net_profit ?? 0, gp = data?.layout?.gross_profit ?? 0
   return (
     <div>
       <PageHeader title="Profit & loss" back="/reports" actions={<Actions />} />
       {bar}
       {!data ? <Spinner /> : (
         <>
-          <Card className={`mb-4 p-5 ${np >= 0 ? 'bg-emerald-50' : 'bg-red-50'}`}>
+          <Card className={`no-print mb-4 p-5 ${np >= 0 ? 'bg-emerald-50' : 'bg-red-50'}`}>
             <p className="text-sm text-slate-600">{np >= 0 ? 'Net profit' : 'Net loss'} from {date(from)} to {date(to)}</p>
             <p className={`text-3xl font-bold num ${np >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>₹{money(Math.abs(np))}</p>
             <p className="text-sm text-slate-600">Gross {gp >= 0 ? 'profit' : 'loss'} ₹{money(Math.abs(gp))}</p>
           </Card>
-          <ViewToggle {...sv} />
-          {sv.view === 'side' ? (
-            <>
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Trading account</p>
-              <TStatement annex={sv.annex} leftTitle="Particulars (Dr)" rightTitle="Particulars (Cr)"
-                left={[{ label: 'Opening stock', amount: data.opening_stock }, ...t(data.direct_expense), ...(gp >= 0 ? [{ label: 'Gross profit c/o', amount: gp, bold: true }] : [])]}
-                right={[...t(data.direct_income), { label: 'Closing stock', amount: data.closing_stock }, ...(gp < 0 ? [{ label: 'Gross loss c/o', amount: -gp, bold: true }] : [])]} />
-              <p className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wider text-slate-500">Profit & loss account</p>
-              <TStatement annex={sv.annex} leftTitle="Particulars (Dr)" rightTitle="Particulars (Cr)"
-                left={[...(gp < 0 ? [{ label: 'Gross loss b/f', amount: -gp, bold: true }] : []), ...t(data.indirect_expense), ...(np >= 0 ? [{ label: 'Net profit', amount: np, bold: true }] : [])]}
-                right={[...(gp >= 0 ? [{ label: 'Gross profit b/f', amount: gp, bold: true }] : []), ...t(data.indirect_income), ...(np < 0 ? [{ label: 'Net loss', amount: -np, bold: true }] : [])]} />
-            </>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2">
-              <Section title="Sales & direct income" groups={[...data.direct_income, { group: 'Closing stock', total: data.closing_stock, ledgers: [] }]} total={sum(data.direct_income) + data.closing_stock} />
-              <Section title="Purchases & direct expenses" groups={[{ group: 'Opening stock', total: data.opening_stock, ledgers: [] }, ...data.direct_expense]} total={sum(data.direct_expense) + data.opening_stock} />
-              <Section title="Other income" groups={data.indirect_income} total={sum(data.indirect_income)} />
-              <Section title="Other expenses" groups={data.indirect_expense} total={sum(data.indirect_expense)} />
-            </div>
-          )}
+          <ModeToggle {...m} />
+          <TallyStatement data={data.layout} mode={m.mode} />
         </>
       )}
     </div>
@@ -201,23 +204,15 @@ export function ProfitLoss() {
 export function BalanceSheet() {
   const { to, bar } = usePeriod(true)
   const { data } = useQuery({ queryKey: ['bs', to], queryFn: () => api('/reports/balance-sheet', { query: { to } }) })
-  const sv = useStatementView()
-  const t = (gs: Group[]): TRow[] => gs.map((g) => ({ label: g.group, amount: g.total, group: g }))
+  const m = useMode()
   return (
     <div>
-      <PageHeader title="Balance sheet" subtitle={`As on ${date(to)}`} back="/reports" actions={<Actions />} />
+      <PageHeader title="Balance sheet" subtitle={`As at ${date(to)}`} back="/reports" actions={<Actions />} />
       {bar}
       {!data ? <Spinner /> : (
         <>
-          <ViewToggle {...sv} />
-          {sv.view === 'side' ? (
-            <TStatement annex={sv.annex} leftTitle="Liabilities & capital" rightTitle="Assets" left={t(data.liabilities)} right={t(data.assets)} />
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2">
-              <Section title="Liabilities & capital (what I owe)" groups={data.liabilities} total={data.total_liabilities} />
-              <Section title="Assets (what I own)" groups={data.assets} total={data.total_assets} />
-            </div>
-          )}
+          <ModeToggle {...m} />
+          <TallyStatement data={data.layout} mode={m.mode} />
         </>
       )}
     </div>
@@ -268,7 +263,7 @@ export function LedgerReport() {
   const csv = () => exportCsv(`ledger-${data.ledger.name}`, [['Date', 'Type', 'Number', 'Particulars', 'Debit', 'Credit', 'Balance'], ...data.rows.map((r: any) => [r.date, VOUCHER_LABEL[r.type], r.number, r.particulars, r.debit, r.credit, r.balance])])
   return (
     <div>
-      <PageHeader title={data?.ledger.name ?? 'Account statement'} subtitle={data ? `${date(from)} to ${date(to)}` : ''} back="/reports" actions={data && <Actions onCsv={csv} />} />
+      <PageHeader title={data?.ledger.name ?? 'Account statement'} subtitle={data ? `${date(from)} to ${date(to)}` : ''} back="/reports" actions={data && <>{data.share_path && <ShareLedger path={data.share_path} name={data.ledger.name} phone={data.ledger.phone} />}<Actions onCsv={csv} /></>} />
       {bar}
       {!data ? <Spinner /> : (
         <>
@@ -288,6 +283,33 @@ export function LedgerReport() {
             ))}
           </Table>
         </>
+      )}
+    </div>
+  )
+}
+
+function ShareLedger({ path, name, phone }: { path: string; name: string; phone?: string | null }) {
+  const [copied, setCopied] = useState(false)
+  const url = `${window.location.origin}${path}`
+  const msg = `Dear ${name}, please see your account statement and download bills here: ${url}`
+  const wa = `https://wa.me/${phone ? '91' + phone.replace(/\D/g, '').slice(-10) : ''}?text=${encodeURIComponent(msg)}`
+  return <>
+    <a href={wa} target="_blank" rel="noreferrer"><Button variant="secondary"><MessageCircle className="size-4" /> WhatsApp</Button></a>
+    <Button variant="secondary" onClick={() => { navigator.clipboard?.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 2000) }}><Share2 className="size-4" /> {copied ? 'Link copied' : 'Copy link'}</Button>
+  </>
+}
+
+/** Cash book = statement of the Cash ledger; Bank book = pick a bank account (opens directly if there is only one). */
+export function CashBankBook({ kind }: { kind: 'cash' | 'bank' }) {
+  const { data, isLoading } = useLedgers(kind)
+  if (isLoading || !data) return <Spinner />
+  const list = kind === 'cash' ? data.filter((l) => l.type === 'cash') : data
+  if (list.length === 1) return <Navigate replace to={`/reports/ledger/${list[0].id}`} />
+  return (
+    <div>
+      <PageHeader title={kind === 'cash' ? 'Cash book' : 'Bank book'} subtitle="Pick an account" back="/reports" />
+      {list.length === 0 ? <Card className="p-6 text-center text-slate-500">No {kind} account yet. Add one in Accounts.</Card> : (
+        <div className="grid gap-3 sm:grid-cols-2">{list.map((l) => <Link key={l.id} to={`/reports/ledger/${l.id}`}><Card className="p-4 hover:border-brand-300"><p className="font-medium">{l.name}</p>{l.group && <p className="text-sm text-slate-500">{l.group.name}</p>}</Card></Link>)}</div>
       )}
     </div>
   )

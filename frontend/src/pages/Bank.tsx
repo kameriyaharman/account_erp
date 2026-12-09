@@ -85,7 +85,7 @@ export default function Bank() {
         <Field label="Bank account">
           <Select value={bankId ?? ''} onChange={(e) => setBankId(Number(e.target.value))}>{banks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select>
         </Field>
-        <Field label="PDF password (if any)" hint="Many banks lock PDFs with your customer ID or DOB"><Input value={password} onChange={(e) => setPassword(e.target.value)} type="password" autoComplete="off" /></Field>
+        <Field label="File password (if any)" hint="For locked PDF or Excel. Banks often use your customer ID or date of birth." error={error?.field('password')}><Input value={password} onChange={(e) => setPassword(e.target.value)} type="password" autoComplete="off" /></Field>
         <div>
           <input ref={fileRef} type="file" accept=".pdf,.csv,.xls,.xlsx" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
           <Button size="lg" className="w-full" loading={busy} onClick={() => fileRef.current?.click()}><FileUp className="size-4" /> Upload PDF / Excel / CSV</Button>

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Ledger;
 use App\Support\Gstin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -116,5 +117,43 @@ class InvoiceExtrasTest extends TestCase
         [, , $id, $sig] = explode('/', $path);
         $this->getJson("/api/v1/public/invoices/{$id}/{$sig}")->assertOk()->assertJsonPath('number', $v['number'])->assertJsonPath('print.company.name', 'Ravi Traders');
         $this->getJson("/api/v1/public/invoices/{$id}/wrongsignature0000000000")->assertNotFound();
+    }
+
+    public function test_tds_on_payment_receipt_and_purchase_bill(): void
+    {
+        $bank = Ledger::withoutGlobalScopes()->where('company_id', $this->companyId)->where('type', 'cash')->value('id');
+        $sup = $this->api('POST', 'ledgers', ['name' => 'CA Firm', 'type' => 'party', 'party_kind' => 'supplier', 'tds_section' => '194J'])->assertCreated()->json('id');
+        $pay = $this->api('POST', 'vouchers', ['type' => 'payment', 'date' => now()->toDateString(), 'from_ledger_id' => $bank, 'to_ledger_id' => $sup, 'amount' => 10000, 'tds_amount' => 1000, 'tds_section' => '194J'])->assertCreated()->json();
+        $by = collect($pay['entries'])->keyBy(fn ($e) => $e['ledger']['name'] ?? $e['ledger_id']);
+        $this->assertEquals(10000, $by['CA Firm']['debit']);
+        $this->assertEquals(1000, $by['TDS Payable']['credit']);
+
+        $cust = $this->party();
+        $rec = $this->api('POST', 'vouchers', ['type' => 'receipt', 'date' => now()->toDateString(), 'from_ledger_id' => $cust, 'to_ledger_id' => $bank, 'amount' => 5000, 'tds_amount' => 100])->assertCreated()->json();
+        $this->assertEquals(100, collect($rec['entries'])->firstWhere('ledger.name', 'TDS Receivable')['debit']);
+
+        $bill = $this->api('POST', 'vouchers', ['type' => 'purchase', 'date' => now()->toDateString(), 'party_ledger_id' => $sup, 'tds_amount' => 500, 'tds_section' => '194J',
+            'items' => [['description' => 'Audit fee', 'qty' => 1, 'rate' => 5000, 'gst_rate' => 18]]])->assertCreated()->json();
+        $this->assertEquals(5900, $bill['total']);
+        $this->assertEquals(5400, collect($bill['entries'])->firstWhere('ledger_id', $sup)['credit']);
+        $this->assertEquals(500, $bill['meta']['tds']['amount']);
+    }
+
+    public function test_bill_shows_outstanding_and_customer_ledger_link(): void
+    {
+        $p = $this->party();
+        $this->sale($p)->assertCreated();
+        $v = $this->sale($p, ['meta' => ['show_balance' => true]])->assertCreated()->json();
+        $bal = $this->api('GET', "vouchers/{$v['id']}")->json('print.balance');
+        $this->assertEquals(1180, $bal['previous']);
+        $this->assertEquals(1180, $bal['this_bill']);
+        $this->assertEquals(2360, $bal['total']);
+
+        $path = $this->api('GET', "reports/ledger/{$p}")->assertOk()->json('share_path');
+        [, , , $id, $sig] = explode('/', $path);
+        $st = $this->getJson("/api/v1/public/ledger/{$id}/{$sig}")->assertOk()->json();
+        $this->assertEquals(2360, $st['closing']);
+        $this->assertStringStartsWith('/share/', $st['rows'][0]['share_path']);
+        $this->getJson("/api/v1/public/ledger/{$id}/bad000000000000000000000")->assertNotFound();
     }
 }

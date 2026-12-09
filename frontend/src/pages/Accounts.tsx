@@ -7,15 +7,28 @@ import { ApiError, api, post } from '../lib/api'
 import { useLedgers } from '../lib/hooks'
 import { Badge, Button, Card, ErrorBox, Field, Input, SearchInput, Modal, PageHeader, Select, Spinner } from '../components/ui'
 
-const KINDS = [
-  { value: 'bank', label: 'Bank account' },
-  { value: 'expense', label: 'Expense (rent, salary, electricity…)' },
-  { value: 'income', label: 'Other income (interest, commission…)' },
-  { value: 'asset', label: 'Fixed asset (furniture, vehicle…)' },
-  { value: 'loan', label: 'Loan taken' },
-  { value: 'capital', label: 'Capital / drawings' },
+/** value → [label, account group, normal side, needs opening balance] */
+const KINDS: { value: string; label: string; group?: string; credit: boolean; noOpening?: boolean }[] = [
+  { value: 'bank', label: 'Bank account', credit: false },
+  { value: 'indirect_expense', label: 'Indirect expense (rent, salary, electricity…)', group: 'Indirect Expenses', credit: false, noOpening: true },
+  { value: 'direct_expense', label: 'Direct expense (freight in, wages, power for factory…)', group: 'Direct Expenses', credit: false, noOpening: true },
+  { value: 'indirect_income', label: 'Indirect income (interest, commission, discount received…)', group: 'Indirect Incomes', credit: true, noOpening: true },
+  { value: 'direct_income', label: 'Direct income (job work, freight charged…)', group: 'Direct Incomes', credit: true, noOpening: true },
+  { value: 'fixed_asset', label: 'Fixed asset (machinery, furniture, vehicle…)', group: 'Fixed Assets', credit: false },
+  { value: 'investment', label: 'Investment (FD, shares, mutual fund…)', group: 'Investments', credit: false },
+  { value: 'loans_advances', label: 'Loan or advance given (to staff, supplier advance…)', group: 'Loans & Advances (Asset)', credit: false },
+  { value: 'deposit', label: 'Deposit given (rent deposit, security…)', group: 'Deposits (Asset)', credit: false },
+  { value: 'current_asset', label: 'Other current asset', group: 'Current Assets', credit: false },
+  { value: 'secured_loan', label: 'Secured loan taken (bank term loan, car loan…)', group: 'Secured Loans', credit: true },
+  { value: 'unsecured_loan', label: 'Unsecured loan taken (from friends, directors…)', group: 'Unsecured Loans', credit: true },
+  { value: 'bank_od', label: 'Bank OD / CC / credit card', group: 'Bank OD Accounts', credit: true },
+  { value: 'advance_customer', label: 'Advance received from customer', group: 'Current Liabilities', credit: true },
+  { value: 'current_liability', label: 'Other current liability (salary payable, expenses payable…)', group: 'Current Liabilities', credit: true },
+  { value: 'provision', label: 'Provision (for tax, expenses…)', group: 'Provisions', credit: true },
+  { value: 'capital', label: 'Capital (partner / proprietor)', group: 'Capital Account', credit: true },
+  { value: 'drawings', label: 'Drawings (owner withdrawals)', group: 'Capital Account', credit: false },
+  { value: 'reserves', label: 'Reserves & surplus', group: 'Reserves & Surplus', credit: true },
 ]
-const GROUP_FOR: Record<string, string> = { expense: 'Indirect Expenses', income: 'Indirect Incomes', asset: 'Fixed Assets', loan: 'Unsecured Loans', capital: 'Capital Account' }
 
 export default function Accounts() {
   const [search, setSearch] = useState('')
@@ -53,9 +66,9 @@ function AddAccount({ open, onClose }: { open: boolean; onClose: () => void }) {
 
   const save = async () => {
     setError(null)
-    const groupName = GROUP_FOR[f.kind]
-    const group_id = groupName ? groups.data?.find((g) => g.name === groupName)?.id : undefined
-    const credit = ['loan', 'capital', 'income'].includes(f.kind)
+    const kind = KINDS.find((k) => k.value === f.kind)!
+    const group_id = kind.group ? groups.data?.find((g) => g.name === kind.group)?.id : undefined
+    const credit = kind.credit
     try {
       await post('/ledgers', { name: f.name, type: f.kind === 'bank' ? 'bank' : 'general', group_id, opening_balance: f.opening_balance || 0, opening_side: credit ? 'cr' : 'dr', bank_account_no: f.bank_account_no || null, bank_ifsc: f.bank_ifsc || null, bank_name: f.bank_name || null, bank_branch: f.bank_branch || null })
       qc.invalidateQueries({ queryKey: ['ledgers'] })
@@ -71,7 +84,7 @@ function AddAccount({ open, onClose }: { open: boolean; onClose: () => void }) {
         <Field label="What kind of account?"><Select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}</Select></Field>
         <Field label="Name" error={error?.field('name')}><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder={f.kind === 'bank' ? 'e.g. HDFC Current A/c' : 'e.g. Shop Rent'} /></Field>
         {f.kind === 'bank' && <div className="grid grid-cols-2 gap-3"><Field label="Account no."><Input value={f.bank_account_no} onChange={(e) => setF({ ...f, bank_account_no: e.target.value })} /></Field><IfscField value={f.bank_ifsc} onChange={(v) => setF((p) => ({ ...p, bank_ifsc: v }))} onResult={(r) => setF((p) => ({ ...p, bank_name: r.bank ?? '', bank_branch: r.branch ?? '' }))} /></div>}
-        {f.kind !== 'expense' && f.kind !== 'income' && <Field label="Opening balance ₹"><Input inputMode="decimal" value={f.opening_balance} onChange={(e) => setF({ ...f, opening_balance: e.target.value })} /></Field>}
+        {!KINDS.find((k) => k.value === f.kind)?.noOpening && <Field label="Opening balance ₹"><Input inputMode="decimal" value={f.opening_balance} onChange={(e) => setF({ ...f, opening_balance: e.target.value })} /></Field>}
         <Button className="w-full" onClick={save}>Save account</Button>
       </div>
     </Modal>

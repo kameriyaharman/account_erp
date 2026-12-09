@@ -45,6 +45,7 @@ class GstinPortalCheck extends Command
         } catch (Throwable $e) {
             $this->line('probe FAIL '.mb_substr($e->getMessage(), 0, 160));
         }
+        $this->line('tools: qpdf='.(trim((string) shell_exec('command -v qpdf')) ?: 'missing').' msoffcrypto='.(trim((string) shell_exec('command -v msoffcrypto-tool')) ?: 'missing'));
         try {
             $r = Http::timeout(10)->acceptJson()->get('https://ifsc.razorpay.com/HDFC0000001');
             $this->line("probe ifsc: HTTP {$r->status()} ".($r->json('BANK') ?? ''));

@@ -136,6 +136,12 @@ class AccountingFlowTest extends TestCase
         $pl = $this->api('GET', 'reports/profit-loss')->assertOk()->json();
         $this->assertArrayHasKey('net_profit', $pl);
 
+        // Tally style layout: both sides add up to the same total, purchases left and sales right.
+        $sum = fn (array $side) => round(collect($side)->sum(fn ($r) => $r['kind'] === 'subtotal' ? 0 : (float) $r['amount']), 2);
+        $this->assertEquals(round($bs['layout']['total'], 2), $sum($bs['layout']['left']));
+        $this->assertEquals(round($bs['layout']['total'], 2), $sum($bs['layout']['right']));
+        $this->assertContains('Sales Accounts', array_column($pl['layout']['right'], 'label'));
+
         $statement = $this->api('GET', "reports/ledger/{$customer}")->assertOk()->json();
         $this->assertCount(3, $statement['rows']);
 

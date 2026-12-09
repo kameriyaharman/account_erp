@@ -10,6 +10,7 @@ import { Button, Card, ErrorBox, Field, Input, PageHeader, Select, Spinner } fro
 import { Picker } from '../components/Picker'
 import { QuickParty } from './Parties'
 import { QuickItem, rateOptions } from './Items'
+import { TDS_SECTIONS, tdsRate } from '../lib/tds'
 
 type Line = { key: number; item_id: number | null; description: string; hsn_sac: string; qty: string; unit: string; rate: string; discount_percent: string; gst_rate: string }
 
@@ -58,6 +59,10 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const [edoc, setEdoc] = useState<EDoc>(noEDoc)
   const [edocOn, setEdocOn] = useState(false)
   const [meta, setMeta] = useState<Record<string, any>>({})
+  const [showBal, setShowBal] = useState(false)
+  const [tdsOn, setTdsOn] = useState(false)
+  const [tdsSection, setTdsSection] = useState('194J')
+  const [tdsAmt, setTdsAmt] = useState('')
   const [newParty, setNewParty] = useState<string | null>(null)
   const [newItem, setNewItem] = useState<{ key: number; name: string } | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
@@ -73,6 +78,8 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     setNumber(v.number ?? '')
     const m = v.meta ?? {}
     setMeta(m)
+    setShowBal(!!m.show_balance)
+    if (m.tds) { setTdsOn(true); setTdsAmt(String(m.tds.amount)); if (m.tds.section) setTdsSection(m.tds.section) }
     if (m.ship_to) { setShipOn(true); setShip({ ...noShip, ...noNulls(m.ship_to) }) }
     if (m.einvoice || m.eway) { setEdocOn(true); setEdoc({ ...noEDoc, ...noNulls(m.einvoice ?? {}), ...noNulls(m.eway ?? {}) }) }
     setCharges(v.items.filter((i: any) => i.line_kind === 'charge').map((i: any) => ({ key: seq++, name: i.description, amount: String(Math.abs(Number(i.rate))), minus: Number(i.rate) < 0, gst: i.tax_category === 'taxable' ? String(Number(i.gst_rate)) : '' })))
@@ -111,6 +118,10 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   }, [lines, charges, inter, noGst])
 
   const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)))
+  const writeText = (key: number, t: string) => {
+    setLine(key, { item_id: null, description: t })
+    if (lines[lines.length - 1].key === key) setLines((ls) => [...ls, blank()])
+  }
   const pickItem = (key: number, itemId: number | null, created?: Item) => {
     const it = created ?? items.find((i) => i.id === itemId)
     if (!it) return setLine(key, { item_id: null })
@@ -122,10 +133,11 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     setBusy(true); setError(null)
     const body = {
       type, date: vDate, party_ledger_id: partyId, place_of_supply: pos || null, reference_no: refNo || null, reference_date: refDate || null, narration: narration || null,
-      number: number.trim() || null, series: !id && series ? series : null,
+      number: number.trim() || null, tds_amount: tdsOn && (type === 'sales' || type === 'purchase') ? Number(tdsAmt || 0) || null : null, tds_section: tdsOn ? tdsSection : null, series: !id && series ? series : null,
       charges: charges.filter((c) => Number(c.amount)).map((c) => ({ name: c.name, amount: Number(c.amount) * (c.minus ? -1 : 1), gst_rate: c.gst === '' ? null : Number(c.gst) })),
       meta: {
         ...meta,
+        show_balance: type === 'sales' ? showBal : undefined,
         ship_to: shipOn && (ship.name || ship.address) ? ship : null,
         einvoice: edocOn && edoc.irn ? { irn: edoc.irn.trim(), ack_no: edoc.ack_no, ack_date: edoc.ack_date, signed_qr: edoc.signed_qr.trim() } : null,
         eway: edocOn && edoc.ewb_no ? { ewb_no: edoc.ewb_no.trim(), ewb_date: edoc.ewb_date, vehicle_no: edoc.vehicle_no.toUpperCase(), transporter: edoc.transporter, distance_km: edoc.distance_km } : null,
@@ -229,8 +241,8 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
         {lines.map((l, i) => (
           <div key={l.key} className="grid grid-cols-6 gap-2 border-b border-slate-100 p-3 md:grid-cols-[1fr_84px_72px_110px_72px_92px_110px_36px] md:items-center md:px-4 md:py-2">
             <div className="col-span-6 md:col-span-1">
-              <Picker value={l.item_id} onChange={(v) => pickItem(l.key, v)} options={itemOptions} placeholder={l.description || 'Search item or type description'}
-                onCreate={(t) => setNewItem({ key: l.key, name: t })} createLabel="Add new item" />
+              <Picker value={l.item_id} onChange={(v) => pickItem(l.key, v)} options={itemOptions} placeholder="Search item or type description" freeText={l.item_id ? undefined : l.description}
+                onCreate={(t) => setNewItem({ key: l.key, name: t })} createLabel="Create new item" onUseText={(t) => writeText(l.key, t)} />
             </div>
             <L label="HSN"><Input placeholder="HSN" value={l.hsn_sac} onChange={(e) => setLine(l.key, { hsn_sac: e.target.value })} /></L>
             <L label="Qty"><Input className="text-right" inputMode="decimal" placeholder="Qty" value={l.qty} onChange={(e) => setLine(l.key, { qty: e.target.value })} /></L>
@@ -290,7 +302,22 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       </Card>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <Field label="Note (optional)"><Input value={narration} onChange={(e) => setNarration(e.target.value)} placeholder="Shown on the invoice" /></Field>
+        <div className="space-y-3">
+          <Field label="Note (optional)"><Input value={narration} onChange={(e) => setNarration(e.target.value)} placeholder="Shown on the invoice" /></Field>
+          {type === 'sales' && <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={showBal} onChange={(e) => setShowBal(e.target.checked)} className="size-4 accent-brand-700" /> Show customer's total outstanding on this bill</label>}
+          {(type === 'sales' || type === 'purchase') && (
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={tdsOn} onChange={(e) => { setTdsOn(e.target.checked); if (e.target.checked && !tdsAmt) setTdsAmt(String(Math.round((totals.taxable * tdsRate(tdsSection)) / 100))) }} className="size-4 accent-brand-700" /> {type === 'purchase' ? 'Deduct TDS on this bill' : 'Customer will deduct TDS'}</label>
+              {tdsOn && (
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <Select value={tdsSection} onChange={(e) => { setTdsSection(e.target.value); setTdsAmt(String(Math.round((totals.taxable * tdsRate(e.target.value)) / 100))) }}>{TDS_SECTIONS.map((s) => <option key={s.code} value={s.code}>{s.label}{s.rate ? ` (${s.rate}%)` : ''}</option>)}</Select>
+                  <Input value={tdsAmt} onChange={(e) => setTdsAmt(e.target.value)} inputMode="decimal" placeholder="TDS ₹" />
+                  <p className="col-span-2 text-xs text-slate-500">TDS is worked out on the value before GST. {type === 'purchase' ? 'The supplier is owed' : 'The customer will pay'} ₹{money(totals.total - Number(tdsAmt || 0))}.</p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
         <Card className="space-y-1.5 p-4 text-sm">
           <Row label="Taxable value" value={totals.taxable} />
           {!noGst && (inter ? <Row label="IGST" value={totals.tax} /> : <><Row label="CGST" value={totals.tax / 2} /><Row label="SGST" value={totals.tax / 2} /></>)}
@@ -307,7 +334,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
 
       <QuickItem open={newItem !== null} name={newItem?.name ?? ''} priceLabel={cfg.priceField === 'sale_price' ? 'sale' : 'purchase'} onClose={() => setNewItem(null)}
         onCreated={(it) => { if (newItem) pickItem(newItem.key, it.id, it); setNewItem(null) }}
-        onUseText={(t) => { if (newItem) setLine(newItem.key, { item_id: null, description: t }); setNewItem(null) }} />
+        onUseText={(t) => { if (newItem) writeText(newItem.key, t); setNewItem(null) }} />
       <QuickParty open={newParty !== null} name={newParty ?? ''} kind={cfg.partyKind} onClose={() => setNewParty(null)} onCreated={(p) => { setPartyId(p.id); setNewParty(null) }} />
     </div>
   )

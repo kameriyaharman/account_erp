@@ -1,3 +1,5 @@
+import { reloadIfStale } from './lib/update'
+import { useEffect } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './lib/auth'
 import Layout from './components/Layout'
@@ -9,11 +11,11 @@ import { JournalForm, MoneyForm, VoucherList, VoucherView } from './pages/Vouche
 import { PartyForm, PartyList } from './pages/Parties'
 import { ItemForm, ItemList } from './pages/Items'
 import Accounts from './pages/Accounts'
-import { BalanceSheet, DayBook, Gst, LedgerReport, Outstanding, ProfitLoss, Register, ReportsHome, StockReport, TrialBalance } from './pages/Reports'
+import { BalanceSheet, CashBankBook, DayBook, Gst, LedgerReport, Outstanding, ProfitLoss, Register, ReportsHome, StockReport, TrialBalance } from './pages/Reports'
 import { NewCompany, Settings } from './pages/Settings'
 import Bank from './pages/Bank'
 import DataTools from './pages/DataTools'
-import SharedInvoice from './pages/Shared'
+import SharedInvoice, { SharedLedger } from './pages/Shared'
 
 const INVOICE_ROUTES = [
   { path: 'sales', type: 'sales', title: 'Sales', newLabel: 'New invoice' },
@@ -25,7 +27,8 @@ const INVOICE_ROUTES = [
 export default function App() {
   const { user, loading } = useAuth()
   const { pathname } = useLocation()
-  if (pathname.startsWith('/share/')) return <Routes><Route path="/share/:id/:sig" element={<SharedInvoice />} /></Routes>
+  useEffect(() => { reloadIfStale() }, [pathname])
+  if (pathname.startsWith('/share/')) return <Routes><Route path="/share/ledger/:id/:sig" element={<SharedLedger />} /><Route path="/share/:id/:sig" element={<SharedInvoice />} /></Routes>
   if (loading) return <Spinner />
 
   if (!user) {
@@ -49,7 +52,7 @@ export default function App() {
           <Route key={r.path + 'e'} path={`${r.path}/:id/edit`} element={<InvoiceForm type={r.type} />} />,
           <Route key={r.path + 'v'} path={`${r.path}/:id`} element={<VoucherView base={`/${r.path}`} />} />,
         ])}
-        <Route path="money" element={<VoucherList types="receipt,payment,contra,journal" title="Money in / out" base="/money" newLabel="New entry" />} />
+        <Route path="money" element={<VoucherList types="receipt,payment,contra,journal" title="Payment / Receipt" base="/money" newLabel="New entry" />} />
         <Route path="money/new" element={<MoneyForm />} />
         <Route path="money/:id/edit" element={<MoneyForm />} />
         <Route path="money/:id" element={<VoucherView base="/money" />} />
@@ -68,6 +71,8 @@ export default function App() {
         <Route path="reports/trial-balance" element={<TrialBalance />} />
         <Route path="reports/day-book" element={<DayBook />} />
         <Route path="reports/ledger/:id" element={<LedgerReport />} />
+        <Route path="reports/cash-book" element={<CashBankBook kind="cash" />} />
+        <Route path="reports/bank-book" element={<CashBankBook kind="bank" />} />
         <Route path="reports/stock" element={<StockReport />} />
         <Route path="reports/outstanding" element={<Outstanding />} />
         <Route path="reports/register/:type" element={<Register />} />

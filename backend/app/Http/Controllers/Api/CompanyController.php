@@ -37,6 +37,9 @@ class CompanyController extends Controller
             'settings.signature' => ['nullable', 'string', 'max:200000', 'regex:/^data:image\/(png|jpeg|webp);base64,/'],
             'settings.invoice_theme' => 'nullable|in:navy,teal,maroon,royal,charcoal,green,orange,purple',
             'settings.invoice_layout' => 'nullable|in:modern,classic',
+            'settings.udyam_no' => ['nullable', 'string', 'max:25', 'regex:/^UDYAM-[A-Z]{2}-\d{2}-\d{7}$/i'],
+            'settings.udyam_type' => 'nullable|in:Micro,Small,Medium',
+            'settings.udyam_activity' => 'nullable|in:Manufacturing,Services,Trading',
         ];
     }
 
@@ -65,7 +68,7 @@ class CompanyController extends Controller
         $rules = $this->rules();
         unset($rules['books_begin']);
         $company = $current->require();
-        $data = $request->validate($rules);
+        $data = $request->validate($rules, ['settings.udyam_no.regex' => 'Udyam number looks like UDYAM-MH-26-0012345.']);
         if (array_key_exists('settings', $data)) {
             // keep settings that this screen did not send
             $data['settings'] = array_merge($company->settings ?? [], $data['settings'] ?? []);

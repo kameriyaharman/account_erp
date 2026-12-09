@@ -12,6 +12,7 @@ type Print = {
   note: string | null
   upi: string | null
   hsn_summary: { hsn_sac: string | null; gst_rate: number; taxable: number; cgst: number; sgst: number; igst: number }[]
+  udyam?: { no: string; type: string | null; activity: string | null } | null; balance?: { previous: number; this_bill: number; total: number } | null
   title?: string; logo?: string | null; theme?: string; layout?: string; signature?: string | null; share_path?: string | null
   company?: Company
 }
@@ -73,6 +74,7 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
               <p className="max-w-xs text-slate-500">{addr(company?.address, company?.city, company?.pincode && `${company?.state_name ?? ''} - ${company.pincode}`)}</p>
               <p className="mt-1 text-slate-500">{[company?.phone && `Ph: ${company.phone}`, company?.email].filter(Boolean).join(' · ')}</p>
               {company?.gstin && <p className="mt-1 font-semibold text-slate-800">GSTIN: <span className="font-mono tracking-wide">{company.gstin}</span></p>}
+              {p.udyam && <p className="text-[12px] text-slate-600">Udyam: <span className="font-mono">{p.udyam.no}</span>{(p.udyam.type || p.udyam.activity) && ` (${[p.udyam.type && `${p.udyam.type} enterprise`, p.udyam.activity].filter(Boolean).join(', ')})`}</p>}
             </div>
           </div>
           <div className="text-right">
@@ -206,6 +208,14 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
               <span className="text-sm font-semibold">Grand total</span>
               <span className="font-display text-xl font-extrabold num">{rupees(v.total)}</span>
             </div>
+            {v.meta?.tds?.amount > 0 && <div className="px-1 pt-1 text-[12px] text-slate-500">TDS {v.meta.tds.section ? `u/s ${v.meta.tds.section} ` : ''}₹{money(v.meta.tds.amount)} · Net payable <b className="text-slate-800">{rupees(n(v.total) - n(v.meta.tds.amount))}</b></div>}
+            {p.balance && (
+              <div className="!mt-3 space-y-1 rounded-xl border border-slate-200 p-3 text-[12.5px]">
+                <div className="flex justify-between"><span>Previous balance</span><span className="num">{money(p.balance.previous)}</span></div>
+                <div className="flex justify-between"><span>This bill</span><span className="num">{money(p.balance.this_bill)}</span></div>
+                <div className="flex justify-between border-t border-slate-200 pt-1 font-bold text-slate-900"><span>Total outstanding</span><span className="num">{rupees(p.balance.total)}</span></div>
+              </div>
+            )}
           </div>
         </div>
 

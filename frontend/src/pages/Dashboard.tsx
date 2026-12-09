@@ -66,8 +66,8 @@ export default function Dashboard() {
         {[
           { to: '/sales/new', label: 'Sale', icon: FileText },
           { to: '/purchases/new', label: 'Purchase', icon: ShoppingCart },
-          { to: '/money/new?type=receipt', label: 'Got money', icon: ArrowDownLeft },
-          { to: '/money/new?type=payment', label: 'Paid money', icon: ArrowUpRight },
+          { to: '/money/new?type=receipt', label: 'Receipt', icon: ArrowDownLeft },
+          { to: '/money/new?type=payment', label: 'Payment', icon: ArrowUpRight },
         ].map((a) => (
           <Link key={a.to} to={a.to} className="flex flex-col items-center gap-1.5 rounded-2xl border border-slate-200/70 bg-white py-3 text-xs font-semibold text-slate-700 shadow-card">
             <span className="rounded-xl bg-brand-50 p-2 text-brand-700"><a.icon className="size-5" /></span> {a.label}

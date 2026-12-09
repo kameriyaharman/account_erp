@@ -47,10 +47,10 @@ export function Settings() {
   const [saved, setSaved] = useState(false)
   useEffect(() => { if (company) setF(Object.fromEntries(Object.keys(blank).map((k) => [k, (company as any)[k] ?? ''])) as typeof blank) }, [company])
   const { data: banks = [] } = useLedgers('bank')
-  const [inv, setInv] = useState({ invoice_terms: '', invoice_note: '', upi_id: '', invoice_bank_ledger_id: '', invoice_theme: 'navy', invoice_layout: 'modern', logo: '', signature: '' })
+  const [inv, setInv] = useState({ invoice_terms: '', invoice_note: '', upi_id: '', invoice_bank_ledger_id: '', invoice_theme: 'navy', invoice_layout: 'modern', logo: '', signature: '', udyam_no: '', udyam_type: '', udyam_activity: '' })
   const [imgErr, setImgErr] = useState('')
   useEffect(() => { const st = company?.settings ?? {}; setInv({ invoice_terms: st.invoice_terms ?? DEFAULT_TERMS, invoice_note: st.invoice_note ?? 'Thank you for your business!', upi_id: st.upi_id ?? '', invoice_bank_ledger_id: st.invoice_bank_ledger_id ? String(st.invoice_bank_ledger_id) : '',
-    invoice_theme: st.invoice_theme ?? 'navy', invoice_layout: st.invoice_layout ?? 'modern', logo: st.logo ?? '', signature: st.signature ?? '' }) }, [company])
+    invoice_theme: st.invoice_theme ?? 'navy', invoice_layout: st.invoice_layout ?? 'modern', logo: st.logo ?? '', signature: st.signature ?? '', udyam_no: st.udyam_no ?? '', udyam_type: st.udyam_type ?? '', udyam_activity: st.udyam_activity ?? '' }) }, [company])
   const pick = (k: 'logo' | 'signature') => async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]; e.target.value = ''
     if (!file) return
@@ -59,7 +59,7 @@ export function Settings() {
   }
   const save = async () => {
     setError(null); setSaved(false)
-    const settings = { ...inv, upi_id: inv.upi_id || null, invoice_bank_ledger_id: inv.invoice_bank_ledger_id ? Number(inv.invoice_bank_ledger_id) : null, logo: inv.logo || null, signature: inv.signature || null }
+    const settings = { ...inv, upi_id: inv.upi_id || null, invoice_bank_ledger_id: inv.invoice_bank_ledger_id ? Number(inv.invoice_bank_ledger_id) : null, logo: inv.logo || null, signature: inv.signature || null, udyam_no: inv.udyam_no.trim().toUpperCase() || null, udyam_type: inv.udyam_type || null, udyam_activity: inv.udyam_activity || null }
     try { await put('/company', { ...clean(f), settings }); await refresh(); setSaved(true) } catch (e) { setError(e as ApiError) }
   }
   return (
@@ -79,6 +79,11 @@ export function Settings() {
         <Field label="Terms & conditions" hint="One point per line" className="md:col-span-2">
           <textarea rows={4} value={inv.invoice_terms} onChange={(e) => setInv({ ...inv, invoice_terms: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-[0_1px_2px_rgb(15_23_42/.04)] outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-100" />
         </Field>
+        <Field label="Udyam (MSME) registration no." hint="Printed on invoices" error={error?.field('settings.udyam_no')}><Input value={inv.udyam_no} onChange={(e) => setInv({ ...inv, udyam_no: e.target.value.toUpperCase() })} placeholder="UDYAM-MH-26-0012345" className="font-mono" /></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Enterprise type"><Select value={inv.udyam_type} onChange={(e) => setInv({ ...inv, udyam_type: e.target.value })}><option value="">—</option><option>Micro</option><option>Small</option><option>Medium</option></Select></Field>
+          <Field label="Activity"><Select value={inv.udyam_activity} onChange={(e) => setInv({ ...inv, udyam_activity: e.target.value })}><option value="">—</option><option>Manufacturing</option><option>Services</option><option>Trading</option></Select></Field>
+        </div>
         <Field label="Footer note" className="md:col-span-2"><Input value={inv.invoice_note} onChange={(e) => setInv({ ...inv, invoice_note: e.target.value })} /></Field>
       </Card>
 
@@ -128,7 +133,7 @@ export function Settings() {
 }
 
 type Series = { voucher_type: string; name: string; prefix: string; include_fy: boolean; next_number: number; pad: number; example: string }
-const SERIES_LABEL: Record<string, string> = { sales: 'Sales invoice', purchase: 'Purchase (our ref.)', credit_note: 'Credit note', debit_note: 'Debit note', receipt: 'Money in (receipt)', payment: 'Money out (payment)', contra: 'Bank / cash transfer', journal: 'Journal' }
+const SERIES_LABEL: Record<string, string> = { sales: 'Sales invoice', purchase: 'Purchase (our ref.)', credit_note: 'Credit note', debit_note: 'Debit note', receipt: 'Receipt', payment: 'Payment', contra: 'Contra (bank / cash transfer)', journal: 'Journal' }
 
 /** Bill numbers: prefix, next number and extra series for sales. */
 function SeriesSettings() {

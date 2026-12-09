@@ -111,6 +111,7 @@ class LedgerController extends Controller
             'state_code' => ['nullable', Rule::in(array_keys(IndianStates::STATES))],
             'pan' => 'nullable|string|max:10',
             'tan' => 'nullable|string|max:10',
+            'tds_section' => 'nullable|string|max:10',
             'bank_name' => 'nullable|string|max:100',
             'bank_branch' => 'nullable|string|max:150',
             'address' => 'nullable|string|max:255',

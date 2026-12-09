@@ -10,6 +10,7 @@ use App\Support\AmountInWords;
 use App\Support\CurrentCompany;
 use App\Support\IndianStates;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class VoucherController extends Controller
@@ -72,6 +73,8 @@ class VoucherController extends Controller
             'upi' => $settings['upi_id'] ?? null,
             'hsn_summary' => $hsn,
             'title' => $this->title($voucher, $company),
+            'udyam' => ($settings['udyam_no'] ?? null) ? ['no' => $settings['udyam_no'], 'type' => $settings['udyam_type'] ?? null, 'activity' => $settings['udyam_activity'] ?? null] : null,
+            'balance' => $this->partyBalance($voucher),
             'logo' => $settings['logo'] ?? null,
             'theme' => $settings['invoice_theme'] ?? 'navy',
             'layout' => $settings['invoice_layout'] ?? 'modern',
@@ -79,6 +82,20 @@ class VoucherController extends Controller
             'share_path' => $voucher->isInvoice() || in_array($voucher->type, ['receipt', 'payment'], true) ? PublicInvoiceController::path($voucher) : null,
             'company' => $company->only(['name', 'legal_name', 'gstin', 'gst_type', 'pan', 'state_code', 'address', 'city', 'pincode', 'phone', 'email']) + ['state_name' => IndianStates::name($company->state_code)],
         ];
+    }
+
+    /** Previous balance, this bill and total due, for "show outstanding" on the bill. */
+    private function partyBalance(Voucher $voucher): ?array
+    {
+        if (empty($voucher->meta['show_balance']) || ! $voucher->party_ledger_id || ! $voucher->party || $voucher->party->type !== 'party') {
+            return null;
+        }
+        $sum = fn ($q) => (float) $q->selectRaw('COALESCE(SUM(debit),0) - COALESCE(SUM(credit),0) as b')->value('b');
+        $base = fn () => DB::table('ledger_entries')->where('ledger_id', $voucher->party_ledger_id);
+        $thisBill = $sum($base()->where('voucher_id', $voucher->id));
+        $total = (float) $voucher->party->opening_balance + $sum($base()->where('date', '<=', $voucher->date->toDateString()));
+
+        return ['previous' => round($total - $thisBill, 2), 'this_bill' => round($thisBill, 2), 'total' => round($total, 2)];
     }
 
     private function title(Voucher $voucher, $company): string
@@ -144,6 +161,8 @@ class VoucherController extends Controller
             'date' => 'required|date',
             'number' => 'nullable|string|max:40',
             'series' => 'nullable|string|max:30',
+            'tds_amount' => 'nullable|numeric|min:0',
+            'tds_section' => 'nullable|string|max:10',
             'charges' => 'nullable|array|max:10',
             'charges.*.name' => 'nullable|string|max:60',
             'charges.*.amount' => 'required_with:charges|numeric',

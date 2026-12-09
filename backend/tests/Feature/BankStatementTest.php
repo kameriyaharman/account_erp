@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Services\BankStatementParser;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 class BankStatementTest extends TestCase
@@ -43,6 +44,27 @@ class BankStatementTest extends TestCase
         $this->assertEquals(17.70, $rows[2]['withdrawal']);
         $this->assertEquals(125, $rows[4]['deposit']);
         $this->assertEquals(34287.30, $rows[4]['balance']);
+    }
+
+    public function test_password_protected_pdf_and_excel_open_with_password(): void
+    {
+        if (! trim((string) shell_exec('command -v qpdf')) || ! trim((string) shell_exec('command -v msoffcrypto-tool'))) {
+            $this->markTestSkipped('qpdf / msoffcrypto-tool not installed');
+        }
+        $p = app(BankStatementParser::class);
+        $this->assertCount(5, $p->parse(base_path('tests/fixtures/bank-statement-locked.pdf'), 'pdf', 'Ab12'));
+        $rows = $p->parse(base_path('tests/fixtures/bank-statement-locked.xlsx'), 'xlsx', 'Ab12');
+        $this->assertCount(2, $rows);
+        $this->assertEquals(5000, $rows[0]['deposit']);
+
+        foreach ([['pdf', 'wrong'], ['xlsx', 'wrong'], ['xlsx', null]] as [$ext, $pw]) {
+            try {
+                $p->parse(base_path("tests/fixtures/bank-statement-locked.{$ext}"), $ext, $pw);
+                $this->fail("{$ext} opened without the right password");
+            } catch (ValidationException $e) {
+                $this->assertArrayHasKey('password', $e->errors());
+            }
+        }
     }
 
     public function test_upload_suggests_matches_posts_and_reconciles(): void

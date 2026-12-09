@@ -7,6 +7,7 @@ import { useLedgers, useStates, type Ledger } from '../lib/hooks'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, SearchInput, Modal, PageHeader, Select, Spinner } from '../components/ui'
 import { GstinField, fillFromGstin, type GstinInfo } from '../components/GstinField'
 import { IfscField } from '../components/IfscField'
+import { TDS_SECTIONS } from '../lib/tds'
 
 const isSupplier = (p: Ledger) => p.group?.name === 'Sundry Creditors'
 
@@ -43,8 +44,8 @@ export function PartyList() {
   )
 }
 
-type PartyFields = { name: string; party_kind: string; gstin: string; gst_type: string; state_code: string; phone: string; email: string; pan: string; tan: string; address: string; city: string; pincode: string; credit_days: string; opening_balance: string; opening_side: string; bank_account_no: string; bank_ifsc: string; bank_name: string; bank_branch: string }
-const empty: PartyFields = { name: '', party_kind: 'customer', gstin: '', gst_type: 'unregistered', state_code: '', phone: '', email: '', pan: '', tan: '', address: '', city: '', pincode: '', credit_days: '', opening_balance: '', opening_side: 'dr', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '' }
+type PartyFields = { name: string; party_kind: string; gstin: string; gst_type: string; state_code: string; phone: string; email: string; pan: string; tan: string; tds_section: string; address: string; city: string; pincode: string; credit_days: string; opening_balance: string; opening_side: string; bank_account_no: string; bank_ifsc: string; bank_name: string; bank_branch: string }
+const empty: PartyFields = { name: '', party_kind: 'customer', gstin: '', gst_type: 'unregistered', state_code: '', phone: '', email: '', pan: '', tan: '', tds_section: '', address: '', city: '', pincode: '', credit_days: '', opening_balance: '', opening_side: 'dr', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '' }
 const GST_TYPES: [string, string][] = [['regular', 'Regular (has GSTIN)'], ['composition', 'Composition'], ['unregistered', 'Unregistered (no GSTIN)'], ['consumer', 'Consumer'], ['sez', 'SEZ'], ['overseas', 'Overseas / export']]
 
 function usePartyForm(initial: PartyFields) {
@@ -55,7 +56,7 @@ function usePartyForm(initial: PartyFields) {
   const onPartial = (x: { state_code?: string; pan?: string }) => setF((p) => ({ ...p, ...(x.state_code ? { state_code: x.state_code } : {}), ...(x.pan ? { pan: x.pan } : {}) }))
   const nul = (v: string) => v.trim() || null
   const body = () => ({ ...f, type: 'party', gstin: nul(f.gstin), gst_type: f.gstin ? (f.gst_type === 'unregistered' || f.gst_type === 'consumer' ? 'regular' : f.gst_type) : f.gst_type, state_code: f.state_code || null, credit_days: f.credit_days || null, opening_balance: f.opening_balance || 0,
-    email: nul(f.email), pan: nul(f.pan), tan: nul(f.tan), bank_account_no: nul(f.bank_account_no), bank_ifsc: nul(f.bank_ifsc), bank_name: nul(f.bank_name), bank_branch: nul(f.bank_branch) })
+    email: nul(f.email), pan: nul(f.pan), tan: nul(f.tan), tds_section: nul(f.tds_section), bank_account_no: nul(f.bank_account_no), bank_ifsc: nul(f.bank_ifsc), bank_name: nul(f.bank_name), bank_branch: nul(f.bank_branch) })
   return { f, setF, set, onGstin, onPartial, states, body }
 }
 
@@ -86,8 +87,10 @@ function PartyFieldsView({ form, error, full = true }: { form: ReturnType<typeof
         <>
           <Field label="PAN" error={error?.field('pan')} hint={f.gstin ? 'Taken from the GSTIN' : undefined}><Input value={f.pan} onChange={upper('pan')} maxLength={10} className="font-mono" placeholder="ABCDE1234F" /></Field>
           <Field label="TAN (for TDS)" error={error?.field('tan')}><Input value={f.tan} onChange={upper('tan')} maxLength={10} className="font-mono" placeholder="MUMA12345B" /></Field>
+          <Field label="Deduct TDS when paying them" hint="Pre-fills TDS on payments to this party">
+            <Select value={f.tds_section} onChange={set('tds_section')}><option value="">No TDS</option>{TDS_SECTIONS.map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}</Select>
+          </Field>
           <Field label="Credit days" hint="Payment due after these many days"><Input value={f.credit_days} onChange={set('credit_days')} inputMode="numeric" /></Field>
-          <div className="hidden md:block" />
           <Field label="Opening balance ₹"><Input value={f.opening_balance} onChange={set('opening_balance')} inputMode="decimal" /></Field>
           <Field label="Opening balance is">
             <Select value={f.opening_side} onChange={set('opening_side')}><option value="dr">They owe me (Dr)</option><option value="cr">I owe them (Cr)</option></Select>
@@ -123,7 +126,7 @@ export function PartyForm() {
     if (!l) return
     const ob = Number(l.opening_balance)
     const t = (k: string) => (l[k] ?? '') as string
-    form.setF({ name: l.name, party_kind: l.group?.name === 'Sundry Creditors' ? 'supplier' : 'customer', gstin: t('gstin'), gst_type: l.gst_type ?? (l.gstin ? 'regular' : 'unregistered'), state_code: t('state_code'), phone: t('phone'), email: t('email'), pan: t('pan'), tan: t('tan'),
+    form.setF({ name: l.name, party_kind: l.group?.name === 'Sundry Creditors' ? 'supplier' : 'customer', gstin: t('gstin'), gst_type: l.gst_type ?? (l.gstin ? 'regular' : 'unregistered'), state_code: t('state_code'), phone: t('phone'), email: t('email'), pan: t('pan'), tan: t('tan'), tds_section: t('tds_section'),
       address: t('address'), city: t('city'), pincode: t('pincode'), credit_days: l.credit_days ? String(l.credit_days) : '', opening_balance: ob ? String(Math.abs(ob)) : '', opening_side: ob < 0 ? 'cr' : 'dr',
       bank_account_no: t('bank_account_no'), bank_ifsc: t('bank_ifsc'), bank_name: t('bank_name'), bank_branch: t('bank_branch') })
   }, [existing.data])

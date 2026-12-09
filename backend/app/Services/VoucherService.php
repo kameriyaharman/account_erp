@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AccountGroup;
 use App\Models\AuditLog;
 use App\Models\Company;
 use App\Models\FinancialYear;
@@ -258,6 +259,15 @@ class VoucherService
             'narration' => $data['narration'] ?? null,
             'meta' => $data['meta'] ?? null,
         ];
+        $tds = round((float) ($data['tds_amount'] ?? 0), 2);
+        if ($tds > 0) {
+            if ($tds >= $calc['totals']['total']) {
+                throw ValidationException::withMessages(['tds_amount' => 'TDS must be less than the bill total.']);
+            }
+            $header['meta'] = [...($header['meta'] ?? []), 'tds' => ['amount' => $tds, 'section' => $data['tds_section'] ?? null]];
+        } elseif (isset($header['meta']['tds'])) {
+            unset($header['meta']['tds']);
+        }
 
         return [$header, $calc['lines']];
     }
@@ -309,6 +319,12 @@ class VoucherService
         }
 
         $partyAmount = $rcm ? $header['total'] - $taxTotal : $header['total'];
+        // TDS on a bill: on purchase we deduct it from what we owe; on sales the customer deducts it
+        $tds = round((float) ($header['meta']['tds']['amount'] ?? 0), 2);
+        if ($tds > 0 && in_array($type, ['sales', 'purchase'], true)) {
+            $entries[] = [$this->tdsLedger($salesSide ? 'receivable' : 'payable'), $partySide, $tds];
+            $partyAmount -= $tds;
+        }
         $entries[] = [$header['party_ledger_id'], $partySide, $partyAmount];
 
         return array_map(function ($e) use ($flip) {
@@ -344,6 +360,23 @@ class VoucherService
             throw ValidationException::withMessages(['entries' => 'Enter the accounts and the amount.']);
         }
         $amount = round((float) $data['amount'], 2);
+        $tds = round((float) ($data['tds_amount'] ?? 0), 2);
+        if ($tds > 0 && in_array($data['type'], ['payment', 'receipt'], true)) {
+            if ($tds >= $amount) {
+                throw ValidationException::withMessages(['tds_amount' => 'TDS must be less than the amount.']);
+            }
+
+            // payment: we keep the TDS and owe it to the government; receipt: the customer kept it, we claim it later
+            return $data['type'] === 'payment' ? [
+                ['ledger_id' => (int) $data['to_ledger_id'], 'debit' => $amount, 'credit' => 0.0],
+                ['ledger_id' => (int) $data['from_ledger_id'], 'debit' => 0.0, 'credit' => round($amount - $tds, 2)],
+                ['ledger_id' => $this->tdsLedger('payable'), 'debit' => 0.0, 'credit' => $tds],
+            ] : [
+                ['ledger_id' => (int) $data['to_ledger_id'], 'debit' => round($amount - $tds, 2), 'credit' => 0.0],
+                ['ledger_id' => $this->tdsLedger('receivable'), 'debit' => $tds, 'credit' => 0.0],
+                ['ledger_id' => (int) $data['from_ledger_id'], 'debit' => 0.0, 'credit' => $amount],
+            ];
+        }
 
         return [
             ['ledger_id' => (int) $data['to_ledger_id'], 'debit' => $amount, 'credit' => 0.0],
@@ -404,6 +437,24 @@ class VoucherService
     {
         LedgerEntry::where('voucher_id', $voucher->id)->delete();
         StockMovement::where('voucher_id', $voucher->id)->delete();
+    }
+
+    /** "TDS Payable" (we deducted, owe to government) or "TDS Receivable" (deducted by our customer); made on first use. */
+    public function tdsLedger(string $side): int
+    {
+        $code = 'tds_'.$side;
+        if ($id = Ledger::where('system_code', $code)->value('id')) {
+            return $id;
+        }
+        $name = $side === 'payable' ? 'TDS Payable' : 'TDS Receivable';
+        if ($same = Ledger::where('name', $name)->first()) {
+            $same->update(['system_code' => $code]);
+
+            return $same->id;
+        }
+        $group = AccountGroup::where('system_code', $side === 'payable' ? 'duties_taxes' : 'loans_advances')->firstOrFail();
+
+        return Ledger::create(['name' => $name, 'group_id' => $group->id, 'type' => 'general', 'system_code' => $code, 'opening_balance' => 0])->id;
     }
 
     private function systemLedger(string $code): int

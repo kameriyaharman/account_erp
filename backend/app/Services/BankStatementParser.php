@@ -25,7 +25,7 @@ class BankStatementParser
         $rows = match ($extension) {
             'pdf' => $this->fromPdf($path, $password),
             'csv', 'txt' => $this->fromTable($this->readCsv($path)),
-            'xls', 'xlsx', 'ods' => $this->fromTable($this->readSheet($path)),
+            'xls', 'xlsx', 'ods' => $this->fromTable($this->readSheet($path, $password)),
             default => throw ValidationException::withMessages(['file' => 'Upload a PDF, Excel or CSV bank statement.']),
         };
 
@@ -55,8 +55,17 @@ class BankStatementParser
         return $rows;
     }
 
-    private function readSheet(string $path): array
+    private function readSheet(string $path, ?string $password = null): array
     {
+        // a password-protected .xlsx is an encrypted "compound file" (same signature as old .xls)
+        $head = (string) file_get_contents($path, false, null, 0, 8);
+        $locked = $head === "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" && $this->isEncryptedOffice($path);
+        if ($locked) {
+            if ($password === null || $password === '') {
+                throw ValidationException::withMessages(['password' => 'This Excel file is password protected. Enter its password and upload again.']);
+            }
+            $path = $this->decryptOffice($path, $password);
+        }
         try {
             $sheet = IOFactory::load($path)->getActiveSheet();
         } catch (Throwable) {
@@ -156,8 +165,9 @@ class BankStatementParser
     private function fromPdf(string $path, ?string $password): array
     {
         $file = $path;
-        if ($password !== null && $password !== '') {
-            $file = $this->decrypt($path, $password);
+        // always pass through qpdf when present: it unlocks with the password (or none, for owner-locked PDFs)
+        if (($password !== null && $password !== '') || $this->pdfEncrypted($path)) {
+            $file = $this->decrypt($path, (string) $password);
         }
         try {
             $text = (new PdfParser)->parseFile($file)->getText();
@@ -171,6 +181,37 @@ class BankStatementParser
         return $this->fromText($text);
     }
 
+    private function pdfEncrypted(string $path): bool
+    {
+        return str_contains((string) file_get_contents($path), '/Encrypt');
+    }
+
+    private function isEncryptedOffice(string $path): bool
+    {
+        $tool = trim((string) @shell_exec('command -v msoffcrypto-tool'));
+        if ($tool === '') {
+            return false;
+        }
+        exec(escapeshellarg($tool).' --test '.escapeshellarg($path).' 2>&1', $o, $code);
+
+        return $code === 0; // --test exits 0 when the file is encrypted, 1 when not
+    }
+
+    /** Unlocks a password-protected Excel file (xlsx or xls) with msoffcrypto-tool. */
+    private function decryptOffice(string $path, string $password): string
+    {
+        $tool = trim((string) @shell_exec('command -v msoffcrypto-tool'));
+        $out = tempnam(sys_get_temp_dir(), 'stmt');
+        exec(escapeshellarg($tool).' -p '.escapeshellarg($password).' '.escapeshellarg($path).' '.escapeshellarg($out).' 2>&1', $o, $code);
+        if ($code !== 0 || ! filesize($out)) {
+            throw ValidationException::withMessages(['password' => 'The Excel password is wrong. Please check it (it is case-sensitive).']);
+        }
+        $named = $out.(file_get_contents($out, false, null, 0, 2) === 'PK' ? '.xlsx' : '.xls');
+        rename($out, $named);
+
+        return $named;
+    }
+
     private function decrypt(string $path, string $password): string
     {
         $qpdf = trim((string) @shell_exec('command -v qpdf'));
@@ -178,9 +219,10 @@ class BankStatementParser
             throw ValidationException::withMessages(['file' => 'Password-protected PDFs need qpdf on the server. Please upload an unlocked PDF or Excel statement.']);
         }
         $out = tempnam(sys_get_temp_dir(), 'stmt').'.pdf';
-        exec(escapeshellcmd($qpdf).' --password='.escapeshellarg($password).' --decrypt '.escapeshellarg($path).' '.escapeshellarg($out).' 2>&1', $o, $code);
+        // object streams off: the PDF text reader cannot read compressed object streams
+        exec(escapeshellarg($qpdf).' --password='.escapeshellarg($password).' --decrypt --object-streams=disable '.escapeshellarg($path).' '.escapeshellarg($out).' 2>&1', $o, $code);
         if ($code !== 0 && $code !== 3) {
-            throw ValidationException::withMessages(['password' => 'The PDF password is wrong.']);
+            throw ValidationException::withMessages(['password' => $password === '' ? 'This PDF is password protected. Enter the PDF password and upload again.' : 'The PDF password is wrong. Please check it (it is case-sensitive).']);
         }
 
         return $out;
