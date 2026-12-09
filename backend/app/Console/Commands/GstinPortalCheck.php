@@ -32,23 +32,18 @@ class GstinPortalCheck extends Command
         }
     }
 
+    /** Fetch a captcha, then send a deliberately wrong one: a "wrong captcha" reply proves the details API is reachable. */
     private function probe(): void
     {
-        $ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
-        $tries = [
-            'page' => ['https://services.gst.gov.in/services/searchtp', ['User-Agent' => $ua]],
-            'captcha-plain' => ['https://services.gst.gov.in/services/captcha', []],
-            'captcha-ua' => ['https://services.gst.gov.in/services/captcha?rnd=0.5', ['User-Agent' => $ua, 'Accept' => 'image/avif,image/webp,image/*,*/*;q=0.8', 'Referer' => 'https://services.gst.gov.in/services/searchtp']],
-            'captcha-http1' => ['https://services.gst.gov.in/services/captcha?rnd=0.7', ['User-Agent' => $ua], ['version' => 1.1]],
-            'api-get' => ['https://services.gst.gov.in/services/api/search/taxpayerDetails', ['User-Agent' => $ua]],
-        ];
-        foreach ($tries as $name => $t) {
-            try {
-                $r = Http::timeout(15)->withOptions(['cookies' => new CookieJar] + ($t[2] ?? []))->withHeaders($t[1])->get($t[0]);
-                $this->line("probe {$name}: HTTP {$r->status()} ".$r->header('Content-Type').' '.strlen($r->body()).'b');
-            } catch (Throwable $e) {
-                $this->line("probe {$name}: FAIL ".mb_substr($e->getMessage(), 0, 120));
-            }
+        $jar = new CookieJar;
+        try {
+            $cap = Http::timeout(15)->withOptions(['cookies' => $jar])->get('https://services.gst.gov.in/services/captcha');
+            $this->line("probe captcha: HTTP {$cap->status()} ".$cap->header('Content-Type').' cookies='.count($jar->toArray()));
+            $api = Http::timeout(15)->withOptions(['cookies' => $jar])->acceptJson()
+                ->post('https://services.gst.gov.in/services/api/search/taxpayerDetails', ['gstin' => '27AAPFU0939F1ZV', 'captcha' => '000000']);
+            $this->line("probe api: HTTP {$api->status()} ".mb_substr($api->body(), 0, 160));
+        } catch (Throwable $e) {
+            $this->line('probe FAIL '.mb_substr($e->getMessage(), 0, 160));
         }
     }
 }

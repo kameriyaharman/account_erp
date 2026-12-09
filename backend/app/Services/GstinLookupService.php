@@ -17,6 +17,7 @@ use Throwable;
  * Always returns the offline part (valid, state, PAN). Name and address come from:
  *  - the free public GST portal search (services.gst.gov.in): the user types the portal's captcha, or
  *  - a paid provider when configured (GSTIN_PROVIDER=cashfree), with no captcha.
+ * The portal blocks browser-style headers from servers, so requests are sent plain.
  * Results are cached for 15 days, so each GSTIN needs the captcha only once.
  */
 class GstinLookupService
@@ -60,9 +61,7 @@ class GstinLookupService
     {
         $jar = new CookieJar;
         try {
-            Http::timeout(15)->withOptions(['cookies' => $jar])->withHeaders($this->portalHeaders())->get(self::PORTAL.'/services/searchtp');
-            $res = Http::timeout(15)->withOptions(['cookies' => $jar])->withHeaders($this->portalHeaders())
-                ->get(self::PORTAL.'/services/captcha', ['rnd' => mt_rand() / mt_getrandmax()]);
+            $res = Http::timeout(15)->withOptions(['cookies' => $jar])->get(self::PORTAL.'/services/captcha');
         } catch (Throwable $e) {
             Log::warning('GST portal captcha failed', ['error' => $e->getMessage()]);
             throw ValidationException::withMessages(['gstin' => 'The GST portal is not reachable right now. Please type the details yourself.']);
@@ -85,7 +84,7 @@ class GstinLookupService
             return ['error' => 'The captcha expired. Please try the new one.'];
         }
         try {
-            $res = Http::timeout(20)->withOptions(['cookies' => new CookieJar(false, $cookies)])->withHeaders($this->portalHeaders())
+            $res = Http::timeout(20)->withOptions(['cookies' => new CookieJar(false, $cookies)])->acceptJson()
                 ->post(self::PORTAL.'/services/api/search/taxpayerDetails', ['gstin' => $gstin, 'captcha' => $captcha]);
         } catch (Throwable $e) {
             Log::warning('GST portal lookup failed', ['error' => $e->getMessage()]);
@@ -129,12 +128,6 @@ class GstinLookupService
             'registered_on' => $d['rgdt'] ?? null,
             'gst_type' => str_contains(strtolower($d['dty'] ?? ''), 'composition') ? 'composition' : 'regular',
         ];
-    }
-
-    private function portalHeaders(): array
-    {
-        return ['User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
-            'Accept' => 'application/json, text/plain, */*', 'Referer' => self::PORTAL.'/services/searchtp', 'Origin' => self::PORTAL];
     }
 
     private function cashfree(string $gstin): ?array
