@@ -61,6 +61,7 @@ class TallyTest extends TestCase
             .implode('', array_map(fn ($l) => '<ALLLEDGERENTRIES.LIST><LEDGERNAME>'.$l[0].'</LEDGERNAME><AMOUNT>'.$l[1].'</AMOUNT></ALLLEDGERENTRIES.LIST>', $lines)).'</VOUCHER></TALLYMESSAGE>';
         $xml = '<ENVELOPE><BODY><IMPORTDATA><REQUESTDATA>'
             .$v('g1', 'Receipt', '1', [['Asha Traders', '5000.00'], ['Union Bank', '-5000.00']], 'Asha Traders')
+            ."<TALLYMESSAGE><COMPANY><NAME>Stray \u{FFFE} mark & co</NAME></COMPANY></TALLYMESSAGE>"
             .$v('g2', 'Payment', '1', [['Bank Charges', '-118.00'], ['Union Bank', '118.00']])
             .$v('g3', 'Journal', '1', [['Office Rent', '-2000.00'], ['Mr Landlord', '2000.00']])
             .$v('g4', 'Journal', '1', [['Office Rent', '-100.00'], ['Mr Landlord', '100.00']])
@@ -108,5 +109,12 @@ class TallyTest extends TestCase
     {
         $h = $this->company('a@example.com');
         $this->upload($h, 'not xml at all')->assertUnprocessable();
+    }
+
+    public function test_non_tally_files_get_a_clear_message(): void
+    {
+        $h = $this->company('wrong@example.com');
+        $this->assertStringContainsString('PDF', $this->upload($h, '%PDF-1.4 something')->assertUnprocessable()->json('errors.file.0'));
+        $this->assertStringContainsString('printed report', $this->upload($h, '<ENVELOPE><DSPVCHDATE>1-Apr</DSPVCHDATE></ENVELOPE>')->assertUnprocessable()->json('errors.file.0'));
     }
 }

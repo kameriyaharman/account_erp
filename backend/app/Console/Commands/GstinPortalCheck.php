@@ -52,5 +52,14 @@ class GstinPortalCheck extends Command
         } catch (Throwable $e) {
             $this->line('probe ifsc FAIL '.mb_substr($e->getMessage(), 0, 160));
         }
+        try {
+            $r = Http::timeout(15)->get('https://ewaybillgst.gov.in/Others/P2PDistance.aspx');
+            $b = $r->body();
+            preg_match_all('/<input[^>]+name="([^"]+)"/i', $b, $m);
+            preg_match_all('/<img[^>]+src="([^"]+)"/i', $b, $img);
+            $this->line("probe p2p: HTTP {$r->status()} len=".strlen($b).' inputs='.implode(',', array_slice($m[1], 0, 20)).' imgs='.implode(',', array_slice($img[1], 0, 6)).' cookies='.count($r->cookies()->toArray()));
+        } catch (Throwable $e) {
+            $this->line('probe p2p FAIL '.mb_substr($e->getMessage(), 0, 160));
+        }
     }
 }

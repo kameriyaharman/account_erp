@@ -112,22 +112,89 @@ class TallyService
 
     private function parse(string $raw): SimpleXMLElement
     {
-        // Tally often exports UTF-16
-        if (str_starts_with($raw, "\xFF\xFE") || str_starts_with($raw, "\xFE\xFF") || (strlen($raw) > 1 && $raw[1] === "\0")) {
-            $raw = mb_convert_encoding($raw, 'UTF-8', 'UTF-16');
+        $raw = $this->unwrap($raw);
+        // Tally exports UTF-16 (LE or BE, with or without BOM), UTF-8 or plain ASCII
+        if (str_starts_with($raw, "\xFF\xFE") || (strlen($raw) > 1 && $raw[0] !== "\0" && $raw[1] === "\0")) {
+            $raw = mb_convert_encoding(preg_replace('/^\xFF\xFE/', '', $raw), 'UTF-8', 'UTF-16LE');
+        } elseif (str_starts_with($raw, "\xFE\xFF") || (strlen($raw) > 1 && $raw[0] === "\0")) {
+            $raw = mb_convert_encoding(preg_replace('/^\xFE\xFF/', '', $raw), 'UTF-8', 'UTF-16BE');
+        } elseif (! mb_check_encoding($raw, 'UTF-8')) {
+            $raw = mb_convert_encoding($raw, 'UTF-8', 'Windows-1252'); // older Tally ASCII exports with ₹ or accented names
         }
         $raw = preg_replace('/^\xEF\xBB\xBF/', '', $raw);
+        $raw = ltrim($raw);
+        // the declaration may still say UTF-16 after we converted the text
+        $raw = preg_replace('/^<\?xml[^>]*\?>/i', '', $raw);
         // Tally writes control characters such as &#4; that are not valid XML
         $raw = preg_replace('/&#(?:x0*[0-8bcef]|x0*1[0-9a-f]|0*(?:[0-8]|1[124-9]|2[0-9]|3[01]));/i', '', $raw);
         $raw = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $raw);
+        // stray byte-order marks / non-characters inside names (U+FFFE, U+FFFF, U+FEFF) are not allowed in XML
+        $raw = preg_replace('/[\x{FFFE}\x{FFFF}\x{FEFF}]/u', '', $raw) ?? $raw;
+        // a bare "&" in a name (e.g. "Sharma & Sons") breaks XML
+        $raw = preg_replace('/&(?!(?:[a-zA-Z]+|#\d+|#x[0-9a-fA-F]+);)/', '&amp;', $raw);
+
+        if (! str_starts_with(ltrim($raw), '<')) {
+            throw ValidationException::withMessages(['file' => $this->notXmlMessage($raw)]);
+        }
 
         libxml_use_internal_errors(true);
         $xml = simplexml_load_string($raw, SimpleXMLElement::class, LIBXML_NOCDATA | LIBXML_PARSEHUGE | LIBXML_NONET);
         if ($xml === false) {
-            throw ValidationException::withMessages(['file' => 'This does not look like a Tally XML file. In Tally use Export, format XML (Data Interchange).']);
+            $first = libxml_get_errors()[0] ?? null;
+            libxml_clear_errors();
+            // try again leniently: a damaged line should not stop the whole import
+            $xml = simplexml_load_string($raw, SimpleXMLElement::class, LIBXML_NOCDATA | LIBXML_PARSEHUGE | LIBXML_NONET | LIBXML_RECOVER);
+            if ($xml === false) {
+                logger()->warning('Tally import: XML parse failed', ['error' => $first?->message, 'line' => $first?->line, 'head' => mb_substr($raw, 0, 200)]);
+                throw ValidationException::withMessages(['file' => 'The file could not be read as Tally XML'.($first ? " (problem near line {$first->line})" : '').'. Please export again from Tally with format XML (Data Interchange).']);
+            }
+        }
+        libxml_clear_errors();
+        if (! $xml->xpath('//TALLYMESSAGE')) {
+            logger()->warning('Tally import: no TALLYMESSAGE', ['root' => $xml->getName(), 'head' => mb_substr($raw, 0, 200)]);
+            throw ValidationException::withMessages(['file' => 'This XML has no Tally data in it. It looks like a printed report, not a data export. In Tally go to the Day Book (or List of Accounts), press Alt+E (Export), and choose format "XML (Data Interchange)".']);
         }
 
         return $xml;
+    }
+
+    /** A .zip with the XML inside is opened; other file kinds get a clear message. */
+    private function unwrap(string $raw): string
+    {
+        if (str_starts_with($raw, "PK\x03\x04") && class_exists(\ZipArchive::class)) {
+            $tmp = tempnam(sys_get_temp_dir(), 'tz');
+            file_put_contents($tmp, $raw);
+            $zip = new \ZipArchive;
+            if ($zip->open($tmp) === true) {
+                for ($i = 0; $i < $zip->numFiles; $i++) {
+                    $name = $zip->getNameIndex($i);
+                    if (preg_match('/\.xml$/i', $name)) {
+                        $out = $zip->getFromIndex($i);
+                        $zip->close();
+                        @unlink($tmp);
+
+                        return (string) $out;
+                    }
+                }
+                $zip->close();
+            }
+            @unlink($tmp);
+        }
+
+        return $raw;
+    }
+
+    private function notXmlMessage(string $raw): string
+    {
+        $kind = match (true) {
+            str_starts_with($raw, '%PDF') => 'a PDF',
+            str_starts_with($raw, 'PK') => 'an Excel or zip file',
+            str_starts_with($raw, "\xD0\xCF\x11\xE0") => 'an old Excel (.xls) file',
+            str_starts_with(ltrim($raw), '{') || str_starts_with(ltrim($raw), '[') => 'a JSON file',
+            default => 'not an XML file',
+        };
+
+        return "This file is {$kind}. In Tally press Alt+E (Export) and choose format \"XML (Data Interchange)\", then upload that .xml file.";
     }
 
     private function loadExisting(): void
