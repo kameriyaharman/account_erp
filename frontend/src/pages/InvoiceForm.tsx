@@ -109,6 +109,12 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const toPin = ((shipOn && ship.pincode) || (party as any)?.pincode || '').replace(/\D/g, '')
   const dist = useQuery({ queryKey: ['distance', fromPin, toPin], queryFn: () => api<{ km: number | null; message: string }>('/distance', { query: { from: fromPin, to: toPin } }),
     enabled: edocOn && fromPin.length === 6 && toPin.length === 6, staleTime: Infinity })
+  const km = dist.data?.km
+  useEffect(() => { if (km) setEdoc((e) => (e.distance_km ? e : { ...e, distance_km: String(km) })) }, [km])
+  const distHint = km ? `Filled from PIN ${fromPin} to ${toPin} (about ${km} km by road). Change it if your route differs.`
+    : fromPin.length !== 6 ? 'Add your business PIN code in Settings and the km fills by itself.'
+      : toPin.length !== 6 ? "Add the customer's PIN code (or ship-to PIN) and the km fills by itself."
+        : 'Leave empty: the e-way bill portal fills the exact PIN-to-PIN km.'
   // a customer with a saved ship-to address: use it on new bills
   useEffect(() => {
     if (id || fromId || !party) return
@@ -180,7 +186,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     try {
       const v = id ? await put(`/vouchers/${id}`, body) : await post('/vouchers', body)
       qc.invalidateQueries()
-      if (andNew) { setLines([blank()]); setCharges([]); setPartyId(null); setRefNo(''); setNarration(''); setNumber(''); setShipOn(false); setShip(noShip); setEdoc(noEDoc); setEdocOn(false); setMeta({}) } else navigate(`${cfg.base}/${v.id}`)
+      if (andNew) { setLines([blank()]); setCharges([]); setPartyId(null); setRefNo(''); setNarration(''); setNumber(''); setShipOn(false); setShip(noShip); setEdoc(noEDoc); setEdocOn(false); setMeta({}) } else navigate(`${cfg.base}/${v.id}${!id && type === 'sales' ? '?sent=1' : ''}`)
     } catch (e) {
       setError(e as ApiError)
     } finally {
@@ -336,10 +342,10 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             <Field label="Vehicle no."><Input value={edoc.vehicle_no} onChange={(e) => setEdoc({ ...edoc, vehicle_no: e.target.value.toUpperCase() })} className="font-mono" placeholder="MH12AB1234" /></Field>
             <Field label="Transporter"><Input value={edoc.transporter} onChange={(e) => setEdoc({ ...edoc, transporter: e.target.value })} /></Field>
             <Field label="Transporter ID (GSTIN)"><Input value={edoc.transporter_id} onChange={(e) => setEdoc({ ...edoc, transporter_id: e.target.value.toUpperCase() })} className="font-mono" maxLength={15} /></Field>
-            <Field label="Distance (km)" hint={dist.data?.km ? `About ${dist.data.km} km by road from PIN ${fromPin} to ${toPin}. Leave empty and the e-way bill portal fills the exact km.` : 'Leave empty: the e-way bill portal fills the exact PIN-to-PIN km.'}>
+            <Field label="Distance (km)" hint={distHint}>
               <div className="flex gap-2">
                 <Input value={edoc.distance_km} onChange={(e) => setEdoc({ ...edoc, distance_km: e.target.value.replace(/\D/g, '').slice(0, 4) })} inputMode="numeric" placeholder="Auto" />
-                {dist.data?.km && <Button type="button" variant="secondary" onClick={() => setEdoc({ ...edoc, distance_km: String(dist.data.km) })}>Use {dist.data.km}</Button>}
+                {km && edoc.distance_km !== String(km) && <Button type="button" variant="secondary" onClick={() => setEdoc({ ...edoc, distance_km: String(km) })}>Use {km}</Button>}
               </div>
             </Field>
             <Field label="IRN (e-invoice)" className="md:col-span-2"><Input value={edoc.irn} onChange={(e) => setEdoc({ ...edoc, irn: e.target.value.trim() })} className="font-mono text-xs" placeholder="64-character IRN" /></Field>

@@ -94,7 +94,7 @@ function TallyStatement({ data, mode }: { data: Layout; mode: Mode }) {
       <div className="flex-1">
         {rows.filter((r) => r.kind !== 'subtotal').map((r, i) => (
           <div key={i} className="px-3 py-1.5 md:px-4 print:px-2 print:py-0.5">
-            <div className={`grid grid-cols-[minmax(0,1fr)_78px_92px] md:grid-cols-[minmax(0,1fr)_110px_120px] gap-2 text-[13.5px] print:text-[11px] ${r.kind === 'line' ? 'font-bold text-slate-900' : 'font-semibold text-slate-900'}`}>
+            <div className={`grid grid-cols-[minmax(0,1fr)_78px_92px] md:grid-cols-[minmax(0,1fr)_92px_104px] gap-2 text-[13.5px] print:text-[11px] ${r.kind === 'line' ? 'font-bold text-slate-900' : 'font-semibold text-slate-900'}`}>
               <span>{r.label}{r.annex && <span className="ml-1.5 text-xs font-normal text-brand-700">(Annexure {r.annex})</span>}</span><span />
               <span className="text-right num">{amt(r.amount)}</span>
             </div>
@@ -102,7 +102,7 @@ function TallyStatement({ data, mode }: { data: Layout; mode: Mode }) {
               const key = `${r.label}/${ch.label}`
               return (
                 <div key={k}>
-                  <div className="grid grid-cols-[minmax(0,1fr)_78px_92px] md:grid-cols-[minmax(0,1fr)_110px_120px] gap-2 text-[13px] text-slate-600 print:text-[10.5px]">
+                  <div className="grid grid-cols-[minmax(0,1fr)_78px_92px] md:grid-cols-[minmax(0,1fr)_92px_104px] gap-2 text-[13px] text-slate-600 print:text-[10.5px]">
                     <span className="truncate pl-3 italic">
                       {ch.ledger_id ? <Link to={`/reports/ledger/${ch.ledger_id}`} className="hover:text-brand-700 hover:underline">{ch.label}</Link>
                         : ch.ledgers ? <button type="button" onClick={() => setOpen((o) => ({ ...o, [key]: !o[key] }))} className="text-left italic hover:text-brand-700">{open[key] ? '▾' : '▸'} {ch.label}</button>
@@ -111,7 +111,7 @@ function TallyStatement({ data, mode }: { data: Layout; mode: Mode }) {
                     <span className="text-right num italic">{amt(ch.amount)}</span><span />
                   </div>
                   {open[key] && ch.ledgers?.map((l, j) => (
-                    <div key={j} className="grid grid-cols-[minmax(0,1fr)_78px_92px] md:grid-cols-[minmax(0,1fr)_110px_120px] gap-2 text-[12.5px] text-slate-500">
+                    <div key={j} className="grid grid-cols-[minmax(0,1fr)_78px_92px] md:grid-cols-[minmax(0,1fr)_92px_104px] gap-2 text-[12.5px] text-slate-500">
                       <Link to={`/reports/ledger/${l.ledger_id}`} className="truncate pl-8 hover:text-brand-700 hover:underline">{l.label}</Link><span className="text-right num">{amt(l.amount)}</span><span />
                     </div>
                   ))}
@@ -140,8 +140,8 @@ function TallyStatement({ data, mode }: { data: Layout; mode: Mode }) {
             <div key={k} className="flex flex-col">
               {i === 0 && <div className="grid grid-cols-[minmax(0,1fr)_230px] gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 md:px-4 print:px-2"><span>{title as string}</span><span className="text-right">{date(data.from) === date(data.to) ? `as at ${date(data.to)}` : data.title === 'Balance Sheet' ? `as at ${date(data.to)}` : `${date(data.from)} to ${date(data.to)}`}</span></div>}
               <div className="flex-1"><Side rows={rows as ReturnType<typeof prepared>} /></div>
-              {sub(rows as SRow[]) != null && <div className="mx-3 mb-2 grid grid-cols-[minmax(0,1fr)_92px] md:grid-cols-[minmax(0,1fr)_120px] border-t border-slate-300 pt-1 text-[13.5px] font-semibold md:mx-4"><span /><span className="text-right num">{amt(sub(rows as SRow[]))}</span></div>}
-              {i === sections.length - 1 && <div className="grid grid-cols-[minmax(0,1fr)_92px] md:grid-cols-[minmax(0,1fr)_120px] gap-2 border-t-2 border-slate-800 bg-slate-50 px-3 py-2.5 font-bold text-slate-900 md:px-4 print:px-2"><span>Total</span><span className="text-right num">{amt(data.total)}</span></div>}
+              {sub(rows as SRow[]) != null && <div className="mx-3 mb-2 grid grid-cols-[minmax(0,1fr)_92px] md:grid-cols-[minmax(0,1fr)_104px] border-t border-slate-300 pt-1 text-[13.5px] font-semibold md:mx-4"><span /><span className="text-right num">{amt(sub(rows as SRow[]))}</span></div>}
+              {i === sections.length - 1 && <div className="grid grid-cols-[minmax(0,1fr)_92px] md:grid-cols-[minmax(0,1fr)_104px] gap-2 border-t-2 border-slate-800 bg-slate-50 px-3 py-2.5 font-bold text-slate-900 md:px-4 print:px-2"><span>Total</span><span className="text-right num">{amt(data.total)}</span></div>}
             </div>
           ))}
         </div>

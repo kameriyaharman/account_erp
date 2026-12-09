@@ -154,6 +154,8 @@ export function VoucherView({ base }: { base: string }) {
   const pickScale = (x: number) => { setScale(x); localStorage.setItem('inv-scale', String(x)) }
   const [reason, setReason] = useState('')
   const [copied, setCopied] = useState(false)
+  const [params] = useSearchParams()
+  const justSaved = params.get('sent') === '1'
   if (isLoading || !v) return <Spinner />
   const isDoc = DOC_TYPES.includes(v.type)
   const isInvoice = isDoc || ['sales', 'purchase', 'credit_note', 'debit_note'].includes(v.type)
@@ -204,6 +206,12 @@ export function VoucherView({ base }: { base: string }) {
             ? <span>Done: made into {VOUCHER_LABEL[v.meta.converted_to.type].toLowerCase()} <Link className="font-semibold underline" to={`/${voucherPath(v.meta.converted_to.type)}/${v.meta.converted_to.id}`}>{v.meta.converted_to.number}</Link>. You can still make another.</span>
             : <span className="font-medium">Turn this into:</span>}
           {converts.map((t) => <Button key={t} variant={t === 'sales' || t === 'purchase' ? 'primary' : 'secondary'} onClick={() => navigate(`/${voucherPath(t)}/new?from=${v.id}`)}>{VOUCHER_LABEL[t]} <ArrowRight className="size-4" /></Button>)}
+        </div>
+      )}
+      {justSaved && v.type === 'sales' && v.status !== 'cancelled' && (
+        <div className="mx-auto mb-4 flex max-w-[860px] flex-wrap items-center gap-3 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-900 ring-1 ring-emerald-100 no-print">
+          <span className="flex-1">Saved. Send this invoice to {v.party?.name ?? v.party_name ?? 'the customer'} on WhatsApp{v.party?.phone ? ` (${v.party.phone})` : ''}?</span>
+          <Button onClick={share}><Share2 className="size-4" /> Send on WhatsApp</Button>
         </div>
       )}
       {v.meta?.source && <p className="mx-auto mb-3 max-w-[860px] text-sm text-slate-500 no-print">Made from {VOUCHER_LABEL[v.meta.source.type].toLowerCase()} <Link className="text-brand-700 underline" to={`/${voucherPath(v.meta.source.type)}/${v.meta.source.id}`}>{v.meta.source.number}</Link></p>}
