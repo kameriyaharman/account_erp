@@ -265,20 +265,22 @@ export function LedgerReport() {
   const { id } = useParams()
   const { from, to, bar } = usePeriod()
   const { data } = useQuery({ queryKey: ['ledger-report', id, from, to], queryFn: () => api(`/reports/ledger/${id}`, { query: { from, to } }) })
+  const inout = !!data && ['bank', 'cash'].includes(data.ledger.type)
   const csv = () => exportCsv(`ledger-${data.ledger.name}`, [['Date', 'Type', 'Number', 'Particulars', 'Debit', 'Credit', 'Balance'], ...data.rows.map((r: any) => [r.date, VOUCHER_LABEL[r.type], r.number, r.particulars, r.debit, r.credit, r.balance])])
   return (
     <div>
       <PageHeader title={data?.ledger.name ?? 'Account statement'} subtitle={data ? `${date(from)} to ${date(to)}` : ''} back="/reports" actions={data && <>{data.share_path && <ShareLedger path={data.share_path} name={data.ledger.name} phone={data.ledger.phone} />}<Actions onCsv={csv} /></>} />
       {bar}
+      {data && ['bank', 'cash'].includes(data.ledger.type) && <p className="mb-3 rounded-xl bg-sky-50 px-4 py-2.5 text-sm text-sky-900 ring-1 ring-sky-100">In your books (and in Tally), money coming into this {data.ledger.type === 'bank' ? 'bank' : 'cash'} account is <b>Debit</b> and money going out is <b>Credit</b>. {data.ledger.type === 'bank' ? 'The bank\'s own passbook shows it the other way round, because it is written from the bank\'s side.' : ''}</p>}
       {!data ? <Spinner /> : (
         <>
           <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
             <Card className="p-3"><p className="text-xs text-slate-500">Opening</p><p className="font-semibold num">{drcr(data.opening)}</p></Card>
-            <Card className="p-3"><p className="text-xs text-slate-500">Debit</p><p className="font-semibold num">{money(data.total_debit)}</p></Card>
-            <Card className="p-3"><p className="text-xs text-slate-500">Credit</p><p className="font-semibold num">{money(data.total_credit)}</p></Card>
+            <Card className="p-3"><p className="text-xs text-slate-500">Debit{inout ? ' (money in)' : ''}</p><p className="font-semibold num">{money(data.total_debit)}</p></Card>
+            <Card className="p-3"><p className="text-xs text-slate-500">Credit{inout ? ' (money out)' : ''}</p><p className="font-semibold num">{money(data.total_credit)}</p></Card>
             <Card className="p-3"><p className="text-xs text-slate-500">Closing</p><p className="font-semibold num">{drcr(data.closing)}</p></Card>
           </div>
-          <Table head={<tr><th className="px-4 py-2">Date</th><th>Particulars</th><th>Entry</th><th className="text-right">Debit</th><th className="text-right">Credit</th><th className="px-4 text-right">Balance</th></tr>}>
+          <Table head={<tr><th className="px-4 py-2">Date</th><th>Particulars</th><th>Entry</th><th className="text-right">Debit{inout ? ' (in)' : ''}</th><th className="text-right">Credit{inout ? ' (out)' : ''}</th><th className="px-4 text-right">Balance</th></tr>}>
             {data.rows.map((r: any, i: number) => (
               <tr key={i} className="border-b border-slate-50 hover:bg-slate-50">
                 <td className="px-4 py-2">{date(r.date)}</td><td>{r.particulars}</td>
