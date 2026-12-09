@@ -18,7 +18,7 @@ Route::prefix('v1')->group(function () {
     });
 
     Route::get('states', [LookupController::class, 'states']);
-    Route::get('gstin/{gstin}', [LookupController::class, 'gstin']);
+    Route::get('gstin/{gstin}', [LookupController::class, 'gstin'])->middleware('throttle:30,1');
 
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('auth/me', [AuthController::class, 'me']);

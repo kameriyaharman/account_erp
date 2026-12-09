@@ -1,7 +1,7 @@
-export function Wordmark({ className = '' }: { className?: string }) {
+export function Wordmark({ className = '', dark = false }: { className?: string; dark?: boolean }) {
   return (
-    <span className={`font-extrabold tracking-tight ${className}`}>
-      <span className="text-navy">Clear</span><span className="text-brand-700">Tally</span>
+    <span className={`font-display font-extrabold tracking-tight ${className}`}>
+      <span className={dark ? 'text-white' : 'text-navy'}>Clear</span><span className={dark ? 'text-mint' : 'text-brand-700'}>Tally</span>
     </span>
   )
 }

@@ -35,4 +35,14 @@ return [
         ],
     ],
 
+    // GSTIN name/address lookup. Without a provider only state + PAN are filled.
+    'gstin' => [
+        'provider' => env('GSTIN_PROVIDER'), // cashfree
+        'cashfree' => [
+            'id' => env('CASHFREE_CLIENT_ID'),
+            'secret' => env('CASHFREE_CLIENT_SECRET'),
+            'env' => env('CASHFREE_ENV', 'sandbox'), // sandbox or production
+        ],
+    ],
+
 ];

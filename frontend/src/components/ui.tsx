@@ -1,6 +1,6 @@
 import { forwardRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
 import { Link } from 'react-router-dom'
-import { Loader2 } from 'lucide-react'
+import { Loader2, Search } from 'lucide-react'
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
 
@@ -11,12 +11,12 @@ export function Button({ variant = 'primary', loading, size = 'md', className, c
       {...rest}
       disabled={disabled || loading}
       className={cx(
-        'inline-flex items-center justify-center gap-2 rounded-xl font-medium transition active:scale-[.98] disabled:opacity-50',
-        size === 'lg' ? 'h-12 px-5 text-base' : 'h-10 px-4 text-sm',
-        variant === 'primary' && 'bg-brand-700 text-white hover:bg-brand-800 shadow-sm',
-        variant === 'secondary' && 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50',
+        'inline-flex select-none items-center justify-center gap-2 rounded-xl font-semibold transition-all duration-150 active:scale-[.98] disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-100',
+        size === 'lg' ? 'h-12 px-6 text-[15px]' : 'h-10 px-4 text-sm',
+        variant === 'primary' && 'bg-gradient-to-b from-brand-600 to-brand-700 text-white shadow-[0_1px_0_rgb(255_255_255/.15)_inset,0_4px_12px_-2px_rgb(18_122_110/.45)] hover:from-brand-700 hover:to-brand-800',
+        variant === 'secondary' && 'bg-white text-slate-700 ring-1 ring-slate-200 shadow-sm hover:bg-slate-50 hover:ring-slate-300',
         variant === 'ghost' && 'text-slate-600 hover:bg-slate-100',
-        variant === 'danger' && 'bg-white text-red-600 border border-red-200 hover:bg-red-50',
+        variant === 'danger' && 'bg-white text-red-600 ring-1 ring-red-200 hover:bg-red-50',
         className,
       )}
     >
@@ -29,14 +29,14 @@ export function Button({ variant = 'primary', loading, size = 'md', className, c
 export function Field({ label, hint, error, children, className }: { label: string; hint?: string; error?: string; children: ReactNode; className?: string }) {
   return (
     <label className={cx('block', className)}>
-      <span className="mb-1 block text-sm font-medium text-slate-700">{label}</span>
+      <span className="mb-1.5 block text-[13px] font-semibold text-slate-700">{label}</span>
       {children}
       {error ? <span className="mt-1 block text-xs text-red-600">{error}</span> : hint && <span className="mt-1 block text-xs text-slate-500">{hint}</span>}
     </label>
   )
 }
 
-const inputCls = 'w-full h-11 md:h-10 rounded-xl border border-slate-200 bg-white px-3 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-100 placeholder:text-slate-400'
+const inputCls = 'w-full h-11 md:h-10 rounded-xl border border-slate-200 bg-white px-3.5 text-slate-800 shadow-[0_1px_2px_rgb(15_23_42/.04)] outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-brand-500 focus:ring-4 focus:ring-brand-100'
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...rest }, ref) {
   return <input ref={ref} {...rest} className={cx(inputCls, className)} />
@@ -47,16 +47,16 @@ export function Select({ className, children, ...rest }: SelectHTMLAttributes<HT
 }
 
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cx('rounded-2xl border border-slate-200 bg-white shadow-sm', className)}>{children}</div>
+  return <div className={cx('rounded-2xl border border-slate-200/70 bg-white shadow-card', className)}>{children}</div>
 }
 
 export function PageHeader({ title, subtitle, actions, back }: { title: string; subtitle?: string; actions?: ReactNode; back?: string }) {
   return (
-    <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
       <div>
-        {back && <Link to={back} className="text-sm text-brand-700 hover:underline no-print">← Back</Link>}
-        <h1 className="text-xl font-semibold text-slate-900 md:text-2xl">{title}</h1>
-        {subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}
+        {back && <Link to={back} className="mb-1 inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-brand-700 no-print">← Back</Link>}
+        <h1 className="text-[22px] font-bold text-slate-900 md:text-[26px]">{title}</h1>
+        {subtitle && <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap gap-2 no-print">{actions}</div>}
     </div>
@@ -64,15 +64,15 @@ export function PageHeader({ title, subtitle, actions, back }: { title: string; 
 }
 
 export function Badge({ children, tone = 'slate' }: { children: ReactNode; tone?: 'slate' | 'green' | 'red' | 'amber' | 'blue' }) {
-  const tones = { slate: 'bg-slate-100 text-slate-700', green: 'bg-emerald-50 text-emerald-700', red: 'bg-red-50 text-red-700', amber: 'bg-amber-50 text-amber-700', blue: 'bg-sky-50 text-sky-700' }
-  return <span className={cx('inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium', tones[tone])}>{children}</span>
+  const tones = { slate: 'bg-slate-100 text-slate-700 ring-slate-200', green: 'bg-emerald-50 text-emerald-700 ring-emerald-200', red: 'bg-red-50 text-red-700 ring-red-200', amber: 'bg-amber-50 text-amber-800 ring-amber-200', blue: 'bg-sky-50 text-sky-700 ring-sky-200' }
+  return <span className={cx('inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset', tones[tone])}>{children}</span>
 }
 
 export function Empty({ icon, title, text, action }: { icon?: ReactNode; title: string; text?: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center px-6 py-14 text-center">
-      {icon && <div className="mb-3 rounded-2xl bg-brand-50 p-4 text-brand-700">{icon}</div>}
-      <p className="font-medium text-slate-800">{title}</p>
+      {icon && <div className="mb-4 rounded-2xl bg-gradient-to-br from-brand-50 to-brand-100 p-4 text-brand-700 ring-1 ring-brand-100">{icon}</div>}
+      <p className="font-display text-base font-semibold text-slate-800">{title}</p>
       {text && <p className="mt-1 max-w-sm text-sm text-slate-500">{text}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
@@ -88,11 +88,14 @@ export function ErrorBox({ error }: { error: unknown }) {
   return <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{(error as Error).message}</div>
 }
 
-export function Stat({ label, value, tone, sub, to }: { label: string; value: string; tone?: string; sub?: string; to?: string }) {
+export function Stat({ label, value, tone, sub, to, icon, accent = 'bg-brand-50 text-brand-700' }: { label: string; value: string; tone?: string; sub?: string; to?: string; icon?: ReactNode; accent?: string }) {
   const body = (
-    <Card className="p-4 h-full hover:border-brand-200 transition">
-      <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
-      <p className={cx('mt-1 text-xl font-semibold num md:text-2xl', tone)}>{value}</p>
+    <Card className="group h-full p-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lift md:p-5">
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-[13px] font-medium text-slate-500">{label}</p>
+        {icon && <span className={cx('rounded-xl p-2 [&>svg]:size-4', accent)}>{icon}</span>}
+      </div>
+      <p className={cx('mt-2 font-display text-[22px] font-bold tracking-tight text-slate-900 num md:text-[26px]', tone)}>{value}</p>
       {sub && <p className="mt-0.5 text-xs text-slate-500">{sub}</p>}
     </Card>
   )
@@ -102,8 +105,8 @@ export function Stat({ label, value, tone, sub, to }: { label: string; value: st
 export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
   if (!open) return null
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 md:items-center" onClick={onClose}>
-      <div className="max-h-[92vh] w-full overflow-y-auto rounded-t-3xl bg-white p-5 md:max-w-lg md:rounded-3xl" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-sm md:items-center" onClick={onClose}>
+      <div className="animate-rise max-h-[92vh] w-full overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl md:max-w-lg md:rounded-3xl md:p-6" onClick={(e) => e.stopPropagation()}>
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold">{title}</h2>
           <button onClick={onClose} className="rounded-lg px-2 text-2xl leading-none text-slate-400 hover:bg-slate-100" aria-label="Close">×</button>
@@ -115,3 +118,12 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
 }
 
 export { cx }
+
+export function SearchInput({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <div className={cx('relative', className)}>
+      <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+      <Input {...rest} className="pl-10" />
+    </div>
+  )
+}

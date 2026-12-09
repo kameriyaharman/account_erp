@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Ledger;
 use App\Models\Voucher;
 use App\Services\VoucherService;
+use App\Support\AmountInWords;
 use App\Support\CurrentCompany;
 use App\Support\IndianStates;
 use Illuminate\Http\Request;
@@ -34,7 +36,38 @@ class VoucherController extends Controller
     {
         $this->ensureCan($request, 'vouchers.view');
 
-        return $voucher->load('items', 'entries.ledger:id,name', 'party', 'creator:id,name');
+        $voucher->load('items', 'entries.ledger:id,name', 'party', 'creator:id,name');
+
+        return [...$voucher->toArray(), 'print' => $this->printData($voucher)];
+    }
+
+    /** Extra details for the printed invoice: amount in words, bank details, terms, HSN-wise tax summary. */
+    private function printData(Voucher $voucher): array
+    {
+        $company = app(CurrentCompany::class)->require();
+        $settings = $company->settings ?? [];
+        $bank = Ledger::where('type', 'bank')
+            ->when($settings['invoice_bank_ledger_id'] ?? null, fn ($q, $id) => $q->where('id', $id), fn ($q) => $q->whereNotNull('bank_account_no'))
+            ->first();
+
+        $hsn = $voucher->items->groupBy(fn ($i) => ($i->hsn_sac ?: '-').'|'.(float) $i->gst_rate)->map(fn ($rows) => [
+            'hsn_sac' => $rows->first()->hsn_sac,
+            'gst_rate' => (float) $rows->first()->gst_rate,
+            'taxable' => round($rows->sum('taxable_value'), 2),
+            'cgst' => round($rows->sum('cgst'), 2),
+            'sgst' => round($rows->sum('sgst'), 2),
+            'igst' => round($rows->sum('igst'), 2),
+        ])->values();
+
+        return [
+            'amount_in_words' => AmountInWords::rupees((float) $voucher->total),
+            'place_of_supply' => $voucher->place_of_supply ? $voucher->place_of_supply.'-'.IndianStates::name($voucher->place_of_supply) : null,
+            'bank' => $bank ? ['name' => $bank->name, 'account_no' => $bank->bank_account_no, 'ifsc' => $bank->bank_ifsc] : null,
+            'terms' => $settings['invoice_terms'] ?? "Goods once sold will not be taken back.\nInterest @18% p.a. will be charged if payment is delayed beyond the due date.\nSubject to local jurisdiction.",
+            'note' => $settings['invoice_note'] ?? 'Thank you for your business!',
+            'upi' => $settings['upi_id'] ?? null,
+            'hsn_summary' => $hsn,
+        ];
     }
 
     public function store(Request $request)

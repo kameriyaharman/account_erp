@@ -5,7 +5,7 @@ import { Package, Plus } from 'lucide-react'
 import { ApiError, api, post, put } from '../lib/api'
 import { useItems, useUnits, type Item } from '../lib/hooks'
 import { money } from '../lib/format'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Input, PageHeader, Select, Spinner } from '../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Input, SearchInput, PageHeader, Select, Spinner } from '../components/ui'
 
 export function ItemList() {
   const [search, setSearch] = useState('')
@@ -15,7 +15,7 @@ export function ItemList() {
   return (
     <div>
       <PageHeader title="Items & stock" actions={<><Link to="/reports/stock"><Button variant="secondary">Stock report</Button></Link><Link to="/items/new"><Button><Plus className="size-4" /> Add item</Button></Link></>} />
-      <Input placeholder="Search by name, code, HSN or barcode" value={search} onChange={(e) => setSearch(e.target.value)} className="mb-4" />
+      <SearchInput placeholder="Search by name, code, HSN or barcode" value={search} onChange={(e) => setSearch(e.target.value)} className="mb-4" />
       <Card>
         {isLoading ? <Spinner /> : data.length === 0 ? (
           <Empty icon={<Package className="size-6" />} title="No items yet" text="Add the products or services you sell. Price, HSN and GST fill in automatically on invoices." action={<Link to="/items/new"><Button>Add first item</Button></Link>} />

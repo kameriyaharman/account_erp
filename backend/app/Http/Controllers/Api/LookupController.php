@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Support\CurrentCompany;
-use App\Support\Gstin;
+use App\Services\GstinLookupService;
 use App\Support\IndianStates;
 use Illuminate\Http\Request;
 
@@ -16,10 +16,10 @@ class LookupController extends Controller
         return collect(IndianStates::STATES)->map(fn ($name, $code) => ['code' => (string) $code, 'name' => $name])->values();
     }
 
-    /** Offline GSTIN check: validity, state and PAN. Name/address lookup needs a GSP provider (phase 4). */
-    public function gstin(string $gstin)
+    /** GSTIN check: validity, state and PAN always; legal name and address when a provider is configured. */
+    public function gstin(string $gstin, GstinLookupService $lookup)
     {
-        return Gstin::describe($gstin);
+        return $lookup->lookup($gstin);
     }
 
     public function audit(Request $request, CurrentCompany $current)

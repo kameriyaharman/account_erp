@@ -6,8 +6,9 @@ import { ApiError, api, post, put } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useLedgers } from '../lib/hooks'
 import { date, money, rupees, today, VOUCHER_LABEL } from '../lib/format'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Input, PageHeader, Select, Spinner } from '../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Input, SearchInput, PageHeader, Select, Spinner } from '../components/ui'
 import { Picker } from '../components/Picker'
+import { InvoiceDocument, VoucherDocument } from '../components/InvoicePrint'
 
 /** List page shared by sales, purchases, returns and money entries. */
 export function VoucherList({ types, title, base, newLabel }: { types: string; title: string; base: string; newLabel: string }) {
@@ -18,22 +19,22 @@ export function VoucherList({ types, title, base, newLabel }: { types: string; t
   return (
     <div>
       <PageHeader title={title} actions={<Link to={newTo}><Button><Plus className="size-4" /> {newLabel}</Button></Link>} />
-      <Input placeholder="Search by number, party or reference" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }} className="mb-4" />
+      <SearchInput placeholder="Search by number, party or reference" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }} className="mb-4" />
       <Card>
         {isLoading ? <Spinner /> : data.data.length === 0 ? (
           <Empty icon={<FileText className="size-6" />} title="Nothing here yet" action={<Link to={newTo}><Button>{newLabel}</Button></Link>} />
         ) : (
           <>
-            <table className="hidden w-full text-sm md:table">
-              <thead className="border-b border-slate-100 text-left text-xs uppercase text-slate-500"><tr><th className="px-4 py-2">Date</th><th>Number</th><th>Party</th><th>Type</th><th className="px-4 text-right">Amount ₹</th></tr></thead>
+            <table className="hidden w-full text-sm md:table [&_td]:py-3">
+              <thead className="bg-slate-50/80 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500 [&_th]:py-3"><tr><th className="px-4 py-2">Date</th><th>Number</th><th>Party</th><th>Type</th><th className="px-4 text-right">Amount ₹</th></tr></thead>
               <tbody>
                 {data.data.map((v: any) => (
-                  <tr key={v.id} className="border-b border-slate-50 hover:bg-slate-50">
+                  <tr key={v.id} className="border-t border-slate-100 transition-colors hover:bg-slate-50/70">
                     <td className="px-4 py-2.5">{date(v.date)}</td>
                     <td><Link to={`${base}/${v.id}`} className="font-medium text-brand-700">{v.number}</Link></td>
                     <td>{v.party?.name ?? v.party_name ?? '—'}</td>
                     <td>{VOUCHER_LABEL[v.type]} {v.status === 'cancelled' && <Badge tone="red">Cancelled</Badge>}</td>
-                    <td className="px-4 text-right num">{money(v.total)}</td>
+                    <td className="px-4 text-right font-semibold text-slate-900 num">{money(v.total)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -84,80 +85,20 @@ export function VoucherView({ base }: { base: string }) {
 
   return (
     <div>
-      <PageHeader title={`${VOUCHER_LABEL[v.type]} ${v.number}`} back={base}
+      <div className="no-print"><PageHeader title={`${VOUCHER_LABEL[v.type]} ${v.number}`} back={base}
         actions={<>
           <Button variant="secondary" onClick={() => window.print()}><Printer className="size-4" /> Print / PDF</Button>
           <Button variant="secondary" onClick={share}><Share2 className="size-4" /> WhatsApp</Button>
           {v.status !== 'cancelled' && <Button variant="secondary" onClick={() => navigate(editTo)}><Pencil className="size-4" /> Edit</Button>}
           {v.status !== 'cancelled' && <Button variant="danger" onClick={cancel}><XCircle className="size-4" /> Cancel</Button>}
-        </>} />
+        </>} /></div>
       <ErrorBox error={error} />
-      {v.status === 'cancelled' && <div className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">This entry is cancelled{v.meta?.cancel_reason ? `: ${v.meta.cancel_reason}` : ''}. It does not affect your books.</div>}
+      {v.status === 'cancelled' && <div className="mb-4 no-print rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">This entry is cancelled{v.meta?.cancel_reason ? `: ${v.meta.cancel_reason}` : ''}. It does not affect your books.</div>}
 
-      <Card className="print-area p-5 md:p-8">
-        <div className="flex flex-wrap justify-between gap-4 border-b border-slate-100 pb-4">
-          <div>
-            <p className="text-lg font-bold">{company?.name}</p>
-            <p className="text-sm text-slate-500">{[company?.address, company?.city, company?.state_name].filter(Boolean).join(', ')}</p>
-            {company?.gstin && <p className="text-sm">GSTIN: <b>{company.gstin}</b></p>}
-          </div>
-          <div className="text-right">
-            <p className="text-sm uppercase tracking-wide text-slate-500">{v.type === 'sales' && company?.gstin ? 'Tax invoice' : VOUCHER_LABEL[v.type]}</p>
-            <p className="text-lg font-semibold">{v.number}</p>
-            <p className="text-sm">Date: {date(v.date)}</p>
-            {v.due_date && <p className="text-sm text-slate-500">Due: {date(v.due_date)}</p>}
-          </div>
-        </div>
-
-        {v.party && (
-          <div className="border-b border-slate-100 py-4 text-sm">
-            <p className="text-xs uppercase text-slate-500">{['sales', 'credit_note', 'receipt'].includes(v.type) ? 'Bill to' : 'Party'}</p>
-            <p className="font-semibold">{v.party.name}</p>
-            <p className="text-slate-500">{[v.party.address, v.party.city, v.party.state_name].filter(Boolean).join(', ')}</p>
-            {v.party.gstin && <p>GSTIN: {v.party.gstin}</p>}
-            {v.reference_no && <p>Ref: {v.reference_no} {v.reference_date && `dt. ${date(v.reference_date)}`}</p>}
-          </div>
-        )}
-
-        {isInvoice ? (
-          <>
-            <div className="overflow-x-auto">
-              <table className="mt-4 w-full min-w-[560px] text-sm">
-                <thead className="border-b border-slate-200 text-left text-xs uppercase text-slate-500">
-                  <tr><th className="py-2">#</th><th>Item</th><th>HSN</th><th className="text-right">Qty</th><th className="text-right">Rate</th><th className="text-right">Taxable</th><th className="text-right">GST</th><th className="text-right">Amount</th></tr>
-                </thead>
-                <tbody>
-                  {v.items.map((i: any, n: number) => (
-                    <tr key={i.id} className="border-b border-slate-50">
-                      <td className="py-2">{n + 1}</td><td>{i.description}</td><td>{i.hsn_sac}</td>
-                      <td className="text-right num">{Number(i.qty)} {i.unit}</td><td className="text-right num">{money(i.rate)}</td>
-                      <td className="text-right num">{money(i.taxable_value)}</td><td className="text-right num">{Number(i.gst_rate)}%</td><td className="text-right num">{money(i.total)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="ml-auto mt-4 max-w-xs space-y-1 text-sm">
-              <Line label="Taxable value" v={v.taxable_amount} />
-              {Number(v.cgst) > 0 && <Line label="CGST" v={v.cgst} />}
-              {Number(v.sgst) > 0 && <Line label="SGST" v={v.sgst} />}
-              {Number(v.igst) > 0 && <Line label="IGST" v={v.igst} />}
-              {Number(v.cess) > 0 && <Line label="Cess" v={v.cess} />}
-              {Number(v.round_off) !== 0 && <Line label="Round off" v={v.round_off} />}
-              <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-semibold"><span>Total</span><span className="num">{rupees(v.total)}</span></div>
-            </div>
-          </>
-        ) : (
-          <table className="mt-4 w-full text-sm">
-            <thead className="border-b border-slate-200 text-left text-xs uppercase text-slate-500"><tr><th className="py-2">Account</th><th className="text-right">Debit ₹</th><th className="text-right">Credit ₹</th></tr></thead>
-            <tbody>{v.entries.map((e: any) => <tr key={e.id} className="border-b border-slate-50"><td className="py-2">{e.ledger.name}</td><td className="text-right num">{Number(e.debit) ? money(e.debit) : ''}</td><td className="text-right num">{Number(e.credit) ? money(e.credit) : ''}</td></tr>)}</tbody>
-          </table>
-        )}
-        {v.narration && <p className="mt-4 text-sm text-slate-600">Note: {v.narration}</p>}
-      </Card>
+      {isInvoice ? <InvoiceDocument v={v} company={company} /> : <VoucherDocument v={v} company={company} />}
 
       {isInvoice && (
-        <details className="mt-4 no-print">
+        <details className="mx-auto mt-4 max-w-[860px] no-print">
           <summary className="cursor-pointer text-sm text-slate-500">See accounting entries</summary>
           <Card className="mt-2 p-4 text-sm">
             {v.entries.map((e: any) => <div key={e.id} className="flex justify-between py-0.5"><span>{e.ledger.name}</span><span className="num">{Number(e.debit) ? `${money(e.debit)} Dr` : `${money(e.credit)} Cr`}</span></div>)}
@@ -167,7 +108,6 @@ export function VoucherView({ base }: { base: string }) {
     </div>
   )
 }
-const Line = ({ label, v }: { label: string; v: string }) => <div className="flex justify-between text-slate-600"><span>{label}</span><span className="num">{money(v)}</span></div>
 
 const MONEY_TYPES: Record<string, { title: string; from: string; to: string; fromTypes: string; toTypes: string }> = {
   receipt: { title: 'Money received', from: 'Received from', to: 'Received into', fromTypes: 'party,general', toTypes: 'cash,bank' },

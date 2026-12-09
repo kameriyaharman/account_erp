@@ -4,7 +4,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Users } from 'lucide-react'
 import { ApiError, api, post, put } from '../lib/api'
 import { useLedgers, useStates, type Ledger } from '../lib/hooks'
-import { Button, Card, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner } from '../components/ui'
+import { Button, Card, Empty, ErrorBox, Field, Input, SearchInput, Modal, PageHeader, Select, Spinner } from '../components/ui'
+import { GstinField, fillFromGstin, type GstinInfo } from '../components/GstinField'
 
 export function PartyList() {
   const [search, setSearch] = useState('')
@@ -12,17 +13,18 @@ export function PartyList() {
   return (
     <div>
       <PageHeader title="Customers & suppliers" actions={<Link to="/parties/new"><Button><Plus className="size-4" /> Add</Button></Link>} />
-      <Input placeholder="Search by name, GSTIN or phone" value={search} onChange={(e) => setSearch(e.target.value)} className="mb-4" />
+      <SearchInput placeholder="Search by name, GSTIN or phone" value={search} onChange={(e) => setSearch(e.target.value)} className="mb-4" />
       <Card>
         {isLoading ? <Spinner /> : data.length === 0 ? (
           <Empty icon={<Users className="size-6" />} title="No customers or suppliers yet" text="Add them once and pick them in every invoice." action={<Link to="/parties/new"><Button>Add first one</Button></Link>} />
         ) : data.map((p) => (
-          <div key={p.id} className="flex items-center justify-between border-b border-slate-100 px-4 py-3 last:border-0 hover:bg-slate-50">
-            <Link to={`/reports/ledger/${p.id}`} className="flex-1">
-              <p className="font-medium">{p.name}</p>
+          <div key={p.id} className="flex items-center gap-3 border-b border-slate-100 px-4 py-3 transition-colors last:border-0 hover:bg-slate-50/70 md:px-5">
+            <span className={`flex size-10 shrink-0 items-center justify-center rounded-full text-sm font-bold ${p.group?.name === 'Sundry Creditors' ? 'bg-indigo-50 text-indigo-600' : 'bg-brand-50 text-brand-700'}`}>{p.name.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase()}</span>
+            <Link to={`/reports/ledger/${p.id}`} className="min-w-0 flex-1">
+              <p className="truncate font-semibold text-slate-800">{p.name}</p>
               <p className="text-xs text-slate-500">{[p.group?.name, p.gstin, p.phone, p.state_name].filter(Boolean).join(' · ')}</p>
             </Link>
-            <Link to={`/parties/${p.id}/edit`} className="px-2 text-sm text-brand-700">Edit</Link>
+            <Link to={`/parties/${p.id}/edit`} className="rounded-lg px-3 py-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-50">Edit</Link>
           </div>
         ))}
       </Card>
@@ -37,14 +39,7 @@ function usePartyForm(initial: PartyFields) {
   const [f, setF] = useState(initial)
   const { data: states = [] } = useStates()
   const set = (k: keyof PartyFields) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((p) => ({ ...p, [k]: e.target.value }))
-  const onGstin = async (v: string) => {
-    v = v.toUpperCase()
-    setF((p) => ({ ...p, gstin: v }))
-    if (v.length === 15) {
-      const r = await api(`/gstin/${v}`)
-      if (r.valid) setF((p) => ({ ...p, state_code: r.state_code }))
-    }
-  }
+  const onGstin = (r: GstinInfo) => setF((p) => fillFromGstin(p, r, { name: 'name', address: 'address', city: 'city', pincode: 'pincode' }))
   const body = () => ({ ...f, type: 'party', gstin: f.gstin || null, state_code: f.state_code || null, credit_days: f.credit_days || null, opening_balance: f.opening_balance || 0, email: f.email || null })
   return { f, setF, set, onGstin, states, body }
 }
@@ -57,7 +52,7 @@ function PartyFieldsView({ form, error, full = true }: { form: ReturnType<typeof
       <Field label="This is a">
         <Select value={f.party_kind} onChange={set('party_kind')}><option value="customer">Customer (I sell to them)</option><option value="supplier">Supplier (I buy from them)</option></Select>
       </Field>
-      <Field label="GSTIN (optional)" error={error?.field('gstin')}><Input value={f.gstin} onChange={(e) => onGstin(e.target.value)} maxLength={15} /></Field>
+      <GstinField value={f.gstin} error={error?.field('gstin')} onChange={(v) => form.setF((p) => ({ ...p, gstin: v }))} onResult={onGstin} />
       <Field label="State" error={error?.field('state_code')}>
         <Select value={f.state_code} onChange={set('state_code')}><option value="">Select</option>{states.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}</Select>
       </Field>

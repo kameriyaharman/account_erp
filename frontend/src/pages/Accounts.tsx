@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { ApiError, api, post } from '../lib/api'
 import { useLedgers } from '../lib/hooks'
-import { Badge, Button, Card, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner } from '../components/ui'
+import { Badge, Button, Card, ErrorBox, Field, Input, SearchInput, Modal, PageHeader, Select, Spinner } from '../components/ui'
 
 const KINDS = [
   { value: 'bank', label: 'Bank account' },
@@ -24,7 +24,7 @@ export default function Accounts() {
   return (
     <div>
       <PageHeader title="Accounts" subtitle="Your chart of accounts. Common ones are already set up." actions={<Button onClick={() => setOpen(true)}><Plus className="size-4" /> Add account</Button>} />
-      <Input placeholder="Search accounts" value={search} onChange={(e) => setSearch(e.target.value)} className="mb-4" />
+      <SearchInput placeholder="Search accounts" value={search} onChange={(e) => setSearch(e.target.value)} className="mb-4" />
       {isLoading ? <Spinner /> : (
         <div className="grid gap-4 md:grid-cols-2">
           {Object.entries(grouped).sort().map(([group, ledgers]) => (

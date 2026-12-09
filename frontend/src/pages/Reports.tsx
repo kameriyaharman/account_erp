@@ -124,10 +124,10 @@ export function BalanceSheet() {
 function Table({ head, children, foot }: { head: ReactNode; children: ReactNode; foot?: ReactNode }) {
   return (
     <Card className="overflow-x-auto">
-      <table className="w-full min-w-[600px] text-sm">
-        <thead className="border-b border-slate-100 text-left text-xs uppercase text-slate-500">{head}</thead>
+      <table className="w-full min-w-[600px] text-sm [&_tbody_tr]:border-t [&_tbody_tr]:border-slate-100 [&_tbody_tr:hover]:bg-slate-50/70 [&_td]:py-2.5">
+        <thead className="bg-slate-50/80 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500 [&_th]:py-3">{head}</thead>
         <tbody>{children}</tbody>
-        {foot && <tfoot className="border-t border-slate-200 font-semibold">{foot}</tfoot>}
+        {foot && <tfoot className="border-t-2 border-slate-200 bg-slate-50/60 font-bold text-slate-900 [&_td]:py-3">{foot}</tfoot>}
       </table>
     </Card>
   )

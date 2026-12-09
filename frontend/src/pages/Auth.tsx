@@ -1,19 +1,44 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ApiError, api } from '../lib/api'
+import { ApiError } from '../lib/api'
+import { GstinField, fillFromGstin } from '../components/GstinField'
+import { Check } from 'lucide-react'
+import { Wordmark } from '../components/Logo'
 import { useAuth } from '../lib/auth'
 import { useStates } from '../lib/hooks'
 import { Button, Field, Input, Select } from '../components/ui'
 
+const POINTS = [
+  'GST invoices in 30 seconds, share on WhatsApp',
+  'Bank statement PDF se entries apne aap',
+  'Tally import / export, one click',
+  'Works on mobile, laptop and tablet',
+]
+
 function Shell({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-gradient-to-br from-brand-50 via-white to-sky-50 px-4 py-10">
-      <div className="w-full max-w-md">
-        <img src="/logo.png" alt="ClearTally: ERP, smart accounting" className="mx-auto mb-6 h-14 w-auto" />
-        <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xl shadow-brand-900/5 md:p-8">
-          <h1 className="text-xl font-semibold">{title}</h1>
-          <p className="mb-6 text-sm text-slate-500">{sub}</p>
-          {children}
+    <div className="grid min-h-dvh lg:grid-cols-[1.05fr_1fr]">
+      <div className="relative hidden overflow-hidden bg-gradient-to-br from-navy via-[#0f3d6e] to-brand-800 p-12 text-white lg:flex lg:flex-col">
+        <div className="pointer-events-none absolute -right-24 -top-24 size-96 rounded-full bg-mint/20 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-32 -left-16 size-96 rounded-full bg-sky-400/10 blur-3xl" />
+        <div className="relative flex items-center gap-2.5"><img src="/icon.svg" className="size-10 rounded-xl bg-white p-1" alt="" /><Wordmark dark className="text-2xl" /></div>
+        <div className="relative my-auto max-w-md">
+          <h2 className="text-[40px] font-extrabold leading-[1.1]">Accounting so simple, <span className="text-mint">anyone</span> can do it.</h2>
+          <p className="mt-4 text-lg text-white/70">Billing, GST, stock and bank, all in one place for Indian businesses.</p>
+          <ul className="mt-8 space-y-3">
+            {POINTS.map((p) => <li key={p} className="flex items-center gap-3 text-white/90"><span className="flex size-6 items-center justify-center rounded-full bg-mint/20 text-mint"><Check className="size-3.5" strokeWidth={3} /></span>{p}</li>)}
+          </ul>
+        </div>
+        <p className="relative text-sm text-white/50">© ClearTally · Made for Bharat</p>
+      </div>
+      <div className="flex items-center justify-center bg-[#f5f7fb] px-4 py-10">
+        <div className="w-full max-w-md animate-rise">
+          <img src="/logo.png" alt="ClearTally: ERP, smart accounting" className="mx-auto mb-6 h-14 w-auto lg:hidden" />
+          <div className="rounded-3xl border border-slate-200/70 bg-white p-6 shadow-lift md:p-8">
+            <h1 className="text-2xl font-bold text-slate-900">{title}</h1>
+            <p className="mb-6 mt-1 text-sm text-slate-500">{sub}</p>
+            {children}
+          </div>
         </div>
       </div>
     </div>
@@ -59,18 +84,10 @@ export function Signup() {
   const navigate = useNavigate()
   const { data: states = [] } = useStates()
   const [f, setF] = useState({ name: '', email: '', phone: '', password: '', business_name: '', gstin: '', state_code: '' })
-  const [gstInfo, setGstInfo] = useState<string>('')
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value })
 
-  const checkGstin = async (v: string) => {
-    setF((p) => ({ ...p, gstin: v.toUpperCase() }))
-    if (v.length !== 15) return setGstInfo('')
-    const r = await api(`/gstin/${v}`)
-    setGstInfo(r.valid ? `Valid GSTIN · ${r.state}` : 'This GSTIN does not look right')
-    if (r.valid) setF((p) => ({ ...p, state_code: r.state_code }))
-  }
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -89,10 +106,9 @@ export function Signup() {
   return (
     <Shell title="Start your free trial" sub="14 days free. No card needed. Takes one minute.">
       <form onSubmit={submit} className="space-y-4">
-        <Field label="Business name" error={error?.field('business_name')}><Input value={f.business_name} onChange={set('business_name')} placeholder="e.g. Sharma Traders" required autoFocus /></Field>
-        <Field label="GSTIN (optional)" hint={gstInfo || 'We fill your state from it'} error={error?.field('gstin')}>
-          <Input value={f.gstin} onChange={(e) => checkGstin(e.target.value)} maxLength={15} placeholder="27ABCDE1234F1Z5" />
-        </Field>
+        <GstinField value={f.gstin} error={error?.field('gstin')} onChange={(v) => setF((p) => ({ ...p, gstin: v }))}
+          onResult={(r) => setF((p) => fillFromGstin(p, r, { name: 'business_name' }))} />
+        <Field label="Business name" error={error?.field('business_name')}><Input value={f.business_name} onChange={set('business_name')} placeholder="e.g. Sharma Traders" required /></Field>
         {!f.gstin && (
           <Field label="State" error={error?.field('state_code')}>
             <Select value={f.state_code} onChange={set('state_code')} required>

@@ -76,6 +76,10 @@ class AccountingFlowTest extends TestCase
             ->assertJsonPath('sgst', '90.00')->assertJsonPath('total', '1180.00');
         $this->assertMatchesRegularExpression('#^INV/\d{2}-\d{2}/0001$#', $v->json('number'));
 
+        $this->api('GET', 'vouchers/'.$v->json('id'))
+            ->assertJsonPath('print.amount_in_words', 'Rupees One Thousand One Hundred Eighty Only')
+            ->assertJsonPath('print.hsn_summary.0.cgst', 90);
+
         $stock = collect($this->api('GET', 'reports/stock')->json())->firstWhere('item_id', $item);
         $this->assertEquals(8, $stock['closing_qty']);
         $this->assertEquals(2400, $stock['value']);

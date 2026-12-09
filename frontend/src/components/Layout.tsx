@@ -5,7 +5,7 @@ import { useAuth } from '../lib/auth'
 import { Wordmark } from './Logo'
 import { cx } from './ui'
 
-const NAV = [
+const NAV: { to: string; label: string; icon: typeof Home; end?: boolean }[] = [
   { to: '/', label: 'Home', icon: Home, end: true },
   { to: '/sales', label: 'Sales', icon: FileText },
   { to: '/purchases', label: 'Purchases', icon: ShoppingCart },
@@ -18,6 +18,13 @@ const NAV = [
   { to: '/gst', label: 'GST', icon: Receipt },
   { to: '/tally', label: 'Tally import / export', icon: ArrowLeftRight },
   { to: '/settings', label: 'Settings', icon: Settings },
+]
+
+const SECTIONS = [
+  { title: 'Daily work', items: NAV.slice(0, 5) },
+  { title: 'Masters', items: NAV.slice(5, 8) },
+  { title: 'Insights', items: NAV.slice(8, 10) },
+  { title: 'Setup', items: NAV.slice(10) },
 ]
 
 // Quick-create actions; the same list powers the + button, Ctrl+K and Alt shortcuts.
@@ -58,81 +65,96 @@ export default function Layout() {
     return () => window.removeEventListener('keydown', onKey)
   }, [navigate])
 
+  const initials = (user?.name ?? '?').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase()
   const sidebar = (
-    <nav className="flex h-full flex-col gap-1 p-3">
-      <Link to="/" className="mb-3 flex items-center gap-2 px-2 py-1" onClick={() => setDrawer(false)}>
-        <img src="/icon.svg" className="size-8" alt="" />
-        <Wordmark className="text-xl" />
+    <nav className="flex h-full flex-col bg-gradient-to-b from-navy to-navy-900 text-slate-300">
+      <Link to="/" className="flex items-center gap-2.5 px-5 pb-4 pt-5" onClick={() => setDrawer(false)}>
+        <img src="/icon.svg" className="size-9 rounded-xl bg-white p-1" alt="" />
+        <Wordmark dark className="text-[22px]" />
       </Link>
-      <details className="group mb-2 rounded-xl border border-slate-200 bg-slate-50">
-        <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm">
-          <Building2 className="size-4 text-slate-500" />
-          <span className="flex-1 truncate font-medium">{company?.name}</span>
-          <ChevronDown className="size-4 text-slate-400 group-open:rotate-180" />
+      <details className="group mx-3 mb-3 rounded-2xl bg-white/5 ring-1 ring-white/10">
+        <summary className="flex cursor-pointer list-none items-center gap-2.5 px-3 py-2.5 text-sm">
+          <span className="flex size-8 items-center justify-center rounded-lg bg-brand-500/20 text-mint"><Building2 className="size-4" /></span>
+          <span className="min-w-0 flex-1"><span className="block truncate font-semibold text-white">{company?.name}</span><span className="block text-[11px] text-slate-400">{company?.gstin ?? 'Switch company'}</span></span>
+          <ChevronDown className="size-4 text-slate-400 transition group-open:rotate-180" />
         </summary>
-        <div className="border-t border-slate-200 p-1">
+        <div className="border-t border-white/10 p-1.5">
           {companies.map((c) => (
-            <button key={c.id} onClick={() => switchCompany(c.id)} className={cx('block w-full truncate rounded-lg px-3 py-1.5 text-left text-sm hover:bg-white', c.id === company?.id && 'font-semibold text-brand-700')}>{c.name}</button>
+            <button key={c.id} onClick={() => switchCompany(c.id)} className={cx('block w-full truncate rounded-lg px-3 py-1.5 text-left text-sm hover:bg-white/10', c.id === company?.id ? 'font-semibold text-mint' : 'text-slate-300')}>{c.name}</button>
           ))}
-          <Link to="/settings/new-company" onClick={() => setDrawer(false)} className="block rounded-lg px-3 py-1.5 text-sm text-brand-700 hover:bg-white">+ Add company</Link>
+          <Link to="/settings/new-company" onClick={() => setDrawer(false)} className="block rounded-lg px-3 py-1.5 text-sm text-mint hover:bg-white/10">+ Add company</Link>
         </div>
       </details>
-      {NAV.map(({ to, label, icon: Icon, end }) => (
-        <NavLink key={to} to={to} end={end} onClick={() => setDrawer(false)}
-          className={({ isActive }) => cx('flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium', isActive ? 'bg-brand-50 text-brand-800' : 'text-slate-600 hover:bg-slate-100')}>
-          <Icon className="size-[18px]" /> {label}
-        </NavLink>
-      ))}
-      <div className="mt-auto border-t border-slate-100 pt-3">
-        <p className="truncate px-3 text-sm font-medium">{user?.name}</p>
-        <p className="truncate px-3 text-xs text-slate-500">{user?.email}</p>
-        <button onClick={logout} className="mt-2 flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-slate-600 hover:bg-slate-100"><LogOut className="size-4" /> Log out</button>
+      <div className="flex-1 overflow-y-auto px-3 pb-3">
+        {SECTIONS.map((sec) => (
+          <div key={sec.title} className="mb-3">
+            <p className="px-3 pb-1.5 pt-2 text-[10px] font-semibold uppercase tracking-[.14em] text-slate-500">{sec.title}</p>
+            {sec.items.map(({ to, label, icon: Icon, end }) => (
+              <NavLink key={to} to={to} end={end} onClick={() => setDrawer(false)}
+                className={({ isActive }) => cx('group relative flex items-center gap-3 rounded-xl px-3 py-2 text-[13.5px] font-medium transition',
+                  isActive ? 'bg-white/10 text-white shadow-[inset_0_1px_0_rgb(255_255_255/.06)]' : 'text-slate-300/90 hover:bg-white/5 hover:text-white')}>
+                {({ isActive }) => <>
+                  {isActive && <span className="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-mint" />}
+                  <Icon className={cx('size-[18px]', isActive ? 'text-mint' : 'text-slate-400 group-hover:text-slate-200')} /> {label}
+                </>}
+              </NavLink>
+            ))}
+          </div>
+        ))}
+      </div>
+      <div className="m-3 flex items-center gap-3 rounded-2xl bg-white/5 p-3 ring-1 ring-white/10">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-400 to-brand-700 text-xs font-bold text-white">{initials}</span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-semibold text-white">{user?.name}</p>
+          <p className="truncate text-[11px] text-slate-400">{user?.email}</p>
+        </div>
+        <button onClick={logout} title="Log out" className="rounded-lg p-2 text-slate-400 hover:bg-white/10 hover:text-white"><LogOut className="size-4" /></button>
       </div>
     </nav>
   )
 
   return (
-    <div className="min-h-dvh md:pl-64">
-      <aside className="fixed inset-y-0 left-0 hidden w-64 border-r border-slate-200 bg-white md:block no-print">{sidebar}</aside>
+    <div className="min-h-dvh md:pl-64 print:pl-0">
+      <aside className="fixed inset-y-0 left-0 hidden w-64 md:block no-print">{sidebar}</aside>
 
       {drawer && (
-        <div className="fixed inset-0 z-40 bg-slate-900/40 md:hidden" onClick={() => setDrawer(false)}>
-          <aside className="h-full w-72 bg-white" onClick={(e) => e.stopPropagation()}>{sidebar}</aside>
+        <div className="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-sm md:hidden" onClick={() => setDrawer(false)}>
+          <aside className="h-full w-72 shadow-2xl" onClick={(e) => e.stopPropagation()}>{sidebar}</aside>
         </div>
       )}
 
-      <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-slate-200 bg-white/90 px-3 backdrop-blur md:px-6 no-print">
+      <header className="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-slate-200/70 bg-white/80 px-3 backdrop-blur-xl md:px-8 no-print">
         <button className="rounded-lg p-2 md:hidden" onClick={() => setDrawer(true)} aria-label="Menu"><Menu className="size-5" /></button>
-        <span className="truncate font-semibold md:hidden">{company?.name}</span>
-        <button onClick={() => setPalette(true)} className="ml-auto flex h-9 items-center gap-2 rounded-xl border border-slate-200 px-3 text-sm text-slate-500 hover:bg-slate-50 md:ml-0 md:w-80">
+        <span className="truncate font-display font-bold text-slate-900 md:hidden">{company?.name}</span>
+        <button onClick={() => setPalette(true)} className="ml-auto flex h-10 items-center gap-2 rounded-xl bg-slate-100/80 px-3.5 text-sm text-slate-500 ring-1 ring-transparent transition hover:bg-white hover:ring-slate-200 md:ml-0 md:w-96">
           <Search className="size-4" /> <span className="hidden md:inline">Search or jump to…</span>
-          <kbd className="ml-auto hidden rounded bg-slate-100 px-1.5 text-xs md:inline">Ctrl K</kbd>
+          <kbd className="ml-auto hidden rounded-md bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-500 shadow-sm ring-1 ring-slate-200 md:inline">Ctrl K</kbd>
         </button>
-        <Link to="/sales/new" className="ml-auto hidden h-9 items-center gap-1 rounded-xl bg-brand-700 px-3 text-sm font-medium text-white hover:bg-brand-800 md:flex"><Plus className="size-4" /> New invoice</Link>
+        <Link to="/sales/new" className="ml-auto hidden h-10 items-center gap-1.5 rounded-xl bg-gradient-to-b from-brand-600 to-brand-700 px-4 text-sm font-semibold text-white shadow-[0_4px_12px_-2px_rgb(18_122_110/.45)] transition hover:to-brand-800 md:flex"><Plus className="size-4" /> New invoice</Link>
       </header>
 
-      <main className="mx-auto max-w-6xl px-3 pb-28 pt-4 md:px-6 md:pb-10 md:pt-6"><Outlet /></main>
+      <main className="mx-auto max-w-6xl px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-8"><Outlet /></main>
 
       {/* mobile bottom navigation */}
-      <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden no-print">
+      <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-slate-200/70 bg-white/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden no-print">
         {[NAV[0], NAV[1], null, NAV[3], NAV[8]].map((n, i) => n ? (
-          <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => cx('flex flex-col items-center gap-0.5 py-2 text-[11px]', isActive ? 'text-brand-700' : 'text-slate-500')}>
+          <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => cx('flex flex-col items-center gap-1 py-2 text-[11px] font-semibold', isActive ? 'text-brand-700' : 'text-slate-400')}>
             <n.icon className="size-5" /> {n.label.split(' ')[0]}
           </NavLink>
         ) : (
           <button key={i} onClick={() => setFab(true)} className="flex flex-col items-center" aria-label="New">
-            <span className="-mt-5 flex size-14 items-center justify-center rounded-full bg-brand-700 text-white shadow-lg"><Plus className="size-7" /></span>
+            <span className="-mt-6 flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-800 text-white shadow-[0_8px_20px_-4px_rgb(18_122_110/.6)] ring-4 ring-white"><Plus className="size-7" /></span>
           </button>
         ))}
       </nav>
 
       {fab && (
-        <div className="fixed inset-0 z-40 flex items-end bg-slate-900/40 md:items-center md:justify-center" onClick={() => setFab(false)}>
-          <div className="w-full rounded-t-3xl bg-white p-4 pb-8 md:max-w-sm md:rounded-3xl" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-2 flex items-center justify-between"><p className="font-semibold">Create new</p><button onClick={() => setFab(false)}><X className="size-5" /></button></div>
+        <div className="fixed inset-0 z-40 flex items-end bg-slate-900/50 backdrop-blur-sm md:items-center md:justify-center" onClick={() => setFab(false)}>
+          <div className="animate-rise w-full rounded-t-3xl bg-white p-5 pb-8 md:max-w-sm md:rounded-3xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-3 flex items-center justify-between"><p className="font-display text-lg font-bold text-slate-900">Create new</p><button onClick={() => setFab(false)}><X className="size-5" /></button></div>
             <div className="grid grid-cols-2 gap-2">
               {QUICK.slice(0, 8).map((q) => (
-                <Link key={q.to} to={q.to} onClick={() => setFab(false)} className="rounded-2xl border border-slate-200 px-3 py-4 text-sm font-medium hover:border-brand-500 hover:bg-brand-50">{q.label}</Link>
+                <Link key={q.to} to={q.to} onClick={() => setFab(false)} className="rounded-2xl border border-slate-200 px-3 py-4 text-sm font-semibold text-slate-700 transition hover:border-brand-400 hover:bg-brand-50 hover:text-brand-800">{q.label}</Link>
               ))}
             </div>
           </div>
@@ -151,8 +173,8 @@ function Palette({ onClose }: { onClose: () => void }) {
   const list = JUMP.filter((j) => j.label.toLowerCase().includes(q.toLowerCase())).slice(0, 10)
   const go = (to: string) => { navigate(to); onClose() }
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/40 p-4 pt-[12vh]" onClick={onClose}>
-      <div className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/50 p-4 pt-[12vh] backdrop-blur-sm" onClick={onClose}>
+      <div className="animate-rise w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-200" onClick={(e) => e.stopPropagation()}>
         <input autoFocus value={q} onChange={(e) => { setQ(e.target.value); setI(0) }} placeholder="Type what you want to do…"
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') { e.preventDefault(); setI(Math.min(i + 1, list.length - 1)) }
@@ -160,10 +182,10 @@ function Palette({ onClose }: { onClose: () => void }) {
             if (e.key === 'Enter' && list[i]) go(list[i].to)
             if (e.key === 'Escape') onClose()
           }}
-          className="w-full border-b border-slate-100 px-4 py-3 outline-none" />
+          className="w-full border-b border-slate-100 px-5 py-4 text-base outline-none" />
         <div className="max-h-80 overflow-y-auto py-1">
           {list.map((j, n) => (
-            <button key={j.to + j.label} onClick={() => go(j.to)} className={cx('flex w-full items-center justify-between px-4 py-2 text-left text-sm', n === i && 'bg-brand-50')}>
+            <button key={j.to + j.label} onClick={() => go(j.to)} className={cx('flex w-full items-center justify-between px-5 py-2.5 text-left text-sm', n === i && 'bg-brand-50 text-brand-800')}>
               {j.label} {j.key && <kbd className="rounded bg-slate-100 px-1.5 text-xs text-slate-500">Alt {j.key.toUpperCase()}</kbd>}
             </button>
           ))}

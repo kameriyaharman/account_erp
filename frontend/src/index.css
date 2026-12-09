@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/plus-jakarta-sans";
 
 @theme {
   /* ClearTally logo colours: navy wordmark, teal "Tally", mint check */
@@ -6,22 +8,51 @@
   --color-brand-100: #d2f3ee;
   --color-brand-200: #a5e7dd;
   --color-brand-300: #5eead4;
+  --color-brand-400: #2fc4ad;
   --color-brand-500: #1a9a8a;
   --color-brand-600: #15887a;
   --color-brand-700: #127a6e;
   --color-brand-800: #0f5f57;
+  --color-brand-900: #0b4741;
   --color-navy: #0d2d57;
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  --color-navy-800: #0a2447;
+  --color-navy-900: #071a35;
+  --color-mint: #5ee6c0;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Plus Jakarta Sans Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 4px 16px -4px rgb(15 23 42 / 0.06);
+  --shadow-lift: 0 2px 4px rgb(15 23 42 / 0.04), 0 12px 32px -8px rgb(15 23 42 / 0.14);
 }
 
 html { -webkit-tap-highlight-color: transparent; }
-body { @apply bg-slate-50 text-slate-800 antialiased; }
+body {
+  @apply bg-[#f5f7fb] text-slate-700 antialiased;
+  font-feature-settings: "cv11", "ss01";
+}
+h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: -0.015em; }
 input, select, textarea { font-size: 16px; } /* stops iOS zoom on focus */
 @media (min-width: 768px) { input, select, textarea { font-size: 14px; } }
 .num { font-variant-numeric: tabular-nums; }
+::selection { background: var(--color-brand-100); }
+
+/* data tables used across lists and reports */
+.table-clean { @apply w-full text-sm; }
+.table-clean thead th { @apply bg-slate-50/80 px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500; }
+.table-clean tbody td { @apply border-t border-slate-100 px-4 py-3; }
+.table-clean tbody tr { @apply transition-colors hover:bg-slate-50/70; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.animate-rise { animation: rise .35s ease-out both; }
 
 @media print {
+  @page { size: A4; margin: 10mm; }
   .no-print { display: none !important; }
-  body { background: white; }
-  .print-area { box-shadow: none !important; border: 0 !important; }
+  html, body { background: white !important; }
+  main { padding: 0 !important; max-width: none !important; }
+  .print-area { box-shadow: none !important; border: 0 !important; border-radius: 0 !important; padding: 0 !important; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .print-area .mt-6 { margin-top: 14px !important; }
+  .print-area .mt-8 { margin-top: 16px !important; padding-top: 14px !important; }
+  .print-area .mt-14 { margin-top: 32px !important; }
+  .print-area td { padding-top: 7px; padding-bottom: 7px; }
 }
