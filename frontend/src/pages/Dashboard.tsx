@@ -44,7 +44,7 @@ export default function Dashboard() {
               {data.cash_bank.map((c: any) => (
                 <Link key={c.ledger_id} to={`/reports/ledger/${c.ledger_id}`} className="rounded-xl bg-white/10 px-3 py-2 text-sm ring-1 ring-white/15 backdrop-blur transition hover:bg-white/15">
                   <span className="block text-[11px] text-white/60">{c.name}</span>
-                  <span className="font-semibold num">{rupees(c.balance)}</span>
+                  <span className="font-semibold num">{c.balance < 0 ? `${rupees(Math.abs(c.balance))} Cr` : rupees(c.balance)}</span>
                 </Link>
               ))}
             </div>

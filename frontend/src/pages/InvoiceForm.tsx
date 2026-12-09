@@ -203,7 +203,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       )}
       <ErrorBox error={error} />
 
-      <Card className="mb-4 grid gap-4 p-4 md:grid-cols-4 md:p-5">
+      <Card className="mb-4 grid gap-4 p-4 md:grid-cols-2 md:p-5 xl:grid-cols-4">
         <Field label={cfg.party} className="md:col-span-2" error={error?.field('party_ledger_id')}>
           {id && partyId && !partyUnlocked ? (
             <div className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2">
@@ -222,11 +222,13 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
         <Field label={type === 'purchase' ? 'Our ref. no.' : type === 'sales' ? 'Invoice no.' : 'Note no.'} error={error?.field('number')} hint={id ? 'You can change it' : 'Leave as is for the next number'}>
           <div className="flex gap-2">
             {!id && mySeries.length > 1 && (
-              <Select value={series} onChange={(e) => setSeries(e.target.value)} className="w-28 shrink-0" aria-label="Series">
-                {mySeries.map((x) => <option key={x.name} value={x.name === 'Main' ? '' : x.name}>{x.name}</option>)}
-              </Select>
+              <div className="w-28 shrink-0">
+                <Select value={series} onChange={(e) => setSeries(e.target.value)} aria-label="Series">
+                  {mySeries.map((x) => <option key={x.name} value={x.name === 'Main' ? '' : x.name}>{x.name}</option>)}
+                </Select>
+              </div>
             )}
-            <Input value={number} onChange={(e) => setNumber(e.target.value)} placeholder={nextNo.data?.number ?? ''} className="font-mono" />
+            <Input value={number} onChange={(e) => setNumber(e.target.value)} placeholder={nextNo.data?.number ?? ''} className="min-w-0 flex-1 font-mono" />
           </div>
         </Field>
         <Field label="Place of supply" hint={inter ? 'Other state: IGST applies' : 'Same state: CGST + SGST'}>
@@ -276,12 +278,12 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             Rates include GST <span className="text-slate-400">(GST is worked out from inside the rate)</span>
           </label>
         )}
-        <div className="hidden grid-cols-[1fr_80px_70px_110px_70px_80px_110px_36px] gap-2 border-b border-slate-100 px-4 py-2 text-xs font-medium uppercase text-slate-500 md:grid">
+        <div className="hidden grid-cols-[minmax(0,1fr)_84px_72px_110px_72px_92px_110px_36px] gap-2 border-b border-slate-100 px-4 py-2 text-xs font-medium uppercase text-slate-500 xl:grid">
           <span>Item / service</span><span>HSN</span><span className="text-right">Qty</span><span className="text-right">Rate ₹</span><span className="text-right">Disc %</span><span className="text-right">GST %</span><span className="text-right">Amount ₹</span><span />
         </div>
         {lines.map((l, i) => (
-          <div key={l.key} className="grid grid-cols-6 gap-2 border-b border-slate-100 p-3 md:grid-cols-[1fr_84px_72px_110px_72px_92px_110px_36px] md:items-center md:px-4 md:py-2">
-            <div className="col-span-6 md:col-span-1">
+          <div key={l.key} className="grid grid-cols-6 gap-2 border-b border-slate-100 p-3 xl:grid-cols-[minmax(0,1fr)_84px_72px_110px_72px_92px_110px_36px] xl:items-center xl:px-4 xl:py-2">
+            <div className="col-span-6 xl:col-span-1">
               <Picker value={l.item_id} onChange={(v) => pickItem(l.key, v)} options={itemOptions} placeholder="Search item or type description" freeText={l.item_id ? undefined : l.description}
                 onCreate={(t) => setNewItem({ key: l.key, name: t })} createLabel="Create new item" onUseText={(t) => writeText(l.key, t)} />
               <LineExtras l={l} item={items.find((x) => x.id === l.item_id)} priceField={cfg.priceField} noGst={noGst} onChange={(patch) => setLine(l.key, patch)} />
@@ -293,8 +295,8 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             <L label="GST"><Select value={l.gst_rate} onChange={(e) => setLine(l.key, { gst_rate: e.target.value })}>
               {rateOptions(l.gst_rate)}
             </Select></L>
-            <L label="Amount ₹"><p className="flex h-11 items-center justify-end font-semibold text-slate-900 num md:h-10">{money(totals.rows[i]?.value + totals.rows[i]?.tax)}</p></L>
-            <button type="button" onClick={() => setLines(lines.length > 1 ? lines.filter((x) => x.key !== l.key) : [blank()])} className="col-span-6 flex items-center justify-center gap-1 justify-self-end rounded-lg p-2 text-xs text-slate-400 hover:bg-red-50 hover:text-red-600 md:col-span-1" aria-label="Remove line"><Trash2 className="size-4" /><span className="md:hidden">Remove</span></button>
+            <L label="Amount ₹"><p className="flex h-11 items-center justify-end font-semibold text-slate-900 num xl:h-10">{money(totals.rows[i]?.value + totals.rows[i]?.tax)}</p></L>
+            <button type="button" onClick={() => setLines(lines.length > 1 ? lines.filter((x) => x.key !== l.key) : [blank()])} className="col-span-6 flex items-center justify-center gap-1 justify-self-end rounded-lg p-2 text-xs text-slate-400 hover:bg-red-50 hover:text-red-600 xl:col-span-1" aria-label="Remove line"><Trash2 className="size-4" /><span className="xl:hidden">Remove</span></button>
           </div>
         ))}
         <button type="button" onClick={() => setLines([...lines, blank()])} className="flex items-center gap-1 px-4 py-3 text-sm font-medium text-brand-700"><Plus className="size-4" /> Add line</button>
@@ -307,7 +309,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             {charges.map((c) => {
               const upd = (patch: Partial<Charge>) => setCharges((cs) => cs.map((x) => (x.key === c.key ? { ...x, ...patch } : x)))
               return (
-                <div key={c.key} className="mb-2 grid grid-cols-[1fr_auto] gap-2 md:grid-cols-[1fr_140px_170px_36px] md:items-center">
+                <div key={c.key} className="mb-2 grid grid-cols-[minmax(0,1fr)_auto] gap-2 md:grid-cols-[minmax(0,1fr)_140px_170px_36px] md:items-center">
                   <Input list="charge-names" value={c.name} onChange={(e) => upd({ name: e.target.value })} placeholder={c.minus ? 'Discount' : 'Freight, packing…'} className="col-span-2 md:col-span-1" />
                   <div className="relative"><span className={`absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold ${c.minus ? 'text-red-600' : 'text-slate-400'}`}>{c.minus ? '− ₹' : '+ ₹'}</span><Input className="pl-10 text-right" inputMode="decimal" placeholder="Amount" value={c.amount} onChange={(e) => upd({ amount: e.target.value })} /></div>
                   <Select value={c.gst} onChange={(e) => upd({ gst: e.target.value })} aria-label="GST on this">
@@ -403,7 +405,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
 
 /** Line cell: a small label on mobile (where there is no table header), plain on desktop. */
 function L({ label, children }: { label: string; children: React.ReactNode }) {
-  return <label className="col-span-2 block md:col-span-1"><span className="mb-0.5 block text-[11px] font-medium text-slate-500 md:hidden">{label}</span>{children}</label>
+  return <label className="col-span-2 block xl:col-span-1"><span className="mb-0.5 block text-[11px] font-medium text-slate-500 xl:hidden">{label}</span>{children}</label>
 }
 
 function Row({ label, value }: { label: string; value: number }) {

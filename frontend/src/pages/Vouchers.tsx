@@ -24,12 +24,12 @@ export function VoucherList({ types, title, base, newLabel }: { types: string; t
     <div>
       <PageHeader title={title} subtitle={DOC_TYPES.includes(types) ? 'These do not change your books or stock. Turn them into a bill in one tap.' : undefined} actions={<Link to={newTo}><Button><Plus className="size-4" /> {newLabel}</Button></Link>} />
       {DOC_TYPES.includes(types) && (
-        <div className="-mx-1 mb-4 flex gap-1.5 overflow-x-auto px-1 pb-1">
+        <div className="mb-4 flex flex-wrap gap-1.5">
           {DOC_TYPES.map((t) => <Link key={t} to={`/${voucherPath(t)}`} className={`whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-medium ring-1 ${t === types ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'}`}>{VOUCHER_LABEL[t]}</Link>)}
         </div>
       )}
-      {types.includes('journal') && (
-        <div className="-mx-1 mb-4 flex gap-1.5 overflow-x-auto px-1 pb-1 text-sm">
+      {types.split(',').includes('journal') && (
+        <div className="mb-4 flex flex-wrap gap-1.5 text-sm">
           {[['/reports/cash-book', 'Cash book'], ['/reports/bank-book', 'Bank book'], ['/reports/register/journal', 'Journal register'], ['/reports/register/payment', 'Payment register'], ['/reports/register/receipt', 'Receipt register'], ['/reports/register/contra', 'Contra register']].map(([to, label]) => (
             <Link key={to} to={to} className="whitespace-nowrap rounded-full bg-white px-3.5 py-1.5 font-medium text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50">{label}</Link>
           ))}
@@ -353,7 +353,7 @@ export function MoneyForm() {
             <p className="mb-1.5 text-sm font-medium text-slate-700">{type === 'receipt' ? 'Received from' : 'Paid to'}</p>
             <div className="space-y-2">
               {rows.map((r, i) => (
-                <div key={i} className="grid grid-cols-[1fr_110px_32px] gap-2 rounded-xl border border-slate-200 p-2">
+                <div key={i} className="grid grid-cols-[minmax(0,1fr)_110px_32px] gap-2 rounded-xl border border-slate-200 p-2">
                   <Picker value={r.ledger_id} onChange={(v) => setRows(rows.map((x, j) => (j === i ? { ...x, ledger_id: v } : x)))} options={opts(type === 'receipt' ? cfg.fromTypes : cfg.toTypes)} placeholder="Party or account"
                     onCreate={(t) => setAddingRow({ row: i, name: t })} createLabel="Add new" />
                   <Input className="text-right" inputMode="decimal" placeholder="₹" value={r.amount} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))} />

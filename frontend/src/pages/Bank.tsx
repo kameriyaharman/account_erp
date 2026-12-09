@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, FileUp, Landmark, Sparkles } from 'lucide-react'
 import { ApiError, api, post, upload } from '../lib/api'
 import { useLedgers } from '../lib/hooks'
-import { date, money, rupees, today } from '../lib/format'
+import { date, drcr, money, today } from '../lib/format'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, PageHeader, Select, Spinner } from '../components/ui'
 import { Picker } from '../components/Picker'
 import { QuickLedger } from './Parties'
@@ -81,15 +81,18 @@ export default function Bank() {
       <PageHeader title="Bank statement" subtitle="Upload your statement. We read it, match it with your books and suggest entries." />
       <ErrorBox error={error} />
 
-      <Card className="mb-4 grid gap-4 p-4 md:grid-cols-[1fr_1fr_auto] md:items-end">
-        <Field label="Bank account">
-          <Select value={bankId ?? ''} onChange={(e) => setBankId(Number(e.target.value))}>{banks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select>
-        </Field>
-        <Field label="File password (if any)" hint="For locked PDF or Excel. Banks often use your customer ID or date of birth." error={error?.field('password')}><Input value={password} onChange={(e) => setPassword(e.target.value)} type="password" autoComplete="off" /></Field>
-        <div>
-          <input ref={fileRef} type="file" accept=".pdf,.csv,.xls,.xlsx" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
-          <Button size="lg" className="w-full" loading={busy} onClick={() => fileRef.current?.click()}><FileUp className="size-4" /> Upload PDF / Excel / CSV</Button>
+      <Card className="mb-4 p-4 md:p-5">
+        <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end">
+          <Field label="Bank account">
+            <Select value={bankId ?? ''} onChange={(e) => setBankId(Number(e.target.value))}>{banks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select>
+          </Field>
+          <Field label="File password (if any)" error={error?.field('password')}><Input value={password} onChange={(e) => setPassword(e.target.value)} type="password" autoComplete="off" placeholder="Only for a locked file" /></Field>
+          <div>
+            <input ref={fileRef} type="file" accept=".pdf,.csv,.xls,.xlsx" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+            <Button className="w-full whitespace-nowrap md:w-auto" loading={busy} onClick={() => fileRef.current?.click()}><FileUp className="size-4" /> Upload statement</Button>
+          </div>
         </div>
+        <p className="mt-2 text-xs text-slate-500">PDF, Excel or CSV. For a locked file, banks often use your customer ID or date of birth as the password.</p>
       </Card>
 
       {result && (
@@ -100,10 +103,10 @@ export default function Bank() {
 
       {rec.data && (
         <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Card className="p-3"><p className="text-xs text-slate-500">Balance in books</p><p className="font-semibold num">{rupees(rec.data.book_balance)}</p></Card>
-          <Card className="p-3"><p className="text-xs text-slate-500">Bank should show</p><p className="font-semibold num">{rupees(rec.data.expected_bank_balance)}</p></Card>
-          <Card className="p-3"><p className="text-xs text-slate-500">Statement balance</p><p className="font-semibold num">{rec.data.statement_balance === null ? '—' : rupees(rec.data.statement_balance)}</p></Card>
-          <Card className={`p-3 ${rec.data.difference ? 'bg-amber-50' : 'bg-emerald-50'}`}><p className="text-xs text-slate-500">Difference</p><p className="font-semibold num">{rec.data.difference === null ? '—' : rec.data.difference === 0 ? 'Tallied ✓' : rupees(rec.data.difference)}</p></Card>
+          <Card className="p-3"><p className="text-xs text-slate-500">Balance in books</p><p className="font-semibold num">{drcr(rec.data.book_balance)}</p></Card>
+          <Card className="p-3"><p className="text-xs text-slate-500">Bank should show</p><p className="font-semibold num">{drcr(rec.data.expected_bank_balance)}</p></Card>
+          <Card className="p-3"><p className="text-xs text-slate-500">Statement balance</p><p className="font-semibold num">{rec.data.statement_balance === null ? '—' : money(Math.abs(rec.data.statement_balance))}</p></Card>
+          <Card className={`p-3 ${rec.data.difference ? 'bg-amber-50' : 'bg-emerald-50'}`}><p className="text-xs text-slate-500">Difference</p><p className="font-semibold num">{rec.data.difference === null ? '—' : rec.data.difference === 0 ? 'Tallied ✓' : money(Math.abs(rec.data.difference))}</p></Card>
         </div>
       )}
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { ArrowLeftRight, BarChart3, BookOpen, Building2, Landmark, ChevronDown, FileText, Home, LogOut, Menu, Package, Plus, Receipt, Search, Settings, ShoppingCart, Users, Wallet, X, ClipboardList } from 'lucide-react'
+import { ArrowLeftRight, BarChart3, BookOpen, Building2, Landmark, ChevronDown, FileText, Home, LogOut, Menu, Package, Plus, Receipt, Search, Settings, ShoppingCart, Users, Wallet, X, ClipboardList, Keyboard } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { Wordmark } from './Logo'
 import { cx, Modal } from './ui'
@@ -152,7 +152,7 @@ export default function Layout() {
           <kbd className="ml-auto hidden rounded-md bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-500 shadow-sm ring-1 ring-slate-200 md:inline">Ctrl K</kbd>
         </button>
         <button onClick={() => setKeys('help')} className="hidden h-10 items-center gap-1.5 rounded-xl px-3 text-sm text-slate-500 hover:bg-slate-100 lg:flex" title="Keyboard shortcuts (Tally keys)">
-          <kbd className="rounded-md bg-white px-1.5 py-0.5 text-[11px] font-semibold shadow-sm ring-1 ring-slate-200">F8</kbd> Shortcuts
+          <Keyboard className="size-4" /> Shortcuts
         </button>
         <Link to="/sales/new" className="ml-auto hidden h-10 items-center gap-1.5 rounded-xl bg-gradient-to-b from-brand-600 to-brand-700 px-4 text-sm font-semibold text-white shadow-[0_4px_12px_-2px_rgb(18_122_110/.45)] transition hover:to-brand-800 md:flex"><Plus className="size-4" /> New invoice</Link>
       </header>

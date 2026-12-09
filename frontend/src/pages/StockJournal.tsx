@@ -63,9 +63,9 @@ export function StockJournalForm() {
         <p className="font-semibold text-slate-900">{title}</p>
         <p className="text-xs text-slate-500">{hint}</p>
       </div>
-      <div className="hidden grid-cols-[1fr_110px_120px_36px] gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 md:grid"><span>Item</span><span className="text-right">Qty</span><span className="text-right">Rate ₹</span><span /></div>
+      <div className="hidden grid-cols-[minmax(0,1fr)_110px_120px_36px] gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 md:grid"><span>Item</span><span className="text-right">Qty</span><span className="text-right">Rate ₹</span><span /></div>
       {rows.map((r, i) => (
-        <div key={i} className="grid grid-cols-[1fr_90px_100px_32px] items-center gap-2 md:grid-cols-[1fr_110px_120px_36px]">
+        <div key={i} className="grid grid-cols-[minmax(0,1fr)_90px_100px_32px] items-center gap-2 md:grid-cols-[minmax(0,1fr)_110px_120px_36px]">
           <Picker value={r.item_id} options={opts} placeholder="Search item" onChange={(itemId) => set(rows.map((x, j) => (j === i ? { ...x, item_id: itemId } : x)))} />
           <div className="relative"><Input className="pr-10 text-right" inputMode="decimal" value={r.qty} onChange={(e) => set(rows.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} /><span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">{unit(r.item_id)}</span></div>
           <Input className="text-right" inputMode="decimal" placeholder={ratePlaceholder} value={r.rate} onChange={(e) => set(rows.map((x, j) => (j === i ? { ...x, rate: e.target.value } : x)))} />
