@@ -140,6 +140,8 @@ export function VoucherView({ base }: { base: string }) {
   const [error, setError] = useState<ApiError | null>(null)
   const [cancelOpen, setCancelOpen] = useState(false)
   const [delOpen, setDelOpen] = useState(false)
+  const [scale, setScale] = useState(() => Number(localStorage.getItem('inv-scale')) || 1)
+  const pickScale = (x: number) => { setScale(x); localStorage.setItem('inv-scale', String(x)) }
   const [reason, setReason] = useState('')
   const [copied, setCopied] = useState(false)
   if (isLoading || !v) return <Spinner />
@@ -197,7 +199,20 @@ export function VoucherView({ base }: { base: string }) {
       {v.meta?.source && <p className="mx-auto mb-3 max-w-[860px] text-sm text-slate-500 no-print">Made from {VOUCHER_LABEL[v.meta.source.type].toLowerCase()} <Link className="text-brand-700 underline" to={`/${voucherPath(v.meta.source.type)}/${v.meta.source.id}`}>{v.meta.source.number}</Link></p>}
       {v.status === 'cancelled' && <div className="mb-4 no-print rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">This entry is cancelled{v.meta?.cancel_reason ? `: ${v.meta.cancel_reason}` : ''}. It does not affect your books.</div>}
 
-      {isInvoice ? <InvoiceDocument v={v} company={company} /> : <VoucherDocument v={v} company={company} />}
+      {isInvoice && (
+        <div className="mx-auto mb-3 flex max-w-[860px] flex-wrap items-center gap-2 text-sm text-slate-600 no-print">
+          <span>Text size</span>
+          <div className="inline-grid grid-cols-4 gap-1 rounded-xl bg-slate-100 p-1">
+            {[[0.8, 'Smallest'], [0.9, 'Small'], [1, 'Normal'], [1.1, 'Large']].map(([x, label]) => (
+              <button key={label} type="button" onClick={() => pickScale(x as number)} className={`rounded-lg px-2.5 py-1 text-xs font-medium ${scale === x ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500'}`}>{label}</button>
+            ))}
+          </div>
+          <span className="text-xs text-slate-400">Bill going to 2 pages? Pick a smaller size, then Print.</span>
+        </div>
+      )}
+      <div style={{ zoom: scale }}>
+        {isInvoice ? <InvoiceDocument v={v} company={company} /> : <VoucherDocument v={v} company={company} />}
+      </div>
 
       {['sales', 'credit_note', 'debit_note'].includes(v.type) && v.status !== 'cancelled' && <EInvoicePanel v={v} />}
       {isInvoice && !isDoc && (

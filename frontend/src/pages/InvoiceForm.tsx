@@ -103,6 +103,10 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   }, [existing.data, source.data])
 
   const party = parties.find((p) => p.id === partyId)
+  const fromPin = ((company as any)?.pincode ?? '').replace(/\D/g, '')
+  const toPin = ((shipOn && ship.pincode) || (party as any)?.pincode || '').replace(/\D/g, '')
+  const dist = useQuery({ queryKey: ['distance', fromPin, toPin], queryFn: () => api<{ km: number | null; message: string }>('/distance', { query: { from: fromPin, to: toPin } }),
+    enabled: edocOn && fromPin.length === 6 && toPin.length === 6, staleTime: Infinity })
   // a customer with a saved ship-to address: use it on new bills
   useEffect(() => {
     if (id || fromId || !party) return
@@ -250,8 +254,9 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
           </Card>
           {salesSide && (
             <Card className="p-4 text-sm">
-              <label className="flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" checked={shipOn} onChange={(e) => { setShipOn(e.target.checked); if (e.target.checked && !ship.name) setShip({ ...noShip, name: party.name, state_code: party.state_code ?? '' }) }} className="size-4 accent-brand-700" /> Ship to a different address</label>
-              {!shipOn ? <p className="mt-1 text-slate-500">Goods go to the billing address.</p> : (
+              <label className="flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" checked={!shipOn} onChange={(e) => { setShipOn(!e.target.checked); if (!e.target.checked && !ship.name) setShip({ ...noShip, name: party.name, state_code: party.state_code ?? '' }) }} className="size-4 accent-brand-700" /> Ship-to same as bill-to address</label>
+              {!shipOn ? <p className="mt-1 text-slate-500">Goods go to the billing address. Untick to enter a different ship-to address.</p> : (<>
+                <button type="button" onClick={() => setShip({ name: party.name, address: party.address ?? '', city: party.city ?? '', state_code: party.state_code ?? '', pincode: (party as any).pincode ?? '', gstin: party.gstin ?? '' })} className="mt-2 text-xs font-medium text-brand-700 hover:underline">Copy the bill-to address here, then change what differs</button>
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   <Input className="col-span-2" placeholder="Name" value={ship.name} onChange={(e) => setShip({ ...ship, name: e.target.value })} />
                   <Input className="col-span-2" placeholder="Address" value={ship.address} onChange={(e) => setShip({ ...ship, address: e.target.value })} />
@@ -260,7 +265,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
                   <Select value={ship.state_code} onChange={(e) => setShip({ ...ship, state_code: e.target.value })}><option value="">State</option>{states.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}</Select>
                   <Input placeholder="GSTIN (optional)" className="font-mono" maxLength={15} value={ship.gstin} onChange={(e) => setShip({ ...ship, gstin: e.target.value.toUpperCase() })} />
                 </div>
-              )}
+              </>)}
             </Card>
           )}
         </div>
@@ -331,7 +336,12 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             <Field label="Vehicle no."><Input value={edoc.vehicle_no} onChange={(e) => setEdoc({ ...edoc, vehicle_no: e.target.value.toUpperCase() })} className="font-mono" placeholder="MH12AB1234" /></Field>
             <Field label="Transporter"><Input value={edoc.transporter} onChange={(e) => setEdoc({ ...edoc, transporter: e.target.value })} /></Field>
             <Field label="Transporter ID (GSTIN)"><Input value={edoc.transporter_id} onChange={(e) => setEdoc({ ...edoc, transporter_id: e.target.value.toUpperCase() })} className="font-mono" maxLength={15} /></Field>
-            <Field label="Distance (km)" hint="Needed for the e-way bill"><Input value={edoc.distance_km} onChange={(e) => setEdoc({ ...edoc, distance_km: e.target.value.replace(/\D/g, '').slice(0, 4) })} inputMode="numeric" /></Field>
+            <Field label="Distance (km)" hint={dist.data?.km ? `About ${dist.data.km} km by road from PIN ${fromPin} to ${toPin}. Leave empty and the e-way bill portal fills the exact km.` : 'Leave empty: the e-way bill portal fills the exact PIN-to-PIN km.'}>
+              <div className="flex gap-2">
+                <Input value={edoc.distance_km} onChange={(e) => setEdoc({ ...edoc, distance_km: e.target.value.replace(/\D/g, '').slice(0, 4) })} inputMode="numeric" placeholder="Auto" />
+                {dist.data?.km && <Button type="button" variant="secondary" onClick={() => setEdoc({ ...edoc, distance_km: String(dist.data.km) })}>Use {dist.data.km}</Button>}
+              </div>
+            </Field>
             <Field label="IRN (e-invoice)" className="md:col-span-2"><Input value={edoc.irn} onChange={(e) => setEdoc({ ...edoc, irn: e.target.value.trim() })} className="font-mono text-xs" placeholder="64-character IRN" /></Field>
             <Field label="Ack. no."><Input value={edoc.ack_no} onChange={(e) => setEdoc({ ...edoc, ack_no: e.target.value })} className="font-mono" /></Field>
             <Field label="Ack. date"><Input type="date" value={edoc.ack_date} onChange={(e) => setEdoc({ ...edoc, ack_date: e.target.value })} /></Field>

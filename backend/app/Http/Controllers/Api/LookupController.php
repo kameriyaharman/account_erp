@@ -4,8 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
-use App\Support\CurrentCompany;
 use App\Services\GstinLookupService;
+use App\Support\CurrentCompany;
 use App\Support\IndianStates;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -84,6 +84,30 @@ class LookupController extends Controller
     }
 
     /** A captcha image from the free GST portal search, for fetching name and address. */
+    /**
+     * Rough road distance between two PIN codes for the e-way bill: straight-line distance between the PIN
+     * areas x 1.25. The e-way bill portal fills the exact figure itself when the distance is sent as 0.
+     */
+    public function distance(Request $request)
+    {
+        $data = $request->validate(['from' => 'required|digits:6', 'to' => 'required|digits:6']);
+        static $pins = null;
+        $pins ??= json_decode((string) file_get_contents(resource_path('data/pincodes.json')), true);
+        $a = $pins[$data['from']] ?? null;
+        $b = $pins[$data['to']] ?? null;
+        if (! $a || ! $b) {
+            return ['km' => null, 'message' => 'PIN code not found. Leave distance as 0: the e-way bill portal fills it.'];
+        }
+        if ($data['from'] === $data['to']) {
+            return ['km' => 10, 'message' => 'Same PIN code: up to 10 km is allowed.'];
+        }
+        [$la1, $lo1, $la2, $lo2] = array_map('deg2rad', [$a[0], $a[1], $b[0], $b[1]]);
+        $h = sin(($la2 - $la1) / 2) ** 2 + cos($la1) * cos($la2) * sin(($lo2 - $lo1) / 2) ** 2;
+        $straight = 2 * 6371 * asin(sqrt($h));
+
+        return ['km' => max(1, (int) round($straight * 1.25)), 'straight_km' => (int) round($straight), 'message' => 'Estimated road distance. The portal allows up to 10% more than its own figure.'];
+    }
+
     public function gstinCaptcha(GstinLookupService $lookup)
     {
         return $lookup->captcha();

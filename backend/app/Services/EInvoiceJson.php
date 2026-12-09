@@ -154,9 +154,7 @@ class EInvoiceJson
         if (! ($eway['vehicle_no'] ?? '')) {
             $problems[] = 'Add the vehicle no. (E-way bill / e-invoice section of the bill).';
         }
-        if (! (int) ($eway['distance_km'] ?? 0)) {
-            $problems[] = 'Add the approximate distance in km.';
-        }
+        // distance 0 = the e-way bill portal works out the PIN-to-PIN distance itself
         $s = $j['SellerDtls'];
         $b = $j['BuyerDtls'];
         $bill = [

@@ -253,4 +253,12 @@ class InvoiceExtrasTest extends TestCase
         $this->assertEquals(1500, $r['total']);
         $this->assertEquals(-1000, $this->api('GET', "reports/ledger/{$party}")->json('closing'));
     }
+
+    public function test_pin_to_pin_distance_estimate(): void
+    {
+        $r = $this->getJson('/api/v1/distance?from=342902&to=482002')->assertOk()->json();
+        $this->assertGreaterThan(800, $r['km']);
+        $this->assertLessThan(1110, $r['km']); // never above the portal's own figure (1,109 km) + 10%
+        $this->assertNull($this->getJson('/api/v1/distance?from=999999&to=482002')->json('km'));
+    }
 }
