@@ -1,3 +1,4 @@
+import { IfscField } from '../components/IfscField'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -47,7 +48,7 @@ export default function Accounts() {
 function AddAccount({ open, onClose }: { open: boolean; onClose: () => void }) {
   const qc = useQueryClient()
   const groups = useQuery({ queryKey: ['groups'], queryFn: () => api<{ id: number; name: string }[]>('/groups') })
-  const [f, setF] = useState({ name: '', kind: 'bank', opening_balance: '', bank_account_no: '', bank_ifsc: '' })
+  const [f, setF] = useState({ name: '', kind: 'bank', opening_balance: '', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '' })
   const [error, setError] = useState<ApiError | null>(null)
 
   const save = async () => {
@@ -56,9 +57,9 @@ function AddAccount({ open, onClose }: { open: boolean; onClose: () => void }) {
     const group_id = groupName ? groups.data?.find((g) => g.name === groupName)?.id : undefined
     const credit = ['loan', 'capital', 'income'].includes(f.kind)
     try {
-      await post('/ledgers', { name: f.name, type: f.kind === 'bank' ? 'bank' : 'general', group_id, opening_balance: f.opening_balance || 0, opening_side: credit ? 'cr' : 'dr', bank_account_no: f.bank_account_no || null, bank_ifsc: f.bank_ifsc || null })
+      await post('/ledgers', { name: f.name, type: f.kind === 'bank' ? 'bank' : 'general', group_id, opening_balance: f.opening_balance || 0, opening_side: credit ? 'cr' : 'dr', bank_account_no: f.bank_account_no || null, bank_ifsc: f.bank_ifsc || null, bank_name: f.bank_name || null, bank_branch: f.bank_branch || null })
       qc.invalidateQueries({ queryKey: ['ledgers'] })
-      setF({ name: '', kind: 'bank', opening_balance: '', bank_account_no: '', bank_ifsc: '' })
+      setF({ name: '', kind: 'bank', opening_balance: '', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '' })
       onClose()
     } catch (e) { setError(e as ApiError) }
   }
@@ -69,7 +70,7 @@ function AddAccount({ open, onClose }: { open: boolean; onClose: () => void }) {
       <div className="space-y-4">
         <Field label="What kind of account?"><Select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}</Select></Field>
         <Field label="Name" error={error?.field('name')}><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder={f.kind === 'bank' ? 'e.g. HDFC Current A/c' : 'e.g. Shop Rent'} /></Field>
-        {f.kind === 'bank' && <div className="grid grid-cols-2 gap-3"><Field label="Account no."><Input value={f.bank_account_no} onChange={(e) => setF({ ...f, bank_account_no: e.target.value })} /></Field><Field label="IFSC"><Input value={f.bank_ifsc} onChange={(e) => setF({ ...f, bank_ifsc: e.target.value.toUpperCase() })} /></Field></div>}
+        {f.kind === 'bank' && <div className="grid grid-cols-2 gap-3"><Field label="Account no."><Input value={f.bank_account_no} onChange={(e) => setF({ ...f, bank_account_no: e.target.value })} /></Field><IfscField value={f.bank_ifsc} onChange={(v) => setF((p) => ({ ...p, bank_ifsc: v }))} onResult={(r) => setF((p) => ({ ...p, bank_name: r.bank ?? '', bank_branch: r.branch ?? '' }))} /></div>}
         {f.kind !== 'expense' && f.kind !== 'income' && <Field label="Opening balance ₹"><Input inputMode="decimal" value={f.opening_balance} onChange={(e) => setF({ ...f, opening_balance: e.target.value })} /></Field>}
         <Button className="w-full" onClick={save}>Save account</Button>
       </div>

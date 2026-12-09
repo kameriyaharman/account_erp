@@ -6,7 +6,9 @@ use App\Http\Controllers\Api\CompanyController;
 use App\Http\Controllers\Api\ItemController;
 use App\Http\Controllers\Api\LedgerController;
 use App\Http\Controllers\Api\LookupController;
+use App\Http\Controllers\Api\PublicInvoiceController;
 use App\Http\Controllers\Api\ReportController;
+use App\Http\Controllers\Api\SeriesController;
 use App\Http\Controllers\Api\TallyController;
 use App\Http\Controllers\Api\VoucherController;
 use Illuminate\Support\Facades\Route;
@@ -18,6 +20,7 @@ Route::prefix('v1')->group(function () {
     });
 
     Route::get('states', [LookupController::class, 'states']);
+    Route::get('public/invoices/{id}/{sig}', [PublicInvoiceController::class, 'show'])->whereNumber('id')->middleware('throttle:60,1');
     Route::get('hsn', [LookupController::class, 'hsn'])->middleware('throttle:120,1');
     Route::get('ifsc/{code}', [LookupController::class, 'ifsc'])->middleware('throttle:30,1');
     Route::get('gstin-captcha', [LookupController::class, 'gstinCaptcha'])->middleware('throttle:20,1');
@@ -33,6 +36,9 @@ Route::prefix('v1')->group(function () {
         Route::middleware('company')->group(function () {
             Route::get('company', [CompanyController::class, 'current']);
             Route::put('company', [CompanyController::class, 'update']);
+            Route::get('series', [SeriesController::class, 'index']);
+            Route::post('series', [SeriesController::class, 'store']);
+            Route::put('series', [SeriesController::class, 'update']);
 
             Route::get('groups', [LedgerController::class, 'groups']);
             Route::post('groups', [LedgerController::class, 'storeGroup']);

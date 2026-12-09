@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './lib/auth'
 import Layout from './components/Layout'
 import { Spinner } from './components/ui'
@@ -13,6 +13,7 @@ import { BalanceSheet, DayBook, Gst, LedgerReport, Outstanding, ProfitLoss, Regi
 import { NewCompany, Settings } from './pages/Settings'
 import Bank from './pages/Bank'
 import DataTools from './pages/DataTools'
+import SharedInvoice from './pages/Shared'
 
 const INVOICE_ROUTES = [
   { path: 'sales', type: 'sales', title: 'Sales', newLabel: 'New invoice' },
@@ -23,6 +24,8 @@ const INVOICE_ROUTES = [
 
 export default function App() {
   const { user, loading } = useAuth()
+  const { pathname } = useLocation()
+  if (pathname.startsWith('/share/')) return <Routes><Route path="/share/:id/:sig" element={<SharedInvoice />} /></Routes>
   if (loading) return <Spinner />
 
   if (!user) {

@@ -25,7 +25,7 @@ class Voucher extends Model
     public const TYPES = [...self::INVOICE_TYPES, ...self::ENTRY_TYPES];
 
     protected $fillable = [
-        'company_id', 'type', 'number', 'date', 'party_ledger_id', 'party_name', 'party_gstin', 'place_of_supply',
+        'company_id', 'type', 'number', 'series', 'date', 'party_ledger_id', 'party_name', 'party_gstin', 'place_of_supply',
         'is_inter_state', 'reverse_charge', 'reference_no', 'reference_date', 'due_date', 'narration', 'subtotal',
         'discount', 'taxable_amount', 'cgst', 'sgst', 'igst', 'cess', 'round_off', 'total', 'status', 'meta',
         'created_by',

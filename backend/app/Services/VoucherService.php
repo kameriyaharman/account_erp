@@ -33,9 +33,14 @@ class VoucherService
     {
         return DB::transaction(function () use ($data) {
             $this->assertDateOpen($data['date']);
+            $number = trim((string) ($data['number'] ?? ''));
+            if ($number !== '') {
+                $this->assertNumberFree($data['type'], $number);
+            }
             $voucher = new Voucher([
                 'type' => $data['type'],
-                'number' => $data['number'] ?? $this->nextNumber($data['type'], $data['date']),
+                'number' => $number !== '' ? $number : $this->nextNumber($data['type'], $data['date'], $data['series'] ?? null),
+                'series' => $data['series'] ?? null,
                 'status' => 'posted',
                 'created_by' => auth()->id(),
             ]);
@@ -57,6 +62,11 @@ class VoucherService
             $this->assertDateOpen($data['date']);
             $old = $this->snapshot($voucher);
             $data['type'] = $voucher->type;
+            $number = trim((string) ($data['number'] ?? ''));
+            if ($number !== '' && $number !== $voucher->number) {
+                $this->assertNumberFree($voucher->type, $number, $voucher->id);
+                $voucher->number = $number;
+            }
             $this->clearPostings($voucher);
             $voucher->items()->delete();
             $this->fillAndPost($voucher, $data);
@@ -127,6 +137,7 @@ class VoucherService
 
             foreach ($lines as $i => $line) {
                 $voucher->items()->create([
+                    'line_kind' => $line['line_kind'] ?? 'item',
                     'item_id' => $line['item_id'] ?? null,
                     'ledger_id' => $line['ledger_id'],
                     'description' => $line['description'],
@@ -196,7 +207,42 @@ class VoucherService
             ];
         }
 
+        // freight, packing, other charges or a bill discount (negative). With a GST rate they are taxed
+        // like an item line; without one they are added to (or taken off) the total after GST.
+        foreach ($data['charges'] ?? [] as $c) {
+            $amount = round((float) ($c['amount'] ?? 0), 2);
+            if ($amount == 0.0) {
+                continue;
+            }
+            $hasGst = isset($c['gst_rate']) && $c['gst_rate'] !== '' && $c['gst_rate'] !== null;
+            $lines[] = [
+                'line_kind' => 'charge', 'item_id' => null, 'ledger_id' => $defaultLedger,
+                'description' => trim((string) ($c['name'] ?? '')) ?: ($amount < 0 ? 'Discount' : 'Other charges'),
+                'hsn_sac' => $c['hsn_sac'] ?? null, 'unit' => null, 'qty' => 1, 'rate' => $amount, 'discount_percent' => 0,
+                'gst_rate' => $hasGst ? (float) $c['gst_rate'] : 0, 'cess_rate' => 0,
+                'tax_category' => $hasGst ? 'taxable' : 'non_gst', 'price_includes_tax' => false, 'track_stock' => false,
+            ];
+        }
+
+        // a composition or unregistered business cannot charge GST: its sales are a "bill of supply";
+        // and a composition or unregistered supplier does not charge GST either
+        $noGst = $isSalesSide
+            ? in_array($company->gst_type, ['composition', 'unregistered'], true)
+            : in_array($party->gst_type, ['composition', 'unregistered', 'consumer'], true) && empty($data['reverse_charge']);
+        if ($noGst) {
+            foreach ($lines as &$l) {
+                $l['gst_rate'] = 0;
+                $l['cess_rate'] = 0;
+                if ($l['tax_category'] === 'taxable') {
+                    $l['tax_category'] = $isSalesSide && $company->gst_type === 'composition' ? 'exempt' : 'non_gst';
+                }
+            }
+            unset($l);
+        }
+
         $calc = $this->gst->calculate($lines, $interState, $data['round_off'] ?? true);
+        // taxable amount on the bill counts only the GST lines; charges without GST are outside it
+        $calc['totals']['taxable_amount'] = round(array_sum(array_map(fn ($l) => (($l['line_kind'] ?? 'item') === 'charge' && $l['tax_category'] === 'non_gst') ? 0 : $l['taxable_value'], $calc['lines'])), 2);
 
         $header = [
             ...$calc['totals'],
@@ -242,8 +288,12 @@ class VoucherService
         }
 
         $taxTotal = 0;
+        $noCredit = ! $salesSide && in_array($this->current->require()->gst_type, ['composition', 'unregistered'], true);
         foreach (['cgst', 'sgst', 'igst', 'cess'] as $head) {
-            if ($header[$head] > 0) {
+            if ($header[$head] > 0 && $noCredit && ! $rcm) {
+                // no input tax credit: the tax is added to the purchase cost
+                $entries[] = [$lines[0]['ledger_id'], $incomeSide, $header[$head]];
+            } elseif ($header[$head] > 0) {
                 $entries[] = [$this->systemLedger("{$side}_{$head}"), $incomeSide, $header[$head]];
                 $taxTotal += $header[$head];
                 if ($rcm) {
@@ -362,30 +412,67 @@ class VoucherService
             ?? throw ValidationException::withMessages(['ledger' => "System ledger {$code} is missing."]);
     }
 
-    public function nextNumber(string $type, string $date): string
+    public function nextNumber(string $type, string $date, ?string $series = null): string
     {
-        $fyStart = Company::fyStartFor($date);
-        $series = VoucherSeries::where('voucher_type', $type)->where('fy_start', $fyStart->toDateString())->lockForUpdate()->first()
-            ?? VoucherSeries::create(['voucher_type' => $type, 'prefix' => self::PREFIX[$type], 'fy_start' => $fyStart, 'next_number' => 1, 'pad' => 4]);
-
-        $fy = $fyStart->format('y').'-'.$fyStart->copy()->addYear()->format('y');
+        $row = $this->series($type, $date, $series, true);
         do {
-            $number = sprintf('%s/%s/%s', $series->prefix, $fy, str_pad((string) $series->next_number, $series->pad, '0', STR_PAD_LEFT));
-            $series->next_number++;
-            $series->save();
+            $number = $this->format($row, $row->next_number);
+            $row->next_number++;
+            $row->save();
         } while (Voucher::where('type', $type)->where('number', $number)->exists());
 
         return $number;
     }
 
     /** The number the next voucher of this type will get, without reserving it. */
-    public function peekNumber(string $type, string $date): string
+    public function peekNumber(string $type, string $date, ?string $series = null): string
     {
-        $fyStart = Company::fyStartFor($date);
-        $series = VoucherSeries::where('voucher_type', $type)->where('fy_start', $fyStart->toDateString())->first();
-        $fy = $fyStart->format('y').'-'.$fyStart->copy()->addYear()->format('y');
+        $row = $this->series($type, $date, $series, false);
+        $n = $row->next_number;
+        while (Voucher::where('type', $type)->where('number', $this->format($row, $n))->exists()) {
+            $n++;
+        }
 
-        return sprintf('%s/%s/%s', $series->prefix ?? self::PREFIX[$type], $fy, str_pad((string) ($series->next_number ?? 1), $series->pad ?? 4, '0', STR_PAD_LEFT));
+        return $this->format($row, $n);
+    }
+
+    /** The numbering series for a type and financial year; a new year starts at 1 with last year's settings. */
+    public function series(string $type, string $date, ?string $name = null, bool $lock = false): VoucherSeries
+    {
+        $fyStart = Company::fyStartFor($date)->toDateString();
+        $name = $name ?: 'Main';
+        $q = VoucherSeries::where('voucher_type', $type)->where('fy_start', $fyStart)->where('name', $name);
+        $row = $lock ? $q->lockForUpdate()->first() : $q->first();
+        if ($row) {
+            return $row;
+        }
+        $last = VoucherSeries::where('voucher_type', $type)->where('name', $name)->orderByDesc('fy_start')->first();
+        if (! $last && $name !== 'Main') {
+            throw ValidationException::withMessages(['series' => "Bill series \"{$name}\" was not found."]);
+        }
+        $row = new VoucherSeries(['voucher_type' => $type, 'name' => $name, 'prefix' => $last->prefix ?? self::PREFIX[$type],
+            'include_fy' => $last->include_fy ?? true, 'fy_start' => $fyStart, 'next_number' => 1, 'pad' => $last->pad ?? 4]);
+
+        return $lock ? tap($row)->save() : $row;
+    }
+
+    public function format(VoucherSeries $s, int $n): string
+    {
+        $fy = Carbon::parse($s->fy_start);
+        $num = str_pad((string) $n, $s->pad, '0', STR_PAD_LEFT);
+        if (! $s->include_fy) {
+            return $s->prefix.$num;
+        }
+
+        return ltrim(sprintf('%s/%s-%s/%s', $s->prefix, $fy->format('y'), $fy->copy()->addYear()->format('y'), $num), '/');
+    }
+
+    private function assertNumberFree(string $type, string $number, ?int $except = null): void
+    {
+        $taken = Voucher::where('type', $type)->where('number', $number)->when($except, fn ($q) => $q->where('id', '!=', $except))->exists();
+        if ($taken) {
+            throw ValidationException::withMessages(['number' => "Bill number {$number} is already used. Please use another number."]);
+        }
     }
 
     private function assertDateOpen(Carbon|string $date): void

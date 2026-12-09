@@ -77,27 +77,121 @@ function Section({ title, groups, total }: { title: string; groups: any[]; total
   )
 }
 
+type Group = { group: string; total: number; ledgers: { ledger_id: number | null; ledger: string; amount: number }[] }
+type TRow = { label: string; amount: number; group?: Group; bold?: boolean }
+
+/** Tally-style side-by-side statement. With annexure: groups only, details listed below as Annexure 1, 2… */
+function TStatement({ left, right, leftTitle, rightTitle, annex }: { left: TRow[]; right: TRow[]; leftTitle: string; rightTitle: string; annex: boolean }) {
+  const numbered: Group[] = []
+  const ref = (g?: Group) => { if (!g || !g.ledgers.length) return null; numbered.push(g); return numbered.length }
+  const side = (rows: TRow[]) => rows.map((r) => ({ ...r, annexNo: annex ? ref(r.group) : null }))
+  const L = side(left), R = side(right)
+  const total = (rows: TRow[]) => rows.reduce((a, r) => a + r.amount, 0)
+  const Col = ({ rows, title }: { rows: ReturnType<typeof side>; title: string }) => (
+    <div className="flex flex-col">
+      <div className="flex justify-between bg-slate-50 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500"><span>{title}</span><span>Amount ₹</span></div>
+      <div className="flex-1">
+        {rows.map((r, i) => (
+          <div key={i} className="border-t border-slate-100 px-4 py-2">
+            <div className={`flex justify-between gap-3 text-sm ${r.bold ? 'font-semibold text-slate-900' : 'font-medium text-slate-800'}`}>
+              <span>{r.label}{r.annexNo && <span className="ml-1.5 text-xs font-normal text-brand-700">(Annexure {r.annexNo})</span>}</span>
+              <span className="num">{money(r.amount)}</span>
+            </div>
+            {!annex && r.group && r.group.ledgers.map((l, k) => (
+              <div key={k} className="flex justify-between gap-3 py-0.5 pl-4 text-[13px] text-slate-500">
+                {l.ledger_id ? <Link to={`/reports/ledger/${l.ledger_id}`} className="hover:text-brand-700">{l.ledger}</Link> : <span>{l.ledger}</span>}
+                <span className="num">{money(l.amount)}</span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+      <div className="flex justify-between border-t-2 border-slate-300 bg-slate-50/70 px-4 py-3 font-bold text-slate-900"><span>Total</span><span className="num">{money(total(rows))}</span></div>
+    </div>
+  )
+  return (
+    <>
+      <Card className="grid overflow-hidden md:grid-cols-2 md:divide-x md:divide-slate-200 print:grid-cols-2 print:divide-x">
+        <Col rows={L} title={leftTitle} />
+        <Col rows={R} title={rightTitle} />
+      </Card>
+      {annex && numbered.length > 0 && (
+        <div className="mt-6 grid gap-4 md:grid-cols-2 print:grid-cols-2">
+          {numbered.map((g, i) => (
+            <Card key={i} className="p-4 break-inside-avoid">
+              <p className="mb-2 text-sm font-semibold text-slate-900">Annexure {i + 1}: {g.group}</p>
+              {g.ledgers.map((l, k) => (
+                <div key={k} className="flex justify-between gap-3 border-t border-slate-50 py-1 text-[13px] text-slate-600">
+                  {l.ledger_id ? <Link to={`/reports/ledger/${l.ledger_id}`} className="hover:text-brand-700">{l.ledger}</Link> : <span>{l.ledger}</span>}
+                  <span className="num">{money(l.amount)}</span>
+                </div>
+              ))}
+              <div className="mt-1 flex justify-between border-t border-slate-200 pt-1.5 text-sm font-semibold"><span>Total</span><span className="num">{money(g.total)}</span></div>
+            </Card>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+function ViewToggle({ view, setView, annex, setAnnex }: { view: string; setView: (v: 'side' | 'list') => void; annex: boolean; setAnnex: (b: boolean) => void }) {
+  return (
+    <div className="no-print mb-4 flex flex-wrap items-center gap-3">
+      <div className="flex gap-1 rounded-2xl bg-slate-100 p-1 text-sm">
+        {([['side', 'Side by side (Tally style)'], ['list', 'Simple list']] as const).map(([k, l]) => (
+          <button key={k} type="button" onClick={() => setView(k)} className={`rounded-xl px-3 py-1.5 font-semibold transition ${view === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>{l}</button>
+        ))}
+      </div>
+      {view === 'side' && <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={annex} onChange={(e) => setAnnex(e.target.checked)} className="size-4 accent-brand-700" /> Show details as annexure</label>}
+    </div>
+  )
+}
+
+const useStatementView = () => {
+  const [view, setView] = useState<'side' | 'list'>(() => (localStorage.getItem('stmt-view') as 'side' | 'list') ?? 'side')
+  const [annex, setAnnex] = useState(() => localStorage.getItem('stmt-annex') === '1')
+  return { view, annex, setView: (v: 'side' | 'list') => { localStorage.setItem('stmt-view', v); setView(v) }, setAnnex: (b: boolean) => { localStorage.setItem('stmt-annex', b ? '1' : '0'); setAnnex(b) } }
+}
+
 export function ProfitLoss() {
   const { from, to, bar } = usePeriod()
   const { data } = useQuery({ queryKey: ['pl', from, to], queryFn: () => api('/reports/profit-loss', { query: { from, to } }) })
   const sum = (g: any[]) => g.reduce((s, x) => s + x.total, 0)
+  const sv = useStatementView()
+  const t = (gs: Group[]): TRow[] => gs.map((g) => ({ label: g.group, amount: g.total, group: g }))
+  const gp = data?.gross_profit ?? 0, np = data?.net_profit ?? 0
   return (
     <div>
       <PageHeader title="Profit & loss" back="/reports" actions={<Actions />} />
       {bar}
       {!data ? <Spinner /> : (
         <>
-          <Card className={`mb-4 p-5 ${data.net_profit >= 0 ? 'bg-emerald-50' : 'bg-red-50'}`}>
-            <p className="text-sm text-slate-600">{data.net_profit >= 0 ? 'Net profit' : 'Net loss'} from {date(from)} to {date(to)}</p>
-            <p className={`text-3xl font-bold num ${data.net_profit >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>₹{money(Math.abs(data.net_profit))}</p>
-            <p className="text-sm text-slate-600">Gross profit ₹{money(data.gross_profit)}</p>
+          <Card className={`mb-4 p-5 ${np >= 0 ? 'bg-emerald-50' : 'bg-red-50'}`}>
+            <p className="text-sm text-slate-600">{np >= 0 ? 'Net profit' : 'Net loss'} from {date(from)} to {date(to)}</p>
+            <p className={`text-3xl font-bold num ${np >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>₹{money(Math.abs(np))}</p>
+            <p className="text-sm text-slate-600">Gross {gp >= 0 ? 'profit' : 'loss'} ₹{money(Math.abs(gp))}</p>
           </Card>
-          <div className="grid gap-4 md:grid-cols-2">
-            <Section title="Sales & direct income" groups={[...data.direct_income, { group: 'Closing stock', total: data.closing_stock, ledgers: [] }]} total={sum(data.direct_income) + data.closing_stock} />
-            <Section title="Purchases & direct expenses" groups={[{ group: 'Opening stock', total: data.opening_stock, ledgers: [] }, ...data.direct_expense]} total={sum(data.direct_expense) + data.opening_stock} />
-            <Section title="Other income" groups={data.indirect_income} total={sum(data.indirect_income)} />
-            <Section title="Other expenses" groups={data.indirect_expense} total={sum(data.indirect_expense)} />
-          </div>
+          <ViewToggle {...sv} />
+          {sv.view === 'side' ? (
+            <>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Trading account</p>
+              <TStatement annex={sv.annex} leftTitle="Particulars (Dr)" rightTitle="Particulars (Cr)"
+                left={[{ label: 'Opening stock', amount: data.opening_stock }, ...t(data.direct_expense), ...(gp >= 0 ? [{ label: 'Gross profit c/o', amount: gp, bold: true }] : [])]}
+                right={[...t(data.direct_income), { label: 'Closing stock', amount: data.closing_stock }, ...(gp < 0 ? [{ label: 'Gross loss c/o', amount: -gp, bold: true }] : [])]} />
+              <p className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wider text-slate-500">Profit & loss account</p>
+              <TStatement annex={sv.annex} leftTitle="Particulars (Dr)" rightTitle="Particulars (Cr)"
+                left={[...(gp < 0 ? [{ label: 'Gross loss b/f', amount: -gp, bold: true }] : []), ...t(data.indirect_expense), ...(np >= 0 ? [{ label: 'Net profit', amount: np, bold: true }] : [])]}
+                right={[...(gp >= 0 ? [{ label: 'Gross profit b/f', amount: gp, bold: true }] : []), ...t(data.indirect_income), ...(np < 0 ? [{ label: 'Net loss', amount: -np, bold: true }] : [])]} />
+            </>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              <Section title="Sales & direct income" groups={[...data.direct_income, { group: 'Closing stock', total: data.closing_stock, ledgers: [] }]} total={sum(data.direct_income) + data.closing_stock} />
+              <Section title="Purchases & direct expenses" groups={[{ group: 'Opening stock', total: data.opening_stock, ledgers: [] }, ...data.direct_expense]} total={sum(data.direct_expense) + data.opening_stock} />
+              <Section title="Other income" groups={data.indirect_income} total={sum(data.indirect_income)} />
+              <Section title="Other expenses" groups={data.indirect_expense} total={sum(data.indirect_expense)} />
+            </div>
+          )}
         </>
       )}
     </div>
@@ -107,15 +201,24 @@ export function ProfitLoss() {
 export function BalanceSheet() {
   const { to, bar } = usePeriod(true)
   const { data } = useQuery({ queryKey: ['bs', to], queryFn: () => api('/reports/balance-sheet', { query: { to } }) })
+  const sv = useStatementView()
+  const t = (gs: Group[]): TRow[] => gs.map((g) => ({ label: g.group, amount: g.total, group: g }))
   return (
     <div>
       <PageHeader title="Balance sheet" subtitle={`As on ${date(to)}`} back="/reports" actions={<Actions />} />
       {bar}
       {!data ? <Spinner /> : (
-        <div className="grid gap-4 md:grid-cols-2">
-          <Section title="Liabilities & capital (what I owe)" groups={data.liabilities} total={data.total_liabilities} />
-          <Section title="Assets (what I own)" groups={data.assets} total={data.total_assets} />
-        </div>
+        <>
+          <ViewToggle {...sv} />
+          {sv.view === 'side' ? (
+            <TStatement annex={sv.annex} leftTitle="Liabilities & capital" rightTitle="Assets" left={t(data.liabilities)} right={t(data.assets)} />
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              <Section title="Liabilities & capital (what I owe)" groups={data.liabilities} total={data.total_liabilities} />
+              <Section title="Assets (what I own)" groups={data.assets} total={data.total_assets} />
+            </div>
+          )}
+        </>
       )}
     </div>
   )

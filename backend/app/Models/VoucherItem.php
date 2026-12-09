@@ -10,7 +10,7 @@ class VoucherItem extends Model
     public $timestamps = false;
 
     protected $fillable = [
-        'voucher_id', 'item_id', 'ledger_id', 'description', 'hsn_sac', 'qty', 'unit', 'rate', 'discount_percent',
+        'voucher_id', 'line_kind', 'item_id', 'ledger_id', 'description', 'hsn_sac', 'qty', 'unit', 'rate', 'discount_percent',
         'discount_amount', 'taxable_value', 'tax_category', 'gst_rate', 'cgst', 'sgst', 'igst', 'cess', 'total',
         'sort',
     ];

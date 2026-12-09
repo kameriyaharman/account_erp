@@ -175,7 +175,7 @@ class ReportService
         $company = $this->current->require();
         $moves = $this->movements(null, $asOf);
         $groups = AccountGroup::all()->keyBy('id');
-        $assets = $liabilities = [];
+        $assets = $liabilities = $taxes = [];
         $openingSum = 0.0;
 
         foreach (Ledger::all() as $ledger) {
@@ -189,11 +189,26 @@ class ReportService
             if ($bal == 0) {
                 continue;
             }
+            // GST ledgers are shown together and netted (output tax minus input credit), like Tally
+            if ($ledger->type === 'tax') {
+                $taxes[] = ['ledger_id' => $ledger->id, 'ledger' => $ledger->name, 'bal' => $bal];
+
+                continue;
+            }
             // a ledger sits on the side its balance says, e.g. an overdrawn bank shows as a liability
             if ($bal > 0) {
                 $assets[$primary->name][] = ['ledger_id' => $ledger->id, 'ledger' => $ledger->name, 'amount' => $bal];
             } else {
                 $liabilities[$primary->name][] = ['ledger_id' => $ledger->id, 'ledger' => $ledger->name, 'amount' => -$bal];
+            }
+        }
+
+        $netTax = array_sum(array_column($taxes, 'bal'));
+        foreach ($taxes as $t) {
+            if ($netTax <= 0) {
+                $liabilities['Duties & Taxes'][] = ['ledger_id' => $t['ledger_id'], 'ledger' => $t['ledger'], 'amount' => -$t['bal']];
+            } else {
+                $assets['GST input credit'][] = ['ledger_id' => $t['ledger_id'], 'ledger' => $t['ledger'], 'amount' => $t['bal']];
             }
         }
 

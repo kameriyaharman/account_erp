@@ -46,7 +46,7 @@ class VoucherController extends Controller
     }
 
     /** Extra details for the printed invoice: amount in words, bank details, terms, HSN-wise tax summary. */
-    private function printData(Voucher $voucher): array
+    public function printData(Voucher $voucher): array
     {
         $company = app(CurrentCompany::class)->require();
         $settings = $company->settings ?? [];
@@ -54,7 +54,7 @@ class VoucherController extends Controller
             ->when($settings['invoice_bank_ledger_id'] ?? null, fn ($q, $id) => $q->where('id', $id), fn ($q) => $q->whereNotNull('bank_account_no'))
             ->first();
 
-        $hsn = $voucher->items->groupBy(fn ($i) => ($i->hsn_sac ?: '-').'|'.(float) $i->gst_rate)->map(fn ($rows) => [
+        $hsn = $voucher->items->reject(fn ($i) => $i->line_kind === 'charge' && $i->tax_category === 'non_gst')->groupBy(fn ($i) => ($i->hsn_sac ?: '-').'|'.(float) $i->gst_rate)->map(fn ($rows) => [
             'hsn_sac' => $rows->first()->hsn_sac,
             'gst_rate' => (float) $rows->first()->gst_rate,
             'taxable' => round($rows->sum('taxable_value'), 2),
@@ -66,12 +66,32 @@ class VoucherController extends Controller
         return [
             'amount_in_words' => AmountInWords::rupees((float) $voucher->total),
             'place_of_supply' => $voucher->place_of_supply ? $voucher->place_of_supply.'-'.IndianStates::name($voucher->place_of_supply) : null,
-            'bank' => $bank ? ['name' => $bank->name, 'account_no' => $bank->bank_account_no, 'ifsc' => $bank->bank_ifsc] : null,
+            'bank' => $bank ? ['name' => $bank->bank_name ?: $bank->name, 'branch' => $bank->bank_branch, 'account_no' => $bank->bank_account_no, 'ifsc' => $bank->bank_ifsc] : null,
             'terms' => $settings['invoice_terms'] ?? "Goods once sold will not be taken back.\nInterest @18% p.a. will be charged if payment is delayed beyond the due date.\nSubject to local jurisdiction.",
             'note' => $settings['invoice_note'] ?? 'Thank you for your business!',
             'upi' => $settings['upi_id'] ?? null,
             'hsn_summary' => $hsn,
+            'title' => $this->title($voucher, $company),
+            'logo' => $settings['logo'] ?? null,
+            'theme' => $settings['invoice_theme'] ?? 'navy',
+            'layout' => $settings['invoice_layout'] ?? 'modern',
+            'signature' => $settings['signature'] ?? null,
+            'share_path' => $voucher->isInvoice() || in_array($voucher->type, ['receipt', 'payment'], true) ? PublicInvoiceController::path($voucher) : null,
+            'company' => $company->only(['name', 'legal_name', 'gstin', 'gst_type', 'pan', 'state_code', 'address', 'city', 'pincode', 'phone', 'email']) + ['state_name' => IndianStates::name($company->state_code)],
         ];
+    }
+
+    private function title(Voucher $voucher, $company): string
+    {
+        $noGst = ! $company->gstin || in_array($company->gst_type, ['composition', 'unregistered'], true);
+
+        return match ($voucher->type) {
+            'sales' => $noGst ? 'Bill of Supply' : 'Tax Invoice',
+            'purchase' => 'Purchase Bill',
+            'credit_note' => 'Credit Note',
+            'debit_note' => 'Debit Note',
+            default => ucfirst($voucher->type),
+        };
     }
 
     public function store(Request $request)
@@ -108,9 +128,9 @@ class VoucherController extends Controller
     public function nextNumber(Request $request)
     {
         $this->ensureCan($request, 'vouchers.view');
-        $data = $request->validate(['type' => ['required', Rule::in(Voucher::TYPES)], 'date' => 'required|date']);
+        $data = $request->validate(['type' => ['required', Rule::in(Voucher::TYPES)], 'date' => 'required|date', 'series' => 'nullable|string|max:30']);
 
-        return ['number' => $this->service->peekNumber($data['type'], $data['date'])];
+        return ['number' => $this->service->peekNumber($data['type'], $data['date'], $data['series'] ?? null)];
     }
 
     private function validated(Request $request): array
@@ -123,6 +143,12 @@ class VoucherController extends Controller
             'type' => ['required', Rule::in(Voucher::TYPES)],
             'date' => 'required|date',
             'number' => 'nullable|string|max:40',
+            'series' => 'nullable|string|max:30',
+            'charges' => 'nullable|array|max:10',
+            'charges.*.name' => 'nullable|string|max:60',
+            'charges.*.amount' => 'required_with:charges|numeric',
+            'charges.*.gst_rate' => 'nullable|numeric|min:0|max:40',
+            'charges.*.hsn_sac' => 'nullable|string|max:10',
             'party_ledger_id' => [$invoice ? 'required' : 'nullable', 'integer', $ledgerExists],
             'party_name' => 'nullable|string|max:150',
             'party_gstin' => 'nullable|string|max:15',

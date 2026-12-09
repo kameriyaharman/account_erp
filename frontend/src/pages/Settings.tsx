@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ApiError, post, put } from '../lib/api'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ImagePlus, Plus, Trash2 } from 'lucide-react'
+import { ApiError, api, post, put } from '../lib/api'
+import { THEMES, imageToDataUrl, type ThemeKey } from '../lib/themes'
 import { GstinField, fillFromGstin } from '../components/GstinField'
 import { useAuth } from '../lib/auth'
 import { useLedgers, useStates } from '../lib/hooks'
-import { Button, Card, ErrorBox, Field, Input, PageHeader, Select } from '../components/ui'
+import { Button, Card, ErrorBox, Field, Input, Modal, PageHeader, Select } from '../components/ui'
 
 const DEFAULT_TERMS = 'Goods once sold will not be taken back.\nInterest @18% p.a. will be charged if payment is delayed beyond the due date.\nSubject to local jurisdiction.'
 
-const blank = { name: '', legal_name: '', gstin: '', state_code: '', pan: '', address: '', city: '', pincode: '', phone: '', email: '' }
+const blank = { name: '', legal_name: '', gstin: '', gst_type: 'regular', state_code: '', pan: '', address: '', city: '', pincode: '', phone: '', email: '' }
 
 function CompanyFields({ f, set, setAll, error }: { f: typeof blank; set: (k: keyof typeof blank, v: string) => void; setAll: (f: typeof blank) => void; error: ApiError | null }) {
   const { data: states = [] } = useStates()
@@ -17,7 +20,13 @@ function CompanyFields({ f, set, setAll, error }: { f: typeof blank; set: (k: ke
       <Field label="Business name" error={error?.field('name')}><Input value={f.name} onChange={(e) => set('name', e.target.value)} required /></Field>
       <Field label="Legal name"><Input value={f.legal_name} onChange={(e) => set('legal_name', e.target.value)} /></Field>
       <GstinField label="GSTIN" value={f.gstin} error={error?.field('gstin')} onChange={(v) => set('gstin', v)}
-        onResult={(r) => setAll(fillFromGstin(f, r, { name: 'name', legal_name: 'legal_name', address: 'address', city: 'city', pincode: 'pincode', pan: 'pan' }))} />
+        onResult={(r) => setAll(fillFromGstin(f, r, { name: 'name', legal_name: 'legal_name', address: 'address', city: 'city', pincode: 'pincode', pan: 'pan', gst_type: 'gst_type' }))}
+        onPartial={(x) => { if (x.state_code) set('state_code', x.state_code); if (x.pan) set('pan', x.pan) }} />
+      <Field label="GST registration type" hint={f.gst_type === 'composition' ? 'Your sales bills print as "Bill of Supply" with no GST.' : f.gst_type === 'unregistered' ? 'No GST is charged on your bills.' : 'GST is charged on your bills (Tax Invoice).'}>
+        <Select value={f.gst_type} onChange={(e) => set('gst_type', e.target.value)}>
+          <option value="regular">Regular GST</option><option value="composition">Composition scheme</option><option value="unregistered">Not registered for GST</option>
+        </Select>
+      </Field>
       <Field label="State" error={error?.field('state_code')}><Select value={f.state_code} onChange={(e) => set('state_code', e.target.value)} required><option value="">Select</option>{states.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}</Select></Field>
       <Field label="PAN"><Input value={f.pan} maxLength={10} onChange={(e) => set('pan', e.target.value.toUpperCase())} /></Field>
       <Field label="Phone"><Input value={f.phone} onChange={(e) => set('phone', e.target.value)} /></Field>
@@ -38,11 +47,19 @@ export function Settings() {
   const [saved, setSaved] = useState(false)
   useEffect(() => { if (company) setF(Object.fromEntries(Object.keys(blank).map((k) => [k, (company as any)[k] ?? ''])) as typeof blank) }, [company])
   const { data: banks = [] } = useLedgers('bank')
-  const [inv, setInv] = useState({ invoice_terms: '', invoice_note: '', upi_id: '', invoice_bank_ledger_id: '' })
-  useEffect(() => { const st = company?.settings ?? {}; setInv({ invoice_terms: st.invoice_terms ?? DEFAULT_TERMS, invoice_note: st.invoice_note ?? 'Thank you for your business!', upi_id: st.upi_id ?? '', invoice_bank_ledger_id: st.invoice_bank_ledger_id ? String(st.invoice_bank_ledger_id) : '' }) }, [company])
+  const [inv, setInv] = useState({ invoice_terms: '', invoice_note: '', upi_id: '', invoice_bank_ledger_id: '', invoice_theme: 'navy', invoice_layout: 'modern', logo: '', signature: '' })
+  const [imgErr, setImgErr] = useState('')
+  useEffect(() => { const st = company?.settings ?? {}; setInv({ invoice_terms: st.invoice_terms ?? DEFAULT_TERMS, invoice_note: st.invoice_note ?? 'Thank you for your business!', upi_id: st.upi_id ?? '', invoice_bank_ledger_id: st.invoice_bank_ledger_id ? String(st.invoice_bank_ledger_id) : '',
+    invoice_theme: st.invoice_theme ?? 'navy', invoice_layout: st.invoice_layout ?? 'modern', logo: st.logo ?? '', signature: st.signature ?? '' }) }, [company])
+  const pick = (k: 'logo' | 'signature') => async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]; e.target.value = ''
+    if (!file) return
+    setImgErr('')
+    try { const url = await imageToDataUrl(file, k === 'logo' ? 480 : 360, k === 'logo' ? 240 : 140); setInv((p) => ({ ...p, [k]: url })) } catch (er) { setImgErr((er as Error).message) }
+  }
   const save = async () => {
     setError(null); setSaved(false)
-    const settings = { ...(company?.settings ?? {}), ...inv, upi_id: inv.upi_id || null, invoice_bank_ledger_id: inv.invoice_bank_ledger_id ? Number(inv.invoice_bank_ledger_id) : null }
+    const settings = { ...inv, upi_id: inv.upi_id || null, invoice_bank_ledger_id: inv.invoice_bank_ledger_id ? Number(inv.invoice_bank_ledger_id) : null, logo: inv.logo || null, signature: inv.signature || null }
     try { await put('/company', { ...clean(f), settings }); await refresh(); setSaved(true) } catch (e) { setError(e as ApiError) }
   }
   return (
@@ -64,8 +81,112 @@ export function Settings() {
         </Field>
         <Field label="Footer note" className="md:col-span-2"><Input value={inv.invoice_note} onChange={(e) => setInv({ ...inv, invoice_note: e.target.value })} /></Field>
       </Card>
+
+      <h2 className="mb-3 mt-8 text-lg font-bold text-slate-900">Invoice look</h2>
+      <Card className="grid gap-5 p-5 md:grid-cols-2">
+        {(['logo', 'signature'] as const).map((k) => (
+          <div key={k}>
+            <p className="mb-1.5 text-sm font-medium text-slate-700">{k === 'logo' ? 'Business logo' : 'Signature / stamp'}</p>
+            <div className="flex items-center gap-3">
+              <label className="flex h-20 w-40 cursor-pointer items-center justify-center overflow-hidden rounded-xl border border-dashed border-slate-300 bg-slate-50 text-slate-400 hover:border-brand-400 hover:text-brand-700">
+                {inv[k] ? <img src={inv[k]} alt={k} className="max-h-full max-w-full object-contain" /> : <span className="flex items-center gap-1.5 text-xs font-semibold"><ImagePlus className="size-4" /> Upload</span>}
+                <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={pick(k)} />
+              </label>
+              {inv[k] && <button type="button" onClick={() => setInv({ ...inv, [k]: '' })} className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"><Trash2 className="size-3.5" /> Remove</button>}
+            </div>
+            <p className="mt-1.5 text-xs text-slate-500">{k === 'logo' ? 'PNG or JPG. Shown at the top of every invoice.' : 'Printed above "Authorised signatory".'}</p>
+          </div>
+        ))}
+        {imgErr && <p className="text-sm text-red-600 md:col-span-2">{imgErr}</p>}
+        <div className="md:col-span-2">
+          <p className="mb-2 text-sm font-medium text-slate-700">Colour</p>
+          <div className="flex flex-wrap gap-2">
+            {(Object.keys(THEMES) as ThemeKey[]).map((k) => (
+              <button key={k} type="button" onClick={() => setInv({ ...inv, invoice_theme: k })}
+                className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium transition ${inv.invoice_theme === k ? 'border-brand-500 bg-brand-50 ring-2 ring-brand-200' : 'border-slate-200 hover:border-slate-300'}`}>
+                <span className="flex overflow-hidden rounded-full ring-1 ring-black/10"><span className="size-4" style={{ background: THEMES[k].c1 }} /><span className="size-4" style={{ background: THEMES[k].c2 }} /></span>{THEMES[k].label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="md:col-span-2">
+          <p className="mb-2 text-sm font-medium text-slate-700">Style</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {([['modern', 'Modern', 'Rounded boxes, colour band on top'], ['classic', 'Classic', 'Boxed lines like a printed bill book (Tally style)']] as const).map(([k, l, d]) => (
+              <button key={k} type="button" onClick={() => setInv({ ...inv, invoice_layout: k })} className={`rounded-xl border p-3 text-left transition ${inv.invoice_layout === k ? 'border-brand-500 bg-brand-50 ring-2 ring-brand-200' : 'border-slate-200 hover:border-slate-300'}`}>
+                <p className="font-semibold text-slate-900">{l}</p><p className="text-xs text-slate-500">{d}</p>
+              </button>
+            ))}
+          </div>
+        </div>
+      </Card>
       <div className="mt-4 flex items-center gap-3"><Button size="lg" onClick={save}>Save changes</Button>{saved && <span className="text-sm text-emerald-700">Saved</span>}</div>
+
+      <SeriesSettings />
     </div>
+  )
+}
+
+type Series = { voucher_type: string; name: string; prefix: string; include_fy: boolean; next_number: number; pad: number; example: string }
+const SERIES_LABEL: Record<string, string> = { sales: 'Sales invoice', purchase: 'Purchase (our ref.)', credit_note: 'Credit note', debit_note: 'Debit note', receipt: 'Money in (receipt)', payment: 'Money out (payment)', contra: 'Bank / cash transfer', journal: 'Journal' }
+
+/** Bill numbers: prefix, next number and extra series for sales. */
+function SeriesSettings() {
+  const qc = useQueryClient()
+  const { data = [] } = useQuery({ queryKey: ['series'], queryFn: () => api<Series[]>('/series') })
+  const [edit, setEdit] = useState<(Series & { isNew?: boolean }) | null>(null)
+  const [error, setError] = useState<ApiError | null>(null)
+  const [busy, setBusy] = useState(false)
+  const preview = (s: Series) => {
+    const n = String(s.next_number || 1).padStart(s.pad || 1, '0')
+    if (!s.include_fy) return s.prefix + n
+    const d = new Date(); const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1
+    return `${s.prefix ? s.prefix + '/' : ''}${String(y).slice(2)}-${String(y + 1).slice(2)}/${n}`
+  }
+  const save = async () => {
+    if (!edit) return
+    setBusy(true); setError(null)
+    try { await (edit.isNew ? post : put)('/series', edit); await qc.invalidateQueries({ queryKey: ['series'] }); setEdit(null) } catch (e) { setError(e as ApiError) } finally { setBusy(false) }
+  }
+  return (
+    <>
+      <h2 className="mb-1 mt-10 text-lg font-bold text-slate-900">Bill numbers</h2>
+      <p className="mb-3 text-sm text-slate-500">Choose how numbers look and where they start. You can also type any number yourself on a bill.</p>
+      <Card>
+        {data.map((s) => (
+          <div key={s.voucher_type + s.name} className="flex items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0 md:px-5">
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-slate-800">{SERIES_LABEL[s.voucher_type]}{s.name !== 'Main' && <span className="ml-2 rounded-full bg-brand-50 px-2 py-0.5 text-xs text-brand-800">{s.name}</span>}</p>
+              <p className="text-xs text-slate-500">Next number: <b className="font-mono text-slate-700">{s.example}</b></p>
+            </div>
+            <button type="button" onClick={() => { setError(null); setEdit(s) }} className="rounded-lg px-3 py-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-50">Change</button>
+          </div>
+        ))}
+        <button type="button" onClick={() => { setError(null); setEdit({ voucher_type: 'sales', name: '', prefix: 'B', include_fy: true, next_number: 1, pad: 4, example: '', isNew: true }) }}
+          className="flex w-full items-center gap-1.5 px-4 py-3 text-sm font-semibold text-brand-700 md:px-5"><Plus className="size-4" /> Add another invoice series (e.g. Retail, Export, Branch 2)</button>
+      </Card>
+      <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.isNew ? 'New invoice series' : `Bill numbers: ${edit ? SERIES_LABEL[edit.voucher_type] : ''}`}>
+        {edit && (
+          <div className="space-y-4">
+            <ErrorBox error={error} />
+            {edit.isNew && (
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Series name" error={error?.field('name')}><Input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} placeholder="e.g. Retail" autoFocus /></Field>
+                <Field label="For"><Select value={edit.voucher_type} onChange={(e) => setEdit({ ...edit, voucher_type: e.target.value })}>{Object.entries(SERIES_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></Field>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Starts with" error={error?.field('prefix')}><Input value={edit.prefix} onChange={(e) => setEdit({ ...edit, prefix: e.target.value })} className="font-mono" /></Field>
+              <Field label="Next number" error={error?.field('next_number')}><Input value={String(edit.next_number)} onChange={(e) => setEdit({ ...edit, next_number: Number(e.target.value.replace(/\D/g, '')) || 1 })} inputMode="numeric" /></Field>
+              <Field label="Digits"><Select value={String(edit.pad)} onChange={(e) => setEdit({ ...edit, pad: Number(e.target.value) })}>{[1, 2, 3, 4, 5, 6].map((d) => <option key={d} value={d}>{d === 1 ? 'No zeros (1, 2, 3)' : `${d} (${'1'.padStart(d, '0')})`}</option>)}</Select></Field>
+              <label className="flex items-center gap-2 self-end pb-2.5 text-sm"><input type="checkbox" checked={edit.include_fy} onChange={(e) => setEdit({ ...edit, include_fy: e.target.checked })} className="size-4 accent-brand-700" /> Add year (25-26)</label>
+            </div>
+            <div className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600">Next bill will be <b className="font-mono text-slate-900">{preview(edit)}</b></div>
+            <Button className="w-full" loading={busy} onClick={save}>Save</Button>
+          </div>
+        )}
+      </Modal>
+    </>
   )
 }
 

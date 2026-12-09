@@ -56,3 +56,13 @@ input, select, textarea { font-size: 16px; } /* stops iOS zoom on focus */
   .print-area .mt-14 { margin-top: 32px !important; }
   .print-area td { padding-top: 7px; padding-bottom: 7px; }
 }
+
+/* Classic invoice style: square boxes and ruled lines, like a printed bill book */
+.inv-classic { border-radius: 0; box-shadow: none; outline: 1.5px solid #1f2937; }
+.inv-classic .inv-band { display: none; }
+.inv-classic .rounded-xl, .inv-classic .rounded-2xl, .inv-classic .rounded-lg { border-radius: 0 !important; }
+.inv-classic .ring-1 { --tw-ring-color: #374151; }
+.inv-classic .border-slate-200, .inv-classic .border-slate-100 { border-color: #9ca3af; }
+.inv-classic table td, .inv-classic table th { border-right: 1px solid #d1d5db; }
+.inv-classic table td:last-child, .inv-classic table th:last-child { border-right: 0; }
+.inv-classic .inv-total { background: var(--inv1); }

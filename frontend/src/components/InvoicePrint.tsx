@@ -2,74 +2,92 @@ import { useEffect, useState } from 'react'
 import QRCode from 'qrcode'
 import type { Company } from '../lib/auth'
 import { date, money, rupees, VOUCHER_LABEL } from '../lib/format'
+import { THEMES, themeVars } from '../lib/themes'
 
 type Print = {
   amount_in_words: string
   place_of_supply: string | null
-  bank: { name: string; account_no: string | null; ifsc: string | null } | null
+  bank: { name: string; branch?: string | null; account_no: string | null; ifsc: string | null } | null
   terms: string | null
   note: string | null
   upi: string | null
   hsn_summary: { hsn_sac: string | null; gst_rate: number; taxable: number; cgst: number; sgst: number; igst: number }[]
+  title?: string; logo?: string | null; theme?: string; layout?: string; signature?: string | null; share_path?: string | null
+  company?: Company
 }
 
 const TITLE: Record<string, string> = { sales: 'Tax Invoice', purchase: 'Purchase Bill', credit_note: 'Credit Note', debit_note: 'Debit Note' }
 const addr = (...p: (string | null | undefined)[]) => p.filter(Boolean).join(', ')
 const n = (v: unknown) => Number(v ?? 0)
 
-function UpiQr({ upi, name, amount }: { upi: string; name: string; amount: number }) {
+function Qr({ text, className = 'size-24', dark = '#0d2d57' }: { text: string; className?: string; dark?: string }) {
   const [src, setSrc] = useState('')
-  useEffect(() => {
-    const url = `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(name)}&am=${amount.toFixed(2)}&cu=INR`
-    QRCode.toDataURL(url, { margin: 0, width: 220, color: { dark: '#0d2d57' } }).then(setSrc).catch(() => setSrc(''))
-  }, [upi, name, amount])
-  return src ? <img src={src} alt="UPI QR code" className="size-24" /> : null
+  useEffect(() => { QRCode.toDataURL(text, { margin: 0, width: 260, errorCorrectionLevel: 'L', color: { dark } }).then(setSrc).catch(() => setSrc('')) }, [text, dark])
+  return src ? <img src={src} alt="QR code" className={className} /> : null
 }
+const upiUrl = (upi: string, name: string, amount: number) => `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(name)}&am=${amount.toFixed(2)}&cu=INR`
 
 /** A4-style GST invoice used for sales, purchases, credit and debit notes. Prints cleanly with Ctrl+P. */
-export function InvoiceDocument({ v, company }: { v: any; company: Company | null }) {
+export function InvoiceDocument({ v, company: own }: { v: any; company: Company | null }) {
   const p: Print = v.print ?? {}
+  const company = (p.company ?? own) as Company | null
   const igst = n(v.igst) > 0
   const sales = v.type === 'sales' || v.type === 'credit_note'
-  const title = v.type === 'sales' && !company?.gstin ? 'Bill of Supply' : TITLE[v.type] ?? VOUCHER_LABEL[v.type]
+  const title = p.title ?? (v.type === 'sales' && !company?.gstin ? 'Bill of Supply' : TITLE[v.type] ?? VOUCHER_LABEL[v.type])
   const party = v.party ?? {}
-  const totalQty = v.items.reduce((s: number, i: any) => s + n(i.qty), 0)
+  const goods = v.items.filter((i: any) => i.line_kind !== 'charge')
+  const charges = v.items.filter((i: any) => i.line_kind === 'charge')
+  const taxedCharges = charges.filter((i: any) => i.tax_category !== 'non_gst')
+  const afterCharges = charges.filter((i: any) => i.tax_category === 'non_gst')
+  const totalQty = goods.reduce((s: number, i: any) => s + n(i.qty), 0)
   const totalTax = n(v.cgst) + n(v.sgst) + n(v.igst) + n(v.cess)
+  const goodsTaxable = goods.reduce((s: number, i: any) => s + n(i.taxable_value), 0)
+  const goodsTax = goods.reduce((s: number, i: any) => s + n(i.cgst) + n(i.sgst) + n(i.igst), 0)
   const initials = (company?.name ?? '').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase()
+  const ship = v.meta?.ship_to
+  const einv = v.meta?.einvoice
+  const eway = v.meta?.eway
+  const theme = THEMES[(p.theme as keyof typeof THEMES) ?? 'navy'] ?? THEMES.navy
+  const noLabel = v.type === 'credit_note' ? 'Credit note no.' : v.type === 'debit_note' ? 'Debit note no.' : sales ? 'Invoice no.' : 'Our ref. no.'
+  const third: [string, string] = v.type === 'purchase' ? ['Supplier bill no.', v.reference_no || '—']
+    : v.type === 'credit_note' || v.type === 'debit_note' ? ['Against invoice', [v.reference_no, v.reference_date && date(v.reference_date)].filter(Boolean).join(' · ') || '—']
+    : v.due_date ? ['Due date', date(v.due_date)] : ['Reference', v.reference_no || '—']
 
   return (
-    <div className="print-area relative mx-auto max-w-[860px] print:max-w-none overflow-hidden rounded-2xl bg-white text-[13px] text-slate-700 shadow-lift ring-1 ring-slate-200/70">
+    <div style={themeVars(p.theme)} className={`print-area relative mx-auto max-w-[860px] print:max-w-none overflow-hidden rounded-2xl bg-white text-[13px] text-slate-700 shadow-lift ring-1 ring-slate-200/70 ${p.layout === 'classic' ? 'inv-classic' : ''}`}>
       {v.status === 'cancelled' && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
           <span className="-rotate-12 rounded-xl border-4 border-red-500/60 px-6 py-2 font-display text-5xl font-extrabold tracking-widest text-red-500/60">CANCELLED</span>
         </div>
       )}
-      <div className="h-2 bg-gradient-to-r from-navy via-brand-700 to-mint" />
+      <div className="inv-band h-2 bg-gradient-to-r from-[var(--inv1)] to-[var(--inv2)]" />
 
       <div className="p-6 md:p-10 print:px-2 print:py-4">
         {/* header */}
         <div className="flex flex-wrap items-start justify-between gap-6">
           <div className="flex items-start gap-4">
-            <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-navy to-brand-700 font-display text-xl font-extrabold text-white">{initials}</div>
+            {p.logo ? <img src={p.logo} alt="" className="max-h-16 max-w-[160px] shrink-0 object-contain" />
+              : <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[var(--inv1)] to-[var(--inv2)] font-display text-xl font-extrabold text-white">{initials}</div>}
             <div>
-              <p className="font-display text-xl font-extrabold text-navy">{company?.name}</p>
+              <p className="font-display text-xl font-extrabold text-[var(--inv1)]">{company?.name}</p>
               <p className="max-w-xs text-slate-500">{addr(company?.address, company?.city, company?.pincode && `${company?.state_name ?? ''} - ${company.pincode}`)}</p>
               <p className="mt-1 text-slate-500">{[company?.phone && `Ph: ${company.phone}`, company?.email].filter(Boolean).join(' · ')}</p>
               {company?.gstin && <p className="mt-1 font-semibold text-slate-800">GSTIN: <span className="font-mono tracking-wide">{company.gstin}</span></p>}
             </div>
           </div>
           <div className="text-right">
-            <p className="font-display text-[26px] font-extrabold uppercase leading-none tracking-tight text-navy">{title}</p>
-            {v.type === 'sales' && <p className="mt-1 text-[11px] font-semibold uppercase tracking-[.18em] text-brand-700">Original for recipient</p>}
+            <p className="font-display text-[26px] font-extrabold uppercase leading-none tracking-tight text-[var(--inv1)]">{title}</p>
+            {v.type === 'sales' && <p className="mt-1 text-[11px] font-semibold uppercase tracking-[.18em] text-[var(--inv2)]">Original for recipient</p>}
+            {einv?.signed_qr && <div className="mt-2 flex justify-end"><Qr text={einv.signed_qr} className="size-28" dark="#000000" /></div>}
           </div>
         </div>
 
         {/* meta strip */}
         <div className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-slate-200 ring-1 ring-slate-200 md:grid-cols-4 print:grid-cols-4">
           {[
-            [sales ? 'Invoice no.' : 'Our ref. no.', v.number],
+            [noLabel, v.number],
             ['Date', date(v.date)],
-            [v.type === 'purchase' ? 'Supplier bill no.' : v.due_date ? 'Due date' : 'Reference', v.type === 'purchase' ? v.reference_no || '—' : v.due_date ? date(v.due_date) : v.reference_no || '—'],
+            third,
             ['Place of supply', p.place_of_supply ?? '—'],
           ].map(([k, val]) => (
             <div key={k} className="bg-slate-50 px-4 py-2.5">
@@ -79,19 +97,29 @@ export function InvoiceDocument({ v, company }: { v: any; company: Company | nul
           ))}
         </div>
 
+        {(einv?.irn || eway?.ewb_no) && (
+          <div className="mt-3 grid gap-x-6 gap-y-1 rounded-xl border border-slate-200 px-4 py-2.5 text-[11.5px] md:grid-cols-2 print:grid-cols-2">
+            {einv?.irn && <p className="md:col-span-2 print:col-span-2 break-all"><b className="text-slate-800">IRN:</b> <span className="font-mono">{einv.irn}</span></p>}
+            {einv?.ack_no && <p><b className="text-slate-800">Ack no:</b> {einv.ack_no}{einv.ack_date && ` · ${date(einv.ack_date)}`}</p>}
+            {eway?.ewb_no && <p><b className="text-slate-800">E-way bill:</b> <span className="font-mono">{eway.ewb_no}</span>{eway.ewb_date && ` · ${date(eway.ewb_date)}`}</p>}
+            {(eway?.vehicle_no || eway?.transporter) && <p><b className="text-slate-800">Vehicle:</b> {[eway.vehicle_no, eway.transporter].filter(Boolean).join(' · ')}</p>}
+          </div>
+        )}
+
         {/* parties */}
         <div className="mt-6 grid gap-4 md:grid-cols-2 print:grid-cols-2">
           <div className="rounded-xl border border-slate-200 p-4">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-700">{sales ? 'Bill to' : 'Supplier'}</p>
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--inv2)]">{sales ? 'Bill to' : 'Supplier'}</p>
             <p className="mt-1 font-display text-[15px] font-bold text-slate-900">{party.name ?? v.party_name ?? 'Cash sale'}</p>
-            <p className="text-slate-500">{addr(party.address, party.city, party.state_name)}</p>
+            <p className="text-slate-500">{addr(party.address, party.city, party.state_name, party.pincode)}</p>
             {party.phone && <p className="text-slate-500">Ph: {party.phone}</p>}
             {(party.gstin || v.party_gstin) && <p className="mt-1 font-semibold text-slate-800">GSTIN: <span className="font-mono">{party.gstin || v.party_gstin}</span></p>}
           </div>
           <div className="rounded-xl border border-slate-200 p-4">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-700">{sales ? 'Ship to' : 'Deliver to'}</p>
-            <p className="mt-1 font-display text-[15px] font-bold text-slate-900">{sales ? party.name ?? v.party_name ?? '—' : company?.name}</p>
-            <p className="text-slate-500">{sales ? addr(party.address, party.city, party.state_name) : addr(company?.address, company?.city, company?.state_name)}</p>
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--inv2)]">{sales ? 'Ship to' : 'Deliver to'}</p>
+            <p className="mt-1 font-display text-[15px] font-bold text-slate-900">{ship ? ship.name : sales ? party.name ?? v.party_name ?? '—' : company?.name}</p>
+            <p className="text-slate-500">{ship ? addr(ship.address, ship.city, ship.pincode) : sales ? addr(party.address, party.city, party.state_name, party.pincode) : addr(company?.address, company?.city, company?.state_name)}</p>
+            {ship?.gstin && <p className="font-semibold text-slate-800">GSTIN: <span className="font-mono">{ship.gstin}</span></p>}
             <p className="mt-1 text-slate-500">Reverse charge: <b className="text-slate-700">{v.reverse_charge ? 'Yes' : 'No'}</b>{v.type !== 'purchase' && v.reference_no && <> · Ref: <b className="text-slate-700">{v.reference_no}</b></>}</p>
           </div>
         </div>
@@ -100,7 +128,7 @@ export function InvoiceDocument({ v, company }: { v: any; company: Company | nul
         <div className="mt-6 overflow-x-auto rounded-xl ring-1 ring-slate-200">
           <table className="w-full min-w-[640px]">
             <thead>
-              <tr className="bg-navy text-left text-[10.5px] font-semibold uppercase tracking-wider text-white">
+              <tr className="bg-[var(--inv1)] text-left text-[10.5px] font-semibold uppercase tracking-wider text-white">
                 <th className="px-3 py-2.5 w-8">#</th>
                 <th className="px-3 py-2.5">Item</th>
                 <th className="px-3 py-2.5">HSN/SAC</th>
@@ -112,7 +140,7 @@ export function InvoiceDocument({ v, company }: { v: any; company: Company | nul
               </tr>
             </thead>
             <tbody>
-              {v.items.map((i: any, k: number) => (
+              {goods.map((i: any, k: number) => (
                 <tr key={i.id} className="border-t border-slate-100 odd:bg-white even:bg-slate-50/60">
                   <td className="px-3 py-2.5 text-slate-400">{k + 1}</td>
                   <td className="px-3 py-2.5 font-semibold text-slate-900">{i.description}{n(i.discount_amount) > 0 && <span className="block text-[11px] font-normal text-slate-500">Discount {n(i.discount_percent) ? `${n(i.discount_percent)}%` : ''} ₹{money(i.discount_amount)}</span>}</td>
@@ -130,9 +158,9 @@ export function InvoiceDocument({ v, company }: { v: any; company: Company | nul
                 <td className="px-3 py-2.5" colSpan={3}>Total</td>
                 <td className="px-3 py-2.5 text-right num">{totalQty}</td>
                 <td />
-                <td className="px-3 py-2.5 text-right num">{money(v.taxable_amount)}</td>
-                <td className="px-3 py-2.5 text-right num">{money(totalTax)}</td>
-                <td className="px-3 py-2.5 text-right num">{money(n(v.taxable_amount) + totalTax)}</td>
+                <td className="px-3 py-2.5 text-right num">{money(goodsTaxable)}</td>
+                <td className="px-3 py-2.5 text-right num">{money(goodsTax)}</td>
+                <td className="px-3 py-2.5 text-right num">{money(goodsTaxable + goodsTax)}</td>
               </tr>
             </tfoot>
           </table>
@@ -141,8 +169,8 @@ export function InvoiceDocument({ v, company }: { v: any; company: Company | nul
         {/* words + totals */}
         <div className="mt-6 grid grid-cols-1 gap-6 [&>*]:min-w-0 md:grid-cols-[1fr_280px] print:grid-cols-[1fr_260px]">
           <div className="space-y-4">
-            <div className="rounded-xl bg-brand-50/70 p-4 ring-1 ring-brand-100">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-700">Amount in words</p>
+            <div className="rounded-xl bg-[var(--inv3)] p-4 ring-1 ring-slate-200/70">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--inv2)]">Amount in words</p>
               <p className="mt-1 font-semibold text-slate-900">{p.amount_in_words}</p>
             </div>
             {p.hsn_summary?.length > 0 && totalTax > 0 && (
@@ -165,13 +193,16 @@ export function InvoiceDocument({ v, company }: { v: any; company: Company | nul
             )}
           </div>
           <div className="space-y-1.5">
+            {taxedCharges.length > 0 && <Row k="Items value" v={goodsTaxable} />}
+            {taxedCharges.map((c: any) => <Row key={c.id} k={`${c.description} (GST ${n(c.gst_rate)}%)`} v={c.taxable_value} />)}
             <Row k="Taxable value" v={v.taxable_amount} />
             {n(v.cgst) > 0 && <Row k="CGST" v={v.cgst} />}
             {n(v.sgst) > 0 && <Row k="SGST" v={v.sgst} />}
             {n(v.igst) > 0 && <Row k="IGST" v={v.igst} />}
             {n(v.cess) > 0 && <Row k="Cess" v={v.cess} />}
+            {afterCharges.map((c: any) => <Row key={c.id} k={c.description} v={c.taxable_value} />)}
             {n(v.round_off) !== 0 && <Row k="Round off" v={v.round_off} />}
-            <div className="!mt-3 flex items-center justify-between rounded-xl bg-gradient-to-r from-navy to-brand-800 px-4 py-3 text-white">
+            <div className="inv-total !mt-3 flex items-center justify-between rounded-xl bg-gradient-to-r from-[var(--inv1)] to-[var(--inv2)] px-4 py-3 text-white">
               <span className="text-sm font-semibold">Grand total</span>
               <span className="font-display text-xl font-extrabold num">{rupees(v.total)}</span>
             </div>
@@ -184,14 +215,14 @@ export function InvoiceDocument({ v, company }: { v: any; company: Company | nul
             {sales && p.bank && (
               <>
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Bank details</p>
-                <p className="mt-1 font-semibold text-slate-900">{p.bank.name}</p>
+                <p className="mt-1 font-semibold text-slate-900">{p.bank.name}{p.bank.branch && <span className="font-normal text-slate-500">, {p.bank.branch}</span>}</p>
                 {p.bank.account_no && <p>A/c no: <span className="font-mono">{p.bank.account_no}</span></p>}
                 {p.bank.ifsc && <p>IFSC: <span className="font-mono">{p.bank.ifsc}</span></p>}
               </>
             )}
             {sales && p.upi && (
               <div className="mt-3 flex items-center gap-3">
-                <UpiQr upi={p.upi} name={company?.name ?? ''} amount={n(v.total)} />
+                <Qr text={upiUrl(p.upi, company?.name ?? '', n(v.total))} dark={theme.c1} />
                 <div><p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Scan to pay</p><p className="font-mono text-xs">{p.upi}</p></div>
               </div>
             )}
@@ -207,7 +238,8 @@ export function InvoiceDocument({ v, company }: { v: any; company: Company | nul
           </div>
           <div className="flex flex-col items-end justify-between text-right">
             <p className="font-semibold text-slate-900">For {company?.name}</p>
-            <div className="mt-14 w-44 border-t border-slate-300 pt-1 text-[11px] text-slate-500">Authorised signatory</div>
+            {p.signature ? <img src={p.signature} alt="" className="mt-2 max-h-16 max-w-[180px] object-contain" /> : <div className="mt-14" />}
+            <div className="w-44 border-t border-slate-300 pt-1 text-[11px] text-slate-500">Authorised signatory</div>
           </div>
         </div>
       </div>
@@ -225,28 +257,30 @@ const Row = ({ k, v }: { k: string; v: unknown }) => (
 )
 
 /** Receipt / payment / contra / journal voucher, printable. */
-export function VoucherDocument({ v, company }: { v: any; company: Company | null }) {
+export function VoucherDocument({ v, company: own }: { v: any; company: Company | null }) {
+  const company = (v.print?.company ?? own) as Company | null
   const dr = v.entries.filter((e: any) => n(e.debit) > 0)
   const cr = v.entries.filter((e: any) => n(e.credit) > 0)
   const p: Print = v.print ?? {}
   return (
-    <div className="print-area relative mx-auto max-w-[860px] print:max-w-none overflow-hidden rounded-2xl bg-white text-[13px] shadow-lift ring-1 ring-slate-200/70">
-      <div className="h-2 bg-gradient-to-r from-navy via-brand-700 to-mint" />
+    <div style={themeVars(v.print?.theme)} className="print-area relative mx-auto max-w-[860px] print:max-w-none overflow-hidden rounded-2xl bg-white text-[13px] shadow-lift ring-1 ring-slate-200/70">
+      <div className="h-2 bg-gradient-to-r from-[var(--inv1)] to-[var(--inv2)]" />
       <div className="p-6 md:p-10 print:px-2 print:py-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="font-display text-xl font-extrabold text-navy">{company?.name}</p>
+            {v.print?.logo && <img src={v.print.logo} alt="" className="mb-2 max-h-12 max-w-[140px] object-contain" />}
+            <p className="font-display text-xl font-extrabold text-[var(--inv1)]">{company?.name}</p>
             <p className="text-slate-500">{addr(company?.address, company?.city, company?.state_name)}</p>
             {company?.gstin && <p className="font-semibold">GSTIN: <span className="font-mono">{company.gstin}</span></p>}
           </div>
           <div className="text-right">
-            <p className="font-display text-2xl font-extrabold uppercase text-navy">{VOUCHER_LABEL[v.type]}</p>
+            <p className="font-display text-2xl font-extrabold uppercase text-[var(--inv1)]">{VOUCHER_LABEL[v.type]}</p>
             <p className="font-semibold text-slate-900">{v.number}</p>
             <p className="text-slate-500">{date(v.date)}</p>
           </div>
         </div>
-        <div className="mt-6 rounded-2xl bg-gradient-to-r from-brand-50 to-white p-5 ring-1 ring-brand-100">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-700">Amount</p>
+        <div className="mt-6 rounded-2xl bg-gradient-to-r from-[var(--inv3)] to-white p-5 ring-1 ring-slate-200/70">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--inv2)]">Amount</p>
           <p className="font-display text-3xl font-extrabold text-slate-900 num">{rupees(v.total)}</p>
           <p className="mt-1 text-slate-600">{p.amount_in_words}</p>
         </div>

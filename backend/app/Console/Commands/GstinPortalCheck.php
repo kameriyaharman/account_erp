@@ -45,5 +45,11 @@ class GstinPortalCheck extends Command
         } catch (Throwable $e) {
             $this->line('probe FAIL '.mb_substr($e->getMessage(), 0, 160));
         }
+        try {
+            $r = Http::timeout(10)->acceptJson()->get('https://ifsc.razorpay.com/HDFC0000001');
+            $this->line("probe ifsc: HTTP {$r->status()} ".($r->json('BANK') ?? ''));
+        } catch (Throwable $e) {
+            $this->line('probe ifsc FAIL '.mb_substr($e->getMessage(), 0, 160));
+        }
     }
 }

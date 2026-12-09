@@ -16,10 +16,10 @@ class VoucherSeries extends Model
 
     protected $table = 'voucher_series';
 
-    protected $fillable = ['company_id', 'voucher_type', 'prefix', 'fy_start', 'next_number', 'pad'];
+    protected $fillable = ['company_id', 'voucher_type', 'name', 'prefix', 'include_fy', 'fy_start', 'next_number', 'pad'];
 
     protected function casts(): array
     {
-        return ['fy_start' => 'date'];
+        return ['fy_start' => 'date', 'include_fy' => 'boolean'];
     }
 }

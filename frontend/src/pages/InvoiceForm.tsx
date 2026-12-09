@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, MapPin, Minus, Plus, Trash2, Truck } from 'lucide-react'
 import { ApiError, api, post, put } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useItems, useLedgers, useStates, type Item } from '../lib/hooks'
@@ -19,6 +19,14 @@ const CONFIG: Record<string, { title: string; party: string; partyKind: 'custome
   credit_note: { title: 'Sales return (credit note)', party: 'Customer', partyKind: 'customer', base: '/sales-returns', priceField: 'sale_price' },
   debit_note: { title: 'Purchase return (debit note)', party: 'Supplier', partyKind: 'supplier', base: '/purchase-returns', priceField: 'purchase_price' },
 }
+
+type Charge = { key: number; name: string; amount: string; minus: boolean; gst: string }
+type Ship = { name: string; address: string; city: string; state_code: string; pincode: string; gstin: string }
+type EDoc = { irn: string; ack_no: string; ack_date: string; signed_qr: string; ewb_no: string; ewb_date: string; vehicle_no: string; transporter: string; distance_km: string }
+const noShip: Ship = { name: '', address: '', city: '', state_code: '', pincode: '', gstin: '' }
+const noEDoc: EDoc = { irn: '', ack_no: '', ack_date: '', signed_qr: '', ewb_no: '', ewb_date: '', vehicle_no: '', transporter: '', distance_km: '' }
+const noNulls = (o: Record<string, any>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v ?? '']))
+const CHARGE_NAMES = ['Freight', 'Packing', 'Loading', 'Insurance', 'Transport', 'Other charges']
 
 let seq = 1
 const blank = (): Line => ({ key: seq++, item_id: null, description: '', hsn_sac: '', qty: '1', unit: '', rate: '', discount_percent: '', gst_rate: '18' })
@@ -42,22 +50,42 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const [refDate, setRefDate] = useState('')
   const [narration, setNarration] = useState('')
   const [lines, setLines] = useState<Line[]>([blank()])
+  const [charges, setCharges] = useState<Charge[]>([])
+  const [number, setNumber] = useState('')
+  const [series, setSeries] = useState('')
+  const [shipOn, setShipOn] = useState(false)
+  const [ship, setShip] = useState<Ship>(noShip)
+  const [edoc, setEdoc] = useState<EDoc>(noEDoc)
+  const [edocOn, setEdocOn] = useState(false)
+  const [meta, setMeta] = useState<Record<string, any>>({})
   const [newParty, setNewParty] = useState<string | null>(null)
   const [newItem, setNewItem] = useState<{ key: number; name: string } | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
-  const nextNo = useQuery({ queryKey: ['next', type, vDate], queryFn: () => api('/vouchers/next-number', { query: { type, date: vDate } }), enabled: !id })
+  const nextNo = useQuery({ queryKey: ['next', type, vDate, series], queryFn: () => api('/vouchers/next-number', { query: { type, date: vDate, series: series || undefined } }), enabled: !id })
+  const allSeries = useQuery({ queryKey: ['series'], queryFn: () => api<{ voucher_type: string; name: string }[]>('/series'), enabled: !id, staleTime: 60_000 })
+  const mySeries = (allSeries.data ?? []).filter((x) => x.voucher_type === type)
 
   useEffect(() => {
     const v = existing.data
     if (!v) return
     setPartyId(v.party_ledger_id); setVDate(v.date); setPos(v.place_of_supply ?? ''); setRefNo(v.reference_no ?? ''); setRefDate(v.reference_date ?? ''); setNarration(v.narration ?? '')
-    setLines(v.items.map((i: any) => ({ key: seq++, item_id: i.item_id, description: i.description, hsn_sac: i.hsn_sac ?? '', qty: String(Number(i.qty)), unit: i.unit ?? '', rate: String(Number(i.rate)), discount_percent: Number(i.discount_percent) ? String(Number(i.discount_percent)) : '', gst_rate: String(Number(i.gst_rate)) })))
+    setNumber(v.number ?? '')
+    const m = v.meta ?? {}
+    setMeta(m)
+    if (m.ship_to) { setShipOn(true); setShip({ ...noShip, ...noNulls(m.ship_to) }) }
+    if (m.einvoice || m.eway) { setEdocOn(true); setEdoc({ ...noEDoc, ...noNulls(m.einvoice ?? {}), ...noNulls(m.eway ?? {}) }) }
+    setCharges(v.items.filter((i: any) => i.line_kind === 'charge').map((i: any) => ({ key: seq++, name: i.description, amount: String(Math.abs(Number(i.rate))), minus: Number(i.rate) < 0, gst: i.tax_category === 'taxable' ? String(Number(i.gst_rate)) : '' })))
+    setLines(v.items.filter((i: any) => i.line_kind !== 'charge').map((i: any) => ({ key: seq++, item_id: i.item_id, description: i.description, hsn_sac: i.hsn_sac ?? '', qty: String(Number(i.qty)), unit: i.unit ?? '', rate: String(Number(i.rate)), discount_percent: Number(i.discount_percent) ? String(Number(i.discount_percent)) : '', gst_rate: String(Number(i.gst_rate)) })))
   }, [existing.data])
 
   const party = parties.find((p) => p.id === partyId)
   const placeOfSupply = pos || party?.state_code || company?.state_code || ''
   const inter = placeOfSupply !== company?.state_code
+  const salesSide = type === 'sales' || type === 'credit_note'
+  const pg = (party as any)?.gst_type as string | undefined
+  // composition / unregistered business does not charge GST; nor does such a supplier
+  const noGst = salesSide ? company?.gst_type === 'composition' || company?.gst_type === 'unregistered' : pg === 'composition' || pg === 'unregistered' || pg === 'consumer'
 
   // live totals, same maths as the server (server is the source of truth on save)
   const totals = useMemo(() => {
@@ -65,13 +93,22 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     const rows = lines.map((l) => {
       const gross = r2(Number(l.qty || 0) * Number(l.rate || 0))
       const value = r2(gross - r2((gross * Number(l.discount_percent || 0)) / 100))
-      const t = inter ? r2((value * Number(l.gst_rate)) / 100) : 2 * r2((value * Number(l.gst_rate)) / 200)
+      const rate = noGst ? 0 : Number(l.gst_rate)
+      const t = inter ? r2((value * rate) / 100) : 2 * r2((value * rate) / 200)
       taxable += value; tax += t
       return { value, tax: t }
     })
-    const exact = r2(taxable + tax)
-    return { rows, taxable: r2(taxable), tax: r2(tax), round: r2(Math.round(exact) - exact), total: Math.round(exact) }
-  }, [lines, inter])
+    let after = 0
+    for (const c of charges) {
+      const amt = r2(Number(c.amount || 0) * (c.minus ? -1 : 1))
+      if (c.gst !== '' && !noGst) {
+        const rate = Number(c.gst)
+        taxable += amt; tax += inter ? r2((amt * rate) / 100) : 2 * r2((amt * rate) / 200)
+      } else after += amt
+    }
+    const exact = r2(taxable + tax + after)
+    return { rows, taxable: r2(taxable), tax: r2(tax), after: r2(after), round: r2(Math.round(exact) - exact), total: Math.round(exact) }
+  }, [lines, charges, inter, noGst])
 
   const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)))
   const pickItem = (key: number, itemId: number | null, created?: Item) => {
@@ -85,6 +122,14 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     setBusy(true); setError(null)
     const body = {
       type, date: vDate, party_ledger_id: partyId, place_of_supply: pos || null, reference_no: refNo || null, reference_date: refDate || null, narration: narration || null,
+      number: number.trim() || null, series: !id && series ? series : null,
+      charges: charges.filter((c) => Number(c.amount)).map((c) => ({ name: c.name, amount: Number(c.amount) * (c.minus ? -1 : 1), gst_rate: c.gst === '' ? null : Number(c.gst) })),
+      meta: {
+        ...meta,
+        ship_to: shipOn && (ship.name || ship.address) ? ship : null,
+        einvoice: edocOn && edoc.irn ? { irn: edoc.irn.trim(), ack_no: edoc.ack_no, ack_date: edoc.ack_date, signed_qr: edoc.signed_qr.trim() } : null,
+        eway: edocOn && edoc.ewb_no ? { ewb_no: edoc.ewb_no.trim(), ewb_date: edoc.ewb_date, vehicle_no: edoc.vehicle_no.toUpperCase(), transporter: edoc.transporter, distance_km: edoc.distance_km } : null,
+      },
       items: lines.filter((l) => l.description || l.item_id).map((l) => ({
         item_id: l.item_id, description: l.description, hsn_sac: l.hsn_sac || null, qty: Number(l.qty), unit: l.unit || null,
         rate: Number(l.rate || 0), discount_percent: Number(l.discount_percent || 0), gst_rate: Number(l.gst_rate),
@@ -93,7 +138,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     try {
       const v = id ? await put(`/vouchers/${id}`, body) : await post('/vouchers', body)
       qc.invalidateQueries()
-      if (andNew) { setLines([blank()]); setPartyId(null); setRefNo(''); setNarration('') } else navigate(`${cfg.base}/${v.id}`)
+      if (andNew) { setLines([blank()]); setCharges([]); setPartyId(null); setRefNo(''); setNarration(''); setNumber(''); setShipOn(false); setShip(noShip); setEdoc(noEDoc); setEdocOn(false); setMeta({}) } else navigate(`${cfg.base}/${v.id}`)
     } catch (e) {
       setError(e as ApiError)
     } finally {
@@ -112,7 +157,12 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
 
   return (
     <div>
-      <PageHeader title={(id ? 'Edit ' : 'New ') + cfg.title.toLowerCase()} subtitle={id ? existing.data?.number : `No. ${nextNo.data?.number ?? '…'}`} back={cfg.base} />
+      <PageHeader title={(id ? 'Edit ' : 'New ') + cfg.title.toLowerCase()} subtitle={id ? existing.data?.number : `No. ${number || nextNo.data?.number || '…'}`} back={cfg.base} />
+      {noGst && (
+        <div className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+          {salesSide ? `Your business is ${company?.gst_type === 'composition' ? 'under the composition scheme' : 'not registered for GST'}, so no GST is added. The bill prints as "Bill of Supply".` : `This supplier is ${pg === 'composition' ? 'under composition' : 'not registered for GST'}, so their bill has no GST.`}
+        </div>
+      )}
       <ErrorBox error={error} />
 
       <Card className="mb-4 grid gap-4 p-4 md:grid-cols-4 md:p-5">
@@ -123,6 +173,16 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             onCreate={(t) => setNewParty(t)} createLabel={`Add new ${cfg.party.toLowerCase()}`} />
         </Field>
         <Field label="Date" error={error?.field('date')}><Input type="date" value={vDate} onChange={(e) => setVDate(e.target.value)} /></Field>
+        <Field label={type === 'purchase' ? 'Our ref. no.' : type === 'sales' ? 'Invoice no.' : 'Note no.'} error={error?.field('number')} hint={id ? 'You can change it' : 'Leave as is for the next number'}>
+          <div className="flex gap-2">
+            {!id && mySeries.length > 1 && (
+              <Select value={series} onChange={(e) => setSeries(e.target.value)} className="w-28 shrink-0" aria-label="Series">
+                {mySeries.map((x) => <option key={x.name} value={x.name === 'Main' ? '' : x.name}>{x.name}</option>)}
+              </Select>
+            )}
+            <Input value={number} onChange={(e) => setNumber(e.target.value)} placeholder={nextNo.data?.number ?? ''} className="font-mono" />
+          </div>
+        </Field>
         <Field label="Place of supply" hint={inter ? 'Other state: IGST applies' : 'Same state: CGST + SGST'}>
           <Select value={placeOfSupply} onChange={(e) => setPos(e.target.value)}>
             {states.map((s) => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}
@@ -135,6 +195,32 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
           </>
         )}
       </Card>
+
+      {party && party.type === 'party' && (
+        <div className="mb-4 grid gap-4 md:grid-cols-2">
+          <Card className="p-4 text-sm">
+            <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-brand-700"><MapPin className="size-3.5" /> {salesSide ? 'Bill to' : 'Supplier address'}</p>
+            <p className="font-semibold text-slate-900">{party.name}</p>
+            <p className="text-slate-500">{[party.address, party.city, party.state_name, (party as any).pincode].filter(Boolean).join(', ') || <span className="text-amber-700">No address saved. Add it in Customers & suppliers.</span>}</p>
+            {party.gstin && <p className="text-slate-600">GSTIN: <span className="font-mono">{party.gstin}</span></p>}
+          </Card>
+          {salesSide && (
+            <Card className="p-4 text-sm">
+              <label className="flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" checked={shipOn} onChange={(e) => { setShipOn(e.target.checked); if (e.target.checked && !ship.name) setShip({ ...noShip, name: party.name, state_code: party.state_code ?? '' }) }} className="size-4 accent-brand-700" /> Ship to a different address</label>
+              {!shipOn ? <p className="mt-1 text-slate-500">Goods go to the billing address.</p> : (
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <Input className="col-span-2" placeholder="Name" value={ship.name} onChange={(e) => setShip({ ...ship, name: e.target.value })} />
+                  <Input className="col-span-2" placeholder="Address" value={ship.address} onChange={(e) => setShip({ ...ship, address: e.target.value })} />
+                  <Input placeholder="City" value={ship.city} onChange={(e) => setShip({ ...ship, city: e.target.value })} />
+                  <Input placeholder="PIN code" inputMode="numeric" maxLength={6} value={ship.pincode} onChange={(e) => setShip({ ...ship, pincode: e.target.value })} />
+                  <Select value={ship.state_code} onChange={(e) => setShip({ ...ship, state_code: e.target.value })}><option value="">State</option>{states.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}</Select>
+                  <Input placeholder="GSTIN (optional)" className="font-mono" maxLength={15} value={ship.gstin} onChange={(e) => setShip({ ...ship, gstin: e.target.value.toUpperCase() })} />
+                </div>
+              )}
+            </Card>
+          )}
+        </div>
+      )}
 
       <Card className="mb-4">
         <div className="hidden grid-cols-[1fr_80px_70px_110px_70px_80px_110px_36px] gap-2 border-b border-slate-100 px-4 py-2 text-xs font-medium uppercase text-slate-500 md:grid">
@@ -160,11 +246,55 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
         <button type="button" onClick={() => setLines([...lines, blank()])} className="flex items-center gap-1 px-4 py-3 text-sm font-medium text-brand-700"><Plus className="size-4" /> Add line</button>
       </Card>
 
+      <Card className="mb-4">
+        {charges.length > 0 && (
+          <div className="border-b border-slate-100 p-3 md:px-4">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Other charges & discount</p>
+            {charges.map((c) => {
+              const upd = (patch: Partial<Charge>) => setCharges((cs) => cs.map((x) => (x.key === c.key ? { ...x, ...patch } : x)))
+              return (
+                <div key={c.key} className="mb-2 grid grid-cols-[1fr_auto] gap-2 md:grid-cols-[1fr_140px_170px_36px] md:items-center">
+                  <Input list="charge-names" value={c.name} onChange={(e) => upd({ name: e.target.value })} placeholder={c.minus ? 'Discount' : 'Freight, packing…'} className="col-span-2 md:col-span-1" />
+                  <div className="relative"><span className={`absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold ${c.minus ? 'text-red-600' : 'text-slate-400'}`}>{c.minus ? '− ₹' : '+ ₹'}</span><Input className="pl-10 text-right" inputMode="decimal" placeholder="Amount" value={c.amount} onChange={(e) => upd({ amount: e.target.value })} /></div>
+                  <Select value={c.gst} onChange={(e) => upd({ gst: e.target.value })} aria-label="GST on this">
+                    <option value="">{c.minus ? 'After GST (no GST change)' : 'No GST (added after tax)'}</option>
+                    {[5, 12, 18, 28, 40].map((r) => <option key={r} value={r}>{c.minus ? `Before GST · ${r}%` : `With GST ${r}%`}</option>)}
+                  </Select>
+                  <button type="button" onClick={() => setCharges((cs) => cs.filter((x) => x.key !== c.key))} className="justify-self-end rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label="Remove"><Trash2 className="size-4" /></button>
+                </div>
+              )
+            })}
+            <datalist id="charge-names">{CHARGE_NAMES.map((n) => <option key={n} value={n} />)}</datalist>
+          </div>
+        )}
+        <div className="flex flex-wrap gap-1 px-2 py-1">
+          <button type="button" onClick={() => setCharges([...charges, { key: seq++, name: 'Freight', amount: '', minus: false, gst: '' }])} className="flex items-center gap-1 rounded-lg px-2 py-2 text-sm font-medium text-brand-700 hover:bg-brand-50"><Plus className="size-4" /> Freight / other charge</button>
+          <button type="button" onClick={() => setCharges([...charges, { key: seq++, name: 'Discount', amount: '', minus: true, gst: '' }])} className="flex items-center gap-1 rounded-lg px-2 py-2 text-sm font-medium text-brand-700 hover:bg-brand-50"><Minus className="size-4" /> Discount on bill</button>
+          {type === 'sales' && <button type="button" onClick={() => setEdocOn(!edocOn)} className="flex items-center gap-1 rounded-lg px-2 py-2 text-sm font-medium text-brand-700 hover:bg-brand-50"><Truck className="size-4" /> E-way bill / e-invoice <ChevronDown className={`size-4 transition ${edocOn ? 'rotate-180' : ''}`} /></button>}
+        </div>
+        {type === 'sales' && edocOn && (
+          <div className="grid gap-3 border-t border-slate-100 p-3 md:grid-cols-4 md:px-4">
+            <p className="text-xs text-slate-500 md:col-span-4">Copy these from the e-way bill / e-invoice portal after you generate them. They print on the invoice with the QR code.</p>
+            <Field label="E-way bill no."><Input value={edoc.ewb_no} onChange={(e) => setEdoc({ ...edoc, ewb_no: e.target.value.replace(/\D/g, '').slice(0, 12) })} inputMode="numeric" className="font-mono" placeholder="12 digits" /></Field>
+            <Field label="E-way bill date"><Input type="date" value={edoc.ewb_date} onChange={(e) => setEdoc({ ...edoc, ewb_date: e.target.value })} /></Field>
+            <Field label="Vehicle no."><Input value={edoc.vehicle_no} onChange={(e) => setEdoc({ ...edoc, vehicle_no: e.target.value.toUpperCase() })} className="font-mono" placeholder="MH12AB1234" /></Field>
+            <Field label="Transporter"><Input value={edoc.transporter} onChange={(e) => setEdoc({ ...edoc, transporter: e.target.value })} /></Field>
+            <Field label="IRN (e-invoice)" className="md:col-span-2"><Input value={edoc.irn} onChange={(e) => setEdoc({ ...edoc, irn: e.target.value.trim() })} className="font-mono text-xs" placeholder="64-character IRN" /></Field>
+            <Field label="Ack. no."><Input value={edoc.ack_no} onChange={(e) => setEdoc({ ...edoc, ack_no: e.target.value })} className="font-mono" /></Field>
+            <Field label="Ack. date"><Input type="date" value={edoc.ack_date} onChange={(e) => setEdoc({ ...edoc, ack_date: e.target.value })} /></Field>
+            <Field label="Signed QR code text" hint="Paste the long signed QR text from the e-invoice portal" className="md:col-span-4">
+              <textarea rows={2} value={edoc.signed_qr} onChange={(e) => setEdoc({ ...edoc, signed_qr: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 font-mono text-xs outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-100" />
+            </Field>
+          </div>
+        )}
+      </Card>
+
       <div className="grid gap-4 md:grid-cols-2">
         <Field label="Note (optional)"><Input value={narration} onChange={(e) => setNarration(e.target.value)} placeholder="Shown on the invoice" /></Field>
         <Card className="space-y-1.5 p-4 text-sm">
           <Row label="Taxable value" value={totals.taxable} />
-          {inter ? <Row label="IGST" value={totals.tax} /> : <><Row label="CGST" value={totals.tax / 2} /><Row label="SGST" value={totals.tax / 2} /></>}
+          {!noGst && (inter ? <Row label="IGST" value={totals.tax} /> : <><Row label="CGST" value={totals.tax / 2} /><Row label="SGST" value={totals.tax / 2} /></>)}
+          {totals.after !== 0 && <Row label={totals.after > 0 ? 'Charges (no GST)' : 'Discount'} value={totals.after} />}
           {totals.round !== 0 && <Row label="Round off" value={totals.round} />}
           <div className="flex justify-between border-t border-slate-100 pt-2 text-lg font-semibold"><span>Total</span><span className="num">{rupees(totals.total)}</span></div>
         </Card>

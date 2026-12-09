@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileText, Pencil, Plus, Printer, Share2, Trash2, XCircle } from 'lucide-react'
+import { FileText, Link as LinkIcon, Pencil, Plus, Printer, Share2, Trash2, XCircle } from 'lucide-react'
 import { ApiError, api, post, put } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useLedgers } from '../lib/hooks'
 import { date, money, rupees, today, VOUCHER_LABEL } from '../lib/format'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Input, SearchInput, PageHeader, Select, Spinner } from '../components/ui'
+import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, SearchInput, PageHeader, Select, Spinner } from '../components/ui'
 import { Picker } from '../components/Picker'
 import { InvoiceDocument, VoucherDocument } from '../components/InvoicePrint'
 import { QuickLedger, type QuickKind } from './Parties'
@@ -70,19 +70,26 @@ export function VoucherView({ base }: { base: string }) {
   const { company } = useAuth()
   const { data: v, isLoading } = useQuery({ queryKey: ['voucher', id], queryFn: () => api(`/vouchers/${id}`) })
   const [error, setError] = useState<ApiError | null>(null)
+  const [cancelOpen, setCancelOpen] = useState(false)
+  const [reason, setReason] = useState('')
+  const [copied, setCopied] = useState(false)
   if (isLoading || !v) return <Spinner />
   const isInvoice = ['sales', 'purchase', 'credit_note', 'debit_note'].includes(v.type)
+  const link = v.print?.share_path ? window.location.origin + v.print.share_path : ''
   const editTo = isInvoice ? `${base}/${v.id}/edit` : v.type === 'journal' ? `/journal/${v.id}/edit` : `/money/${v.id}/edit`
 
   const cancel = async () => {
-    const reason = prompt('Why are you cancelling this? (optional)')
-    if (reason === null) return
-    try { await post(`/vouchers/${v.id}/cancel`, { reason }); qc.invalidateQueries() } catch (e) { setError(e as ApiError) }
+    try { await post(`/vouchers/${v.id}/cancel`, { reason: reason || null }); setCancelOpen(false); qc.invalidateQueries() } catch (e) { setError(e as ApiError); setCancelOpen(false) }
   }
   const share = () => {
-    const text = `${VOUCHER_LABEL[v.type]} ${v.number} from ${company?.name}: ${rupees(v.total)} dated ${date(v.date)}`
-    window.open(`https://wa.me/${(v.party?.phone ?? '').replace(/\D/g, '')}?text=${encodeURIComponent(text)}`, '_blank')
+    const who = v.party?.name ?? v.party_name
+    const text = [`${who ? `Dear ${who},\n` : ''}${VOUCHER_LABEL[v.type]} *${v.number}* dated ${date(v.date)} for *${rupees(v.total)}* from ${company?.name}.`,
+      link && `View / download: ${link}`, v.print?.upi && v.type === 'sales' && `Pay by UPI: ${v.print.upi}`, 'Thank you!'].filter(Boolean).join('\n')
+    let phone = (v.party?.phone ?? '').replace(/\D/g, '')
+    if (phone.length === 10) phone = '91' + phone
+    window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`, '_blank')
   }
+  const copy = async () => { try { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 2000) } catch { /* ignore */ } }
 
   return (
     <div>
@@ -90,10 +97,16 @@ export function VoucherView({ base }: { base: string }) {
         actions={<>
           <Button variant="secondary" onClick={() => window.print()}><Printer className="size-4" /> Print / PDF</Button>
           <Button variant="secondary" onClick={share}><Share2 className="size-4" /> WhatsApp</Button>
+          {link && <Button variant="secondary" onClick={copy}><LinkIcon className="size-4" /> {copied ? 'Link copied' : 'Copy link'}</Button>}
           {v.status !== 'cancelled' && <Button variant="secondary" onClick={() => navigate(editTo)}><Pencil className="size-4" /> Edit</Button>}
-          {v.status !== 'cancelled' && <Button variant="danger" onClick={cancel}><XCircle className="size-4" /> Cancel</Button>}
+          {v.status !== 'cancelled' && <Button variant="danger" onClick={() => { setReason(''); setCancelOpen(true) }}><XCircle className="size-4" /> Cancel</Button>}
         </>} /></div>
       <ErrorBox error={error} />
+      <Modal open={cancelOpen} onClose={() => setCancelOpen(false)} title={`Cancel ${VOUCHER_LABEL[v.type].toLowerCase()} ${v.number}?`}>
+        <p className="text-sm text-slate-600">It stays in the list marked "Cancelled" but no longer counts in your books, stock or GST.</p>
+        <Field label="Reason (optional)" className="mt-4"><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Wrong rate, made a new bill" autoFocus /></Field>
+        <div className="mt-5 flex gap-2"><Button variant="secondary" className="flex-1" onClick={() => setCancelOpen(false)}>Keep it</Button><Button variant="danger" className="flex-1" onClick={cancel}>Yes, cancel it</Button></div>
+      </Modal>
       {v.status === 'cancelled' && <div className="mb-4 no-print rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">This entry is cancelled{v.meta?.cancel_reason ? `: ${v.meta.cancel_reason}` : ''}. It does not affect your books.</div>}
 
       {isInvoice ? <InvoiceDocument v={v} company={company} /> : <VoucherDocument v={v} company={company} />}

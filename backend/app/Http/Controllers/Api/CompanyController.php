@@ -33,6 +33,10 @@ class CompanyController extends Controller
             'email' => 'nullable|email',
             'books_begin' => 'nullable|date',
             'settings' => 'nullable|array',
+            'settings.logo' => ['nullable', 'string', 'max:400000', 'regex:/^data:image\/(png|jpeg|webp);base64,/'],
+            'settings.signature' => ['nullable', 'string', 'max:200000', 'regex:/^data:image\/(png|jpeg|webp);base64,/'],
+            'settings.invoice_theme' => 'nullable|in:navy,teal,maroon,royal,charcoal,green,orange,purple',
+            'settings.invoice_layout' => 'nullable|in:modern,classic',
         ];
     }
 
@@ -61,7 +65,12 @@ class CompanyController extends Controller
         $rules = $this->rules();
         unset($rules['books_begin']);
         $company = $current->require();
-        $company->update($request->validate($rules));
+        $data = $request->validate($rules);
+        if (array_key_exists('settings', $data)) {
+            // keep settings that this screen did not send
+            $data['settings'] = array_merge($company->settings ?? [], $data['settings'] ?? []);
+        }
+        $company->update($data);
 
         return $company;
     }
