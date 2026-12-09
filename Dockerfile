@@ -32,6 +32,6 @@ EXPOSE 8080
 
 CMD php artisan migrate --force \
     && php artisan demo:seed \
-    && (php artisan gstin:check || true) \
+    && (php artisan gstin:check --probe || true) \
     && php artisan config:cache \
     && php artisan serve --host=0.0.0.0 --port=$PORT --no-reload
