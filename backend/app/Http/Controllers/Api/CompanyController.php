@@ -1,0 +1,68 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Services\CompanySetupService;
+use App\Support\CurrentCompany;
+use App\Support\Gstin;
+use App\Support\IndianStates;
+use App\Support\Permissions;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+
+class CompanyController extends Controller
+{
+    private function rules(): array
+    {
+        return [
+            'name' => 'required|string|max:150',
+            'legal_name' => 'nullable|string|max:150',
+            'gstin' => ['nullable', 'string', 'size:15', function ($attr, $value, $fail) {
+                if ($value && ! Gstin::isValid($value)) {
+                    $fail('This GSTIN does not look valid.');
+                }
+            }],
+            'gst_type' => 'nullable|in:regular,composition,unregistered',
+            'pan' => 'nullable|string|size:10',
+            'state_code' => ['required', Rule::in(array_keys(IndianStates::STATES))],
+            'address' => 'nullable|string|max:255',
+            'city' => 'nullable|string|max:100',
+            'pincode' => 'nullable|string|max:10',
+            'phone' => 'nullable|string|max:20',
+            'email' => 'nullable|email',
+            'books_begin' => 'nullable|date',
+            'settings' => 'nullable|array',
+        ];
+    }
+
+    public function index(Request $request)
+    {
+        return $request->user()->companies()->get();
+    }
+
+    public function store(Request $request, CompanySetupService $setup)
+    {
+        $data = $request->validate($this->rules());
+
+        return response()->json($setup->create($request->user(), $data), 201);
+    }
+
+    public function current(Request $request, CurrentCompany $current)
+    {
+        $role = $request->attributes->get('company_role');
+
+        return ['company' => $current->require(), 'role' => $role, 'permissions' => Permissions::forRole($role)];
+    }
+
+    public function update(Request $request, CurrentCompany $current)
+    {
+        $this->ensureCan($request, 'company.edit');
+        $rules = $this->rules();
+        unset($rules['books_begin']);
+        $company = $current->require();
+        $company->update($request->validate($rules));
+
+        return $company;
+    }
+}

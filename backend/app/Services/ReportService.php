@@ -1,0 +1,374 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\AccountGroup;
+use App\Models\Item;
+use App\Models\Ledger;
+use App\Models\Voucher;
+use App\Support\CurrentCompany;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Every report reads from ledger_entries and stock_movements only, so all reports agree.
+ * Balances are signed: positive = debit, negative = credit.
+ */
+class ReportService
+{
+    public function __construct(private CurrentCompany $current) {}
+
+    private function companyId(): int
+    {
+        return $this->current->require()->id;
+    }
+
+    /** Net (debit - credit) per ledger for entries in [from, to]. from = null means from the beginning. */
+    public function movements(?string $from, string $to): Collection
+    {
+        return DB::table('ledger_entries')
+            ->where('company_id', $this->companyId())
+            ->when($from, fn ($q) => $q->where('date', '>=', $from))
+            ->where('date', '<=', $to)
+            ->groupBy('ledger_id')
+            ->selectRaw('ledger_id, SUM(debit) as debit, SUM(credit) as credit')
+            ->get()
+            ->keyBy('ledger_id');
+    }
+
+    public function ledgerBalance(Ledger $ledger, string $asOf): float
+    {
+        $row = DB::table('ledger_entries')->where('ledger_id', $ledger->id)->where('date', '<=', $asOf)
+            ->selectRaw('COALESCE(SUM(debit),0) - COALESCE(SUM(credit),0) as bal')->first();
+
+        return round((float) $ledger->opening_balance + (float) $row->bal, 2);
+    }
+
+    public function ledgerStatement(Ledger $ledger, string $from, string $to): array
+    {
+        $before = DB::table('ledger_entries')->where('ledger_id', $ledger->id)->where('date', '<', $from)
+            ->selectRaw('COALESCE(SUM(debit),0) - COALESCE(SUM(credit),0) as bal')->first();
+        $opening = round((float) $ledger->opening_balance + (float) $before->bal, 2);
+
+        $rows = DB::table('ledger_entries as e')
+            ->join('vouchers as v', 'v.id', '=', 'e.voucher_id')
+            ->where('e.ledger_id', $ledger->id)
+            ->whereBetween('e.date', [$from, $to])
+            ->orderBy('e.date')->orderBy('e.id')
+            ->get(['e.date', 'e.debit', 'e.credit', 'e.voucher_id', 'v.type', 'v.number', 'v.narration', 'v.party_name']);
+
+        // name of the other side of each voucher, for a readable "particulars" column
+        $others = DB::table('ledger_entries as e')->join('ledgers as l', 'l.id', '=', 'e.ledger_id')
+            ->whereIn('e.voucher_id', $rows->pluck('voucher_id'))->where('e.ledger_id', '!=', $ledger->id)
+            ->orderByRaw('(e.debit + e.credit) desc')->get(['e.voucher_id', 'l.name'])->groupBy('voucher_id');
+
+        $running = $opening;
+        $out = $rows->map(function ($r) use (&$running, $others) {
+            $running = round($running + $r->debit - $r->credit, 2);
+
+            return [
+                'date' => $r->date, 'voucher_id' => $r->voucher_id, 'type' => $r->type, 'number' => $r->number,
+                'particulars' => optional($others->get($r->voucher_id))->first()->name ?? $r->party_name,
+                'narration' => $r->narration, 'debit' => (float) $r->debit, 'credit' => (float) $r->credit,
+                'balance' => $running,
+            ];
+        });
+
+        return [
+            'ledger' => $ledger->only(['id', 'name', 'type', 'gstin', 'phone']),
+            'from' => $from, 'to' => $to, 'opening' => $opening,
+            'total_debit' => round($rows->sum('debit'), 2), 'total_credit' => round($rows->sum('credit'), 2),
+            'closing' => $running, 'rows' => $out->values(),
+        ];
+    }
+
+    public function dayBook(string $from, string $to, ?string $type = null): Collection
+    {
+        return Voucher::with('party:id,name')
+            ->whereBetween('date', [$from, $to])
+            ->when($type, fn ($q) => $q->where('type', $type))
+            ->orderBy('date')->orderBy('id')
+            ->get(['id', 'type', 'number', 'date', 'party_ledger_id', 'party_name', 'narration', 'taxable_amount', 'cgst', 'sgst', 'igst', 'total', 'status']);
+    }
+
+    /** Closing balance for every ledger, grouped by primary group. */
+    public function trialBalance(string $asOf): array
+    {
+        $moves = $this->movements(null, $asOf);
+        $groups = AccountGroup::all()->keyBy('id');
+        $rows = [];
+        $totalDr = $totalCr = 0.0;
+
+        foreach (Ledger::orderBy('name')->get() as $ledger) {
+            $m = $moves->get($ledger->id);
+            $bal = round((float) $ledger->opening_balance + ($m ? $m->debit - $m->credit : 0), 2);
+            if ($bal == 0) {
+                continue;
+            }
+            $primary = $this->primaryOf($groups, $ledger->group_id);
+            $rows[] = [
+                'ledger_id' => $ledger->id, 'ledger' => $ledger->name,
+                'group' => $groups[$ledger->group_id]->name, 'primary_group' => $primary->name,
+                'debit' => $bal > 0 ? $bal : 0, 'credit' => $bal < 0 ? -$bal : 0,
+            ];
+            $bal > 0 ? $totalDr += $bal : $totalCr -= $bal;
+        }
+
+        $openingStock = $this->stockValue(Carbon::parse($this->current->require()->books_begin)->subDay()->toDateString());
+
+        return [
+            'as_of' => $asOf, 'rows' => $rows, 'opening_stock' => $openingStock,
+            'total_debit' => round($totalDr + $openingStock, 2), 'total_credit' => round($totalCr, 2),
+            'difference' => round($totalDr + $openingStock - $totalCr, 2),
+        ];
+    }
+
+    public function profitAndLoss(string $from, string $to): array
+    {
+        $moves = $this->movements($from, $to);
+        $groups = AccountGroup::all()->keyBy('id');
+        $sections = ['direct_income' => [], 'direct_expense' => [], 'indirect_income' => [], 'indirect_expense' => []];
+
+        foreach (Ledger::all() as $ledger) {
+            $primary = $this->primaryOf($groups, $ledger->group_id);
+            if (! in_array($primary->nature, ['income', 'expense'], true)) {
+                continue;
+            }
+            $m = $moves->get($ledger->id);
+            $bal = $m ? round($m->debit - $m->credit, 2) : 0.0;
+            if ($bal == 0) {
+                continue;
+            }
+            $key = ($primary->affects_gross_profit ? 'direct_' : 'indirect_').$primary->nature;
+            $amount = $primary->nature === 'income' ? -$bal : $bal;
+            $sections[$key][$primary->name][] = ['ledger_id' => $ledger->id, 'ledger' => $ledger->name, 'amount' => $amount];
+        }
+
+        $sum = fn (array $section) => round(collect($section)->flatten(1)->sum('amount'), 2);
+        $openingStock = $this->stockValue(Carbon::parse($from)->subDay()->toDateString());
+        $closingStock = $this->stockValue($to);
+
+        $grossProfit = round($sum($sections['direct_income']) + $closingStock - $openingStock - $sum($sections['direct_expense']), 2);
+        $netProfit = round($grossProfit + $sum($sections['indirect_income']) - $sum($sections['indirect_expense']), 2);
+
+        $shape = fn (array $section) => collect($section)->map(fn ($ledgers, $group) => [
+            'group' => $group, 'total' => round(collect($ledgers)->sum('amount'), 2), 'ledgers' => $ledgers,
+        ])->values();
+
+        return [
+            'from' => $from, 'to' => $to,
+            'opening_stock' => $openingStock, 'closing_stock' => $closingStock,
+            'direct_income' => $shape($sections['direct_income']),
+            'direct_expense' => $shape($sections['direct_expense']),
+            'indirect_income' => $shape($sections['indirect_income']),
+            'indirect_expense' => $shape($sections['indirect_expense']),
+            'gross_profit' => $grossProfit, 'net_profit' => $netProfit,
+        ];
+    }
+
+    public function balanceSheet(string $asOf): array
+    {
+        $company = $this->current->require();
+        $moves = $this->movements(null, $asOf);
+        $groups = AccountGroup::all()->keyBy('id');
+        $assets = $liabilities = [];
+        $openingSum = 0.0;
+
+        foreach (Ledger::all() as $ledger) {
+            $openingSum += (float) $ledger->opening_balance;
+            $primary = $this->primaryOf($groups, $ledger->group_id);
+            if (! in_array($primary->nature, ['asset', 'liability'], true)) {
+                continue;
+            }
+            $m = $moves->get($ledger->id);
+            $bal = round((float) $ledger->opening_balance + ($m ? $m->debit - $m->credit : 0), 2);
+            if ($bal == 0) {
+                continue;
+            }
+            // a ledger sits on the side its balance says, e.g. an overdrawn bank shows as a liability
+            if ($bal > 0) {
+                $assets[$primary->name][] = ['ledger_id' => $ledger->id, 'ledger' => $ledger->name, 'amount' => $bal];
+            } else {
+                $liabilities[$primary->name][] = ['ledger_id' => $ledger->id, 'ledger' => $ledger->name, 'amount' => -$bal];
+            }
+        }
+
+        $openingStock = $this->stockValue(Carbon::parse($company->books_begin)->subDay()->toDateString());
+        $closingStock = $this->stockValue($asOf);
+        if ($closingStock != 0) {
+            $assets['Current Assets'][] = ['ledger_id' => null, 'ledger' => 'Closing Stock', 'amount' => $closingStock];
+        }
+
+        $pl = $this->profitAndLoss(Carbon::parse($company->books_begin)->toDateString(), $asOf);
+        $liabilities['Profit & Loss A/c'][] = ['ledger_id' => null, 'ledger' => 'Net profit for the period', 'amount' => $pl['net_profit']];
+
+        $openingDiff = round($openingSum + $openingStock, 2);
+        if ($openingDiff != 0) {
+            $liabilities['Difference in Opening Balances'][] = ['ledger_id' => null, 'ledger' => 'Opening difference', 'amount' => $openingDiff];
+        }
+
+        $shape = fn (array $side) => collect($side)->map(fn ($ledgers, $group) => [
+            'group' => $group, 'total' => round(collect($ledgers)->sum('amount'), 2), 'ledgers' => $ledgers,
+        ])->values();
+        $a = $shape($assets);
+        $l = $shape($liabilities);
+
+        return [
+            'as_of' => $asOf, 'assets' => $a, 'liabilities' => $l,
+            'total_assets' => round($a->sum('total'), 2), 'total_liabilities' => round($l->sum('total'), 2),
+        ];
+    }
+
+    /** Weighted-average stock value on a date. */
+    public function stockValue(string $asOf): float
+    {
+        return round($this->stockSummary($asOf)->sum('value'), 2);
+    }
+
+    public function stockSummary(string $asOf): Collection
+    {
+        $moves = DB::table('stock_movements')->where('company_id', $this->companyId())->where('date', '<=', $asOf)
+            ->groupBy('item_id')
+            ->selectRaw('item_id, SUM(qty_in) as qin, SUM(qty_out) as qout, SUM(CASE WHEN qty_in > 0 THEN value ELSE 0 END) as vin')
+            ->get()->keyBy('item_id');
+
+        return Item::with('unit:id,name')->where('type', 'goods')->where('track_stock', true)->orderBy('name')->get()
+            ->map(function (Item $item) use ($moves) {
+                $m = $moves->get($item->id);
+                $inQty = (float) $item->opening_qty + ($m->qin ?? 0);
+                $inValue = (float) $item->opening_value + ($m->vin ?? 0);
+                $qty = round($inQty - ($m->qout ?? 0), 3);
+                $avg = $inQty > 0 ? $inValue / $inQty : (float) $item->purchase_price;
+
+                return [
+                    'item_id' => $item->id, 'name' => $item->name, 'unit' => $item->unit?->name,
+                    'opening_qty' => (float) $item->opening_qty, 'inward' => (float) ($m->qin ?? 0),
+                    'outward' => (float) ($m->qout ?? 0), 'closing_qty' => $qty,
+                    'rate' => round($avg, 2), 'value' => round(max($qty, 0) * $avg, 2),
+                    'low' => $item->reorder_level !== null && $qty <= (float) $item->reorder_level,
+                ];
+            });
+    }
+
+    /** Outward and inward supplies by GST rate, and net tax payable. Credit/debit notes reduce their side. */
+    public function gstSummary(string $from, string $to): array
+    {
+        $rows = DB::table('voucher_items as i')->join('vouchers as v', 'v.id', '=', 'i.voucher_id')
+            ->where('v.company_id', $this->companyId())->where('v.status', 'posted')
+            ->whereIn('v.type', Voucher::INVOICE_TYPES)->whereBetween('v.date', [$from, $to])
+            ->groupBy('v.type', 'i.gst_rate', 'i.tax_category')
+            ->selectRaw('v.type, i.gst_rate, i.tax_category, SUM(i.taxable_value) as taxable, SUM(i.cgst) as cgst, SUM(i.sgst) as sgst, SUM(i.igst) as igst, SUM(i.cess) as cess')
+            ->get();
+
+        $side = function (string $main, string $note) use ($rows) {
+            return $rows->whereIn('type', [$main, $note])->groupBy(fn ($r) => $r->tax_category.'|'.(float) $r->gst_rate)
+                ->map(function ($group) use ($note) {
+                    $sign = fn ($r) => $r->type === $note ? -1 : 1;
+                    $first = $group->first();
+
+                    return [
+                        'tax_category' => $first->tax_category, 'gst_rate' => (float) $first->gst_rate,
+                        'taxable' => round($group->sum(fn ($r) => $sign($r) * $r->taxable), 2),
+                        'cgst' => round($group->sum(fn ($r) => $sign($r) * $r->cgst), 2),
+                        'sgst' => round($group->sum(fn ($r) => $sign($r) * $r->sgst), 2),
+                        'igst' => round($group->sum(fn ($r) => $sign($r) * $r->igst), 2),
+                        'cess' => round($group->sum(fn ($r) => $sign($r) * $r->cess), 2),
+                    ];
+                })->sortBy('gst_rate')->values();
+        };
+
+        $outward = $side('sales', 'credit_note');
+        $inward = $side('purchase', 'debit_note');
+        $net = [];
+        foreach (['cgst', 'sgst', 'igst', 'cess'] as $h) {
+            $net[$h] = round($outward->sum($h) - $inward->sum($h), 2);
+        }
+
+        return ['from' => $from, 'to' => $to, 'outward' => $outward, 'inward' => $inward, 'net_payable' => $net];
+    }
+
+    public function hsnSummary(string $from, string $to, string $side = 'sales'): Collection
+    {
+        [$main, $note] = $side === 'sales' ? ['sales', 'credit_note'] : ['purchase', 'debit_note'];
+
+        return DB::table('voucher_items as i')->join('vouchers as v', 'v.id', '=', 'i.voucher_id')
+            ->where('v.company_id', $this->companyId())->where('v.status', 'posted')
+            ->whereIn('v.type', [$main, $note])->whereBetween('v.date', [$from, $to])
+            ->groupBy('i.hsn_sac', 'i.unit', 'i.gst_rate')
+            ->selectRaw('i.hsn_sac, i.unit, i.gst_rate,
+                SUM(CASE WHEN v.type = ? THEN -i.qty ELSE i.qty END) as qty,
+                SUM(CASE WHEN v.type = ? THEN -i.taxable_value ELSE i.taxable_value END) as taxable,
+                SUM(CASE WHEN v.type = ? THEN -(i.cgst+i.sgst+i.igst+i.cess) ELSE (i.cgst+i.sgst+i.igst+i.cess) END) as tax', [$note, $note, $note])
+            ->orderBy('i.hsn_sac')->get();
+    }
+
+    public function register(string $type, string $from, string $to): Collection
+    {
+        return Voucher::with('party:id,name,gstin')->where('type', $type)->whereBetween('date', [$from, $to])
+            ->orderBy('date')->orderBy('id')->get();
+    }
+
+    /** Party balances: receivables (Dr balances) and payables (Cr balances), with overdue days. */
+    public function outstanding(string $kind, string $asOf): Collection
+    {
+        $moves = $this->movements(null, $asOf);
+
+        return Ledger::where('type', 'party')->orderBy('name')->get()->map(function (Ledger $l) use ($moves, $asOf) {
+            $m = $moves->get($l->id);
+            $bal = round((float) $l->opening_balance + ($m ? $m->debit - $m->credit : 0), 2);
+            $oldestDue = Voucher::where('party_ledger_id', $l->id)->where('status', 'posted')->whereNotNull('due_date')
+                ->where('due_date', '<', $asOf)->min('due_date');
+
+            return ['ledger_id' => $l->id, 'name' => $l->name, 'phone' => $l->phone, 'balance' => $bal,
+                'overdue_days' => $oldestDue ? Carbon::parse($oldestDue)->diffInDays(Carbon::parse($asOf)) : 0];
+        })->filter(fn ($r) => $kind === 'receivable' ? $r['balance'] > 0 : $r['balance'] < 0)
+            ->map(fn ($r) => [...$r, 'balance' => abs($r['balance'])])
+            ->sortByDesc('balance')->values();
+    }
+
+    public function dashboard(string $today): array
+    {
+        $company = $this->current->require();
+        $monthStart = Carbon::parse($today)->startOfMonth()->toDateString();
+        $sum = fn (string $type, string $from) => (float) Voucher::where('type', $type)->where('status', 'posted')
+            ->whereBetween('date', [$from, $today])->sum('total');
+
+        $cashBank = Ledger::whereIn('type', ['cash', 'bank'])->get()
+            ->map(fn ($l) => ['ledger_id' => $l->id, 'name' => $l->name, 'type' => $l->type, 'balance' => $this->ledgerBalance($l, $today)]);
+
+        $trend = collect(range(5, 0))->map(function ($back) use ($today) {
+            $month = Carbon::parse($today)->startOfMonth()->subMonths($back);
+            $range = [$month->toDateString(), $month->copy()->endOfMonth()->toDateString()];
+            $taxable = fn (string $type) => round((float) Voucher::where('type', $type)->where('status', 'posted')
+                ->whereBetween('date', $range)->sum('taxable_amount'), 2);
+
+            return ['month' => $month->format('M y'), 'sales' => $taxable('sales'), 'purchase' => $taxable('purchase')];
+        });
+
+        $gst = $this->gstSummary($monthStart, $today)['net_payable'];
+
+        return [
+            'company' => $company->only(['id', 'name', 'gstin']),
+            'sales_this_month' => $sum('sales', $monthStart),
+            'purchase_this_month' => $sum('purchase', $monthStart),
+            'receivable' => round($this->outstanding('receivable', $today)->sum('balance'), 2),
+            'payable' => round($this->outstanding('payable', $today)->sum('balance'), 2),
+            'cash_bank' => $cashBank,
+            'gst_payable_this_month' => round(max(array_sum($gst), 0), 2),
+            'trend' => $trend,
+            'recent' => Voucher::with('party:id,name')->latest('id')->limit(8)->get(['id', 'type', 'number', 'date', 'party_ledger_id', 'party_name', 'total', 'status']),
+            'low_stock' => $this->stockSummary($today)->where('low', true)->values()->take(5),
+        ];
+    }
+
+    private function primaryOf(Collection $groups, int $groupId): AccountGroup
+    {
+        $g = $groups[$groupId];
+        while ($g->parent_id) {
+            $g = $groups[$g->parent_id];
+        }
+
+        return $g;
+    }
+}

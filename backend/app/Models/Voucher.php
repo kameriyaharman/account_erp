@@ -1,0 +1,84 @@
+<?php
+
+namespace App\Models;
+
+use App\Models\Concerns\BelongsToCompany;
+use App\Models\Concerns\StoresPlainDates;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class Voucher extends Model
+{
+    use StoresPlainDates;
+
+    protected array $plainDates = ['date', 'reference_date', 'due_date'];
+
+    use BelongsToCompany;
+
+    /** Voucher types with item lines and GST. */
+    public const INVOICE_TYPES = ['sales', 'purchase', 'credit_note', 'debit_note'];
+
+    /** Voucher types entered as plain debit/credit lines. */
+    public const ENTRY_TYPES = ['receipt', 'payment', 'contra', 'journal'];
+
+    public const TYPES = [...self::INVOICE_TYPES, ...self::ENTRY_TYPES];
+
+    protected $fillable = [
+        'company_id', 'type', 'number', 'date', 'party_ledger_id', 'party_name', 'party_gstin', 'place_of_supply',
+        'is_inter_state', 'reverse_charge', 'reference_no', 'reference_date', 'due_date', 'narration', 'subtotal',
+        'discount', 'taxable_amount', 'cgst', 'sgst', 'igst', 'cess', 'round_off', 'total', 'status', 'meta',
+        'created_by',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'date' => 'date:Y-m-d',
+            'reference_date' => 'date:Y-m-d',
+            'due_date' => 'date:Y-m-d',
+            'is_inter_state' => 'boolean',
+            'reverse_charge' => 'boolean',
+            'meta' => 'array',
+            'subtotal' => 'decimal:2',
+            'discount' => 'decimal:2',
+            'taxable_amount' => 'decimal:2',
+            'cgst' => 'decimal:2',
+            'sgst' => 'decimal:2',
+            'igst' => 'decimal:2',
+            'cess' => 'decimal:2',
+            'round_off' => 'decimal:2',
+            'total' => 'decimal:2',
+        ];
+    }
+
+    public function isInvoice(): bool
+    {
+        return in_array($this->type, self::INVOICE_TYPES, true);
+    }
+
+    public function party(): BelongsTo
+    {
+        return $this->belongsTo(Ledger::class, 'party_ledger_id');
+    }
+
+    public function items(): HasMany
+    {
+        return $this->hasMany(VoucherItem::class)->orderBy('sort');
+    }
+
+    public function entries(): HasMany
+    {
+        return $this->hasMany(LedgerEntry::class);
+    }
+
+    public function stockMovements(): HasMany
+    {
+        return $this->hasMany(StockMovement::class);
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
+    }
+}

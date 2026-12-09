@@ -1,0 +1,61 @@
+<?php
+
+use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\CompanyController;
+use App\Http\Controllers\Api\ItemController;
+use App\Http\Controllers\Api\LedgerController;
+use App\Http\Controllers\Api\LookupController;
+use App\Http\Controllers\Api\ReportController;
+use App\Http\Controllers\Api\VoucherController;
+use Illuminate\Support\Facades\Route;
+
+Route::prefix('v1')->group(function () {
+    Route::middleware('throttle:10,1')->group(function () {
+        Route::post('auth/register', [AuthController::class, 'register']);
+        Route::post('auth/login', [AuthController::class, 'login']);
+    });
+
+    Route::get('states', [LookupController::class, 'states']);
+    Route::get('gstin/{gstin}', [LookupController::class, 'gstin']);
+
+    Route::middleware('auth:sanctum')->group(function () {
+        Route::get('auth/me', [AuthController::class, 'me']);
+        Route::post('auth/logout', [AuthController::class, 'logout']);
+        Route::get('companies', [CompanyController::class, 'index']);
+        Route::post('companies', [CompanyController::class, 'store']);
+
+        // everything below works inside the company given in the X-Company-Id header
+        Route::middleware('company')->group(function () {
+            Route::get('company', [CompanyController::class, 'current']);
+            Route::put('company', [CompanyController::class, 'update']);
+
+            Route::get('groups', [LedgerController::class, 'groups']);
+            Route::post('groups', [LedgerController::class, 'storeGroup']);
+            Route::apiResource('ledgers', LedgerController::class);
+            Route::get('units', [ItemController::class, 'units']);
+            Route::post('units', [ItemController::class, 'storeUnit']);
+            Route::apiResource('items', ItemController::class);
+
+            Route::get('vouchers/next-number', [VoucherController::class, 'nextNumber']);
+            Route::post('vouchers/preview', [VoucherController::class, 'preview']);
+            Route::post('vouchers/{voucher}/cancel', [VoucherController::class, 'cancel']);
+            Route::apiResource('vouchers', VoucherController::class)->except('destroy');
+
+            Route::prefix('reports')->group(function () {
+                Route::get('dashboard', [ReportController::class, 'dashboard']);
+                Route::get('ledger/{ledger}', [ReportController::class, 'ledger']);
+                Route::get('day-book', [ReportController::class, 'dayBook']);
+                Route::get('trial-balance', [ReportController::class, 'trialBalance']);
+                Route::get('profit-loss', [ReportController::class, 'profitAndLoss']);
+                Route::get('balance-sheet', [ReportController::class, 'balanceSheet']);
+                Route::get('stock', [ReportController::class, 'stock']);
+                Route::get('gst-summary', [ReportController::class, 'gstSummary']);
+                Route::get('hsn', [ReportController::class, 'hsn']);
+                Route::get('register/{type}', [ReportController::class, 'register']);
+                Route::get('outstanding/{kind}', [ReportController::class, 'outstanding']);
+            });
+
+            Route::get('audit-logs', [LookupController::class, 'audit']);
+        });
+    });
+});

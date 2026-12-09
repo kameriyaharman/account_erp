@@ -1,0 +1,385 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\AuditLog;
+use App\Models\Company;
+use App\Models\FinancialYear;
+use App\Models\Item;
+use App\Models\Ledger;
+use App\Models\LedgerEntry;
+use App\Models\StockMovement;
+use App\Models\Voucher;
+use App\Models\VoucherSeries;
+use App\Support\CurrentCompany;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * The posting engine. Every voucher is saved here and turned into ledger entries
+ * and stock movements inside one transaction, so books, stock and GST always agree.
+ */
+class VoucherService
+{
+    private const PREFIX = [
+        'sales' => 'INV', 'purchase' => 'PUR', 'receipt' => 'RCT', 'payment' => 'PAY',
+        'contra' => 'CON', 'journal' => 'JV', 'credit_note' => 'CN', 'debit_note' => 'DN',
+    ];
+
+    public function __construct(private CurrentCompany $current, private GstCalculator $gst) {}
+
+    public function create(array $data): Voucher
+    {
+        return DB::transaction(function () use ($data) {
+            $this->assertDateOpen($data['date']);
+            $voucher = new Voucher([
+                'type' => $data['type'],
+                'number' => $data['number'] ?? $this->nextNumber($data['type'], $data['date']),
+                'status' => 'posted',
+                'created_by' => auth()->id(),
+            ]);
+            $this->fillAndPost($voucher, $data);
+            AuditLog::record('created', $voucher, null, $this->snapshot($voucher));
+
+            return $voucher->load('items', 'entries.ledger', 'party');
+        });
+    }
+
+    public function update(Voucher $voucher, array $data): Voucher
+    {
+        if ($voucher->status === 'cancelled') {
+            throw ValidationException::withMessages(['status' => 'A cancelled voucher cannot be edited.']);
+        }
+
+        return DB::transaction(function () use ($voucher, $data) {
+            $this->assertDateOpen($voucher->date);
+            $this->assertDateOpen($data['date']);
+            $old = $this->snapshot($voucher);
+            $data['type'] = $voucher->type;
+            $this->clearPostings($voucher);
+            $voucher->items()->delete();
+            $this->fillAndPost($voucher, $data);
+            AuditLog::record('updated', $voucher, $old, $this->snapshot($voucher));
+
+            return $voucher->load('items', 'entries.ledger', 'party');
+        });
+    }
+
+    public function cancel(Voucher $voucher, ?string $reason = null): Voucher
+    {
+        return DB::transaction(function () use ($voucher, $reason) {
+            $this->assertDateOpen($voucher->date);
+            $this->clearPostings($voucher);
+            $voucher->update([
+                'status' => 'cancelled',
+                'meta' => [...($voucher->meta ?? []), 'cancel_reason' => $reason, 'cancelled_at' => now()->toIso8601String()],
+            ]);
+            AuditLog::record('cancelled', $voucher, null, ['reason' => $reason]);
+
+            return $voucher;
+        });
+    }
+
+    /** Builds the ledger lines without saving, so the UI can preview totals and postings. */
+    public function preview(array $data): array
+    {
+        $company = $this->current->require();
+        if (in_array($data['type'], Voucher::INVOICE_TYPES, true)) {
+            [$header, $lines] = $this->computeInvoice($company, $data);
+
+            return ['header' => $header, 'lines' => $lines, 'entries' => $this->invoiceEntries($data['type'], $header, $lines)];
+        }
+
+        return ['entries' => $this->plainEntries($data)];
+    }
+
+    private function fillAndPost(Voucher $voucher, array $data): void
+    {
+        $company = $this->current->require();
+
+        if ($voucher->isInvoice() || in_array($data['type'], Voucher::INVOICE_TYPES, true)) {
+            [$header, $lines] = $this->computeInvoice($company, $data);
+            $voucher->fill([...$header, 'date' => $data['date']])->save();
+
+            foreach ($lines as $i => $line) {
+                $voucher->items()->create([
+                    'item_id' => $line['item_id'] ?? null,
+                    'ledger_id' => $line['ledger_id'],
+                    'description' => $line['description'],
+                    'hsn_sac' => $line['hsn_sac'] ?? null,
+                    'qty' => $line['qty'],
+                    'unit' => $line['unit'] ?? null,
+                    'rate' => $line['rate'],
+                    'discount_percent' => $line['discount_percent'],
+                    'discount_amount' => $line['discount_amount'],
+                    'taxable_value' => $line['taxable_value'],
+                    'tax_category' => $line['tax_category'],
+                    'gst_rate' => $line['gst_rate'],
+                    'cgst' => $line['cgst'],
+                    'sgst' => $line['sgst'],
+                    'igst' => $line['igst'],
+                    'cess' => $line['cess'],
+                    'total' => $line['total'],
+                    'sort' => $i,
+                ]);
+            }
+            $entries = $this->invoiceEntries($voucher->type, $header, $lines);
+            $this->postStock($voucher, $lines);
+        } else {
+            $entries = $this->plainEntries($data);
+            $total = array_sum(array_column($entries, 'debit'));
+            $partyId = Ledger::whereIn('id', array_column($entries, 'ledger_id'))->where('type', 'party')->value('id');
+            $voucher->fill([
+                'date' => $data['date'],
+                'party_ledger_id' => $data['party_ledger_id'] ?? $partyId,
+                'reference_no' => $data['reference_no'] ?? null,
+                'narration' => $data['narration'] ?? null,
+                'total' => round($total, 2),
+                'taxable_amount' => 0,
+            ])->save();
+        }
+
+        $this->postEntries($voucher, $entries, $data['narration'] ?? null);
+    }
+
+    /** @return array{0: array, 1: array} header fields and computed lines */
+    private function computeInvoice(Company $company, array $data): array
+    {
+        $type = $data['type'];
+        $party = Ledger::findOrFail($data['party_ledger_id']);
+        $placeOfSupply = $data['place_of_supply'] ?? $party->state_code ?? $company->state_code;
+        $interState = $placeOfSupply !== $company->state_code;
+        $isSalesSide = in_array($type, ['sales', 'credit_note'], true);
+        $defaultLedger = Ledger::where('system_code', $isSalesSide ? 'sales' : 'purchase')->value('id');
+
+        $lines = [];
+        foreach ($data['items'] as $row) {
+            $item = isset($row['item_id']) ? Item::find($row['item_id']) : null;
+            $lines[] = [
+                'item_id' => $item?->id,
+                'ledger_id' => $row['ledger_id'] ?? $defaultLedger,
+                'description' => $row['description'] ?? $item?->name ?? 'Item',
+                'hsn_sac' => $row['hsn_sac'] ?? $item?->hsn_sac,
+                'unit' => $row['unit'] ?? $item?->unit?->name,
+                'qty' => $row['qty'] ?? 1,
+                'rate' => $row['rate'] ?? ($isSalesSide ? $item?->sale_price : $item?->purchase_price) ?? 0,
+                'discount_percent' => $row['discount_percent'] ?? 0,
+                'gst_rate' => $row['gst_rate'] ?? $item?->gst_rate ?? 0,
+                'cess_rate' => $row['cess_rate'] ?? $item?->cess_rate ?? 0,
+                'tax_category' => $row['tax_category'] ?? $item?->tax_category ?? 'taxable',
+                'price_includes_tax' => $row['price_includes_tax'] ?? $item?->price_includes_tax ?? false,
+                'track_stock' => $item && $item->type === 'goods' && $item->track_stock,
+            ];
+        }
+
+        $calc = $this->gst->calculate($lines, $interState, $data['round_off'] ?? true);
+
+        $header = [
+            ...$calc['totals'],
+            'party_ledger_id' => $party->id,
+            'party_name' => $data['party_name'] ?? $party->name,
+            'party_gstin' => $data['party_gstin'] ?? $party->gstin,
+            'place_of_supply' => $placeOfSupply,
+            'is_inter_state' => $interState,
+            'reverse_charge' => (bool) ($data['reverse_charge'] ?? false),
+            'reference_no' => $data['reference_no'] ?? null,
+            'reference_date' => $data['reference_date'] ?? null,
+            'due_date' => $data['due_date'] ?? ($party->credit_days ? Carbon::parse($data['date'])->addDays($party->credit_days)->toDateString() : null),
+            'narration' => $data['narration'] ?? null,
+            'meta' => $data['meta'] ?? null,
+        ];
+
+        return [$header, $calc['lines']];
+    }
+
+    /**
+     * Double-entry lines for invoice vouchers.
+     * Sales: Dr party / Cr sales + output tax. Purchase: Dr purchase + input tax / Cr party.
+     * Credit and debit notes are the mirror image of sales and purchase.
+     */
+    private function invoiceEntries(string $type, array $header, array $lines): array
+    {
+        $salesSide = in_array($type, ['sales', 'credit_note'], true);
+        $flip = in_array($type, ['credit_note', 'debit_note'], true);
+        $side = $salesSide ? 'output' : 'input';
+        $rcm = ! $salesSide && $header['reverse_charge'];
+
+        // "income" side is credited for sales, debited for purchase
+        $incomeSide = $salesSide ? 'credit' : 'debit';
+        $partySide = $salesSide ? 'debit' : 'credit';
+
+        $entries = [];
+        $byLedger = [];
+        foreach ($lines as $line) {
+            $byLedger[$line['ledger_id']] = ($byLedger[$line['ledger_id']] ?? 0) + $line['taxable_value'];
+        }
+        foreach ($byLedger as $ledgerId => $amount) {
+            $entries[] = [$ledgerId, $incomeSide, $amount];
+        }
+
+        $taxTotal = 0;
+        foreach (['cgst', 'sgst', 'igst', 'cess'] as $head) {
+            if ($header[$head] > 0) {
+                $entries[] = [$this->systemLedger("{$side}_{$head}"), $incomeSide, $header[$head]];
+                $taxTotal += $header[$head];
+                if ($rcm) {
+                    // reverse charge: we owe the tax to government, not to the supplier
+                    $entries[] = [$this->systemLedger("output_{$head}"), 'credit', $header[$head]];
+                }
+            }
+        }
+
+        if ($header['round_off'] != 0) {
+            $roundSide = ($header['round_off'] > 0) === $salesSide ? 'credit' : 'debit';
+            $entries[] = [$this->systemLedger('round_off'), $roundSide, abs($header['round_off'])];
+        }
+
+        $partyAmount = $rcm ? $header['total'] - $taxTotal : $header['total'];
+        $entries[] = [$header['party_ledger_id'], $partySide, $partyAmount];
+
+        return array_map(function ($e) use ($flip) {
+            [$ledger, $side, $amount] = $e;
+            if ($flip) {
+                $side = $side === 'debit' ? 'credit' : 'debit';
+            }
+
+            return [
+                'ledger_id' => $ledger,
+                'debit' => $side === 'debit' ? round($amount, 2) : 0.0,
+                'credit' => $side === 'credit' ? round($amount, 2) : 0.0,
+            ];
+        }, $entries);
+    }
+
+    /**
+     * Receipt, payment, contra and journal. Either explicit entries, or the simple form
+     * "amount moves from_ledger -> to_ledger" (Dr to, Cr from).
+     */
+    private function plainEntries(array $data): array
+    {
+        if (! empty($data['entries'])) {
+            return array_map(fn ($e) => [
+                'ledger_id' => (int) $e['ledger_id'],
+                'debit' => round((float) ($e['debit'] ?? 0), 2),
+                'credit' => round((float) ($e['credit'] ?? 0), 2),
+                'narration' => $e['narration'] ?? null,
+            ], $data['entries']);
+        }
+
+        if (empty($data['from_ledger_id']) || empty($data['to_ledger_id']) || empty($data['amount'])) {
+            throw ValidationException::withMessages(['entries' => 'Enter the accounts and the amount.']);
+        }
+        $amount = round((float) $data['amount'], 2);
+
+        return [
+            ['ledger_id' => (int) $data['to_ledger_id'], 'debit' => $amount, 'credit' => 0.0],
+            ['ledger_id' => (int) $data['from_ledger_id'], 'debit' => 0.0, 'credit' => $amount],
+        ];
+    }
+
+    private function postEntries(Voucher $voucher, array $entries, ?string $narration): void
+    {
+        $debit = round(array_sum(array_column($entries, 'debit')), 2);
+        $credit = round(array_sum(array_column($entries, 'credit')), 2);
+        if (count($entries) < 2 || abs($debit - $credit) > 0.001 || $debit <= 0) {
+            throw ValidationException::withMessages([
+                'entries' => "Debit ({$debit}) and credit ({$credit}) must be equal and more than zero.",
+            ]);
+        }
+
+        $ledgerIds = array_unique(array_column($entries, 'ledger_id'));
+        if (Ledger::whereIn('id', $ledgerIds)->count() !== count($ledgerIds)) {
+            throw ValidationException::withMessages(['entries' => 'One of the accounts does not exist in this company.']);
+        }
+
+        foreach ($entries as $e) {
+            if ($e['debit'] == 0 && $e['credit'] == 0) {
+                continue;
+            }
+            LedgerEntry::create([
+                'voucher_id' => $voucher->id,
+                'ledger_id' => $e['ledger_id'],
+                'date' => $voucher->date,
+                'debit' => $e['debit'],
+                'credit' => $e['credit'],
+                'narration' => $e['narration'] ?? $narration,
+            ]);
+        }
+    }
+
+    private function postStock(Voucher $voucher, array $lines): void
+    {
+        $inward = in_array($voucher->type, ['purchase', 'credit_note'], true);
+        foreach ($lines as $line) {
+            if (empty($line['track_stock'])) {
+                continue;
+            }
+            StockMovement::create([
+                'voucher_id' => $voucher->id,
+                'item_id' => $line['item_id'],
+                'date' => $voucher->date,
+                'qty_in' => $inward ? $line['qty'] : 0,
+                'qty_out' => $inward ? 0 : $line['qty'],
+                'rate' => $line['qty'] > 0 ? round($line['taxable_value'] / $line['qty'], 2) : 0,
+                'value' => $line['taxable_value'],
+            ]);
+        }
+    }
+
+    private function clearPostings(Voucher $voucher): void
+    {
+        LedgerEntry::where('voucher_id', $voucher->id)->delete();
+        StockMovement::where('voucher_id', $voucher->id)->delete();
+    }
+
+    private function systemLedger(string $code): int
+    {
+        return Ledger::where('system_code', $code)->value('id')
+            ?? throw ValidationException::withMessages(['ledger' => "System ledger {$code} is missing."]);
+    }
+
+    public function nextNumber(string $type, string $date): string
+    {
+        $fyStart = Company::fyStartFor($date);
+        $series = VoucherSeries::where('voucher_type', $type)->where('fy_start', $fyStart->toDateString())->lockForUpdate()->first()
+            ?? VoucherSeries::create(['voucher_type' => $type, 'prefix' => self::PREFIX[$type], 'fy_start' => $fyStart, 'next_number' => 1, 'pad' => 4]);
+
+        $fy = $fyStart->format('y').'-'.$fyStart->copy()->addYear()->format('y');
+        do {
+            $number = sprintf('%s/%s/%s', $series->prefix, $fy, str_pad((string) $series->next_number, $series->pad, '0', STR_PAD_LEFT));
+            $series->next_number++;
+            $series->save();
+        } while (Voucher::where('type', $type)->where('number', $number)->exists());
+
+        return $number;
+    }
+
+    /** The number the next voucher of this type will get, without reserving it. */
+    public function peekNumber(string $type, string $date): string
+    {
+        $fyStart = Company::fyStartFor($date);
+        $series = VoucherSeries::where('voucher_type', $type)->where('fy_start', $fyStart->toDateString())->first();
+        $fy = $fyStart->format('y').'-'.$fyStart->copy()->addYear()->format('y');
+
+        return sprintf('%s/%s/%s', $series->prefix ?? self::PREFIX[$type], $fy, str_pad((string) ($series->next_number ?? 1), $series->pad ?? 4, '0', STR_PAD_LEFT));
+    }
+
+    private function assertDateOpen(Carbon|string $date): void
+    {
+        $date = Carbon::parse($date);
+        $company = $this->current->require();
+        if ($date->lt($company->books_begin)) {
+            throw ValidationException::withMessages(['date' => 'Date is before the books begin date ('.$company->books_begin->format('d-m-Y').').']);
+        }
+        $locked = FinancialYear::whereNotNull('locked_until')->where('locked_until', '>=', $date->toDateString())->exists();
+        if ($locked) {
+            throw ValidationException::withMessages(['date' => 'This period is locked. Unlock it in settings to make changes.']);
+        }
+    }
+
+    private function snapshot(Voucher $voucher): array
+    {
+        return $voucher->only(['number', 'date', 'party_ledger_id', 'taxable_amount', 'cgst', 'sgst', 'igst', 'total', 'status']);
+    }
+}

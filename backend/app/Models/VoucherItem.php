@@ -1,0 +1,37 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class VoucherItem extends Model
+{
+    public $timestamps = false;
+
+    protected $fillable = [
+        'voucher_id', 'item_id', 'ledger_id', 'description', 'hsn_sac', 'qty', 'unit', 'rate', 'discount_percent',
+        'discount_amount', 'taxable_value', 'tax_category', 'gst_rate', 'cgst', 'sgst', 'igst', 'cess', 'total',
+        'sort',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'qty' => 'decimal:3', 'rate' => 'decimal:2', 'discount_percent' => 'decimal:2',
+            'discount_amount' => 'decimal:2', 'taxable_value' => 'decimal:2', 'gst_rate' => 'decimal:2',
+            'cgst' => 'decimal:2', 'sgst' => 'decimal:2', 'igst' => 'decimal:2', 'cess' => 'decimal:2',
+            'total' => 'decimal:2',
+        ];
+    }
+
+    public function voucher(): BelongsTo
+    {
+        return $this->belongsTo(Voucher::class);
+    }
+
+    public function item(): BelongsTo
+    {
+        return $this->belongsTo(Item::class);
+    }
+}

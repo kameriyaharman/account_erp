@@ -1,0 +1,45 @@
+<?php
+
+namespace App\Models;
+
+use App\Models\Concerns\BelongsToCompany;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class Item extends Model
+{
+    use BelongsToCompany;
+
+    protected $fillable = [
+        'company_id', 'name', 'sku', 'type', 'hsn_sac', 'unit_id', 'gst_rate', 'cess_rate', 'tax_category',
+        'sale_price', 'purchase_price', 'price_includes_tax', 'opening_qty', 'opening_value', 'reorder_level',
+        'barcode', 'track_stock', 'is_active',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'gst_rate' => 'decimal:2',
+            'cess_rate' => 'decimal:2',
+            'sale_price' => 'decimal:2',
+            'purchase_price' => 'decimal:2',
+            'opening_qty' => 'decimal:3',
+            'opening_value' => 'decimal:2',
+            'reorder_level' => 'decimal:3',
+            'price_includes_tax' => 'boolean',
+            'track_stock' => 'boolean',
+            'is_active' => 'boolean',
+        ];
+    }
+
+    public function unit(): BelongsTo
+    {
+        return $this->belongsTo(Unit::class);
+    }
+
+    public function movements(): HasMany
+    {
+        return $this->hasMany(StockMovement::class);
+    }
+}
