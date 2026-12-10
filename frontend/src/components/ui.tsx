@@ -14,7 +14,7 @@ export function Button({ variant = 'primary', loading, size = 'md', className, c
       className={cx(
         'inline-flex select-none items-center justify-center gap-2 rounded-xl font-semibold transition-all duration-150 active:scale-[.98] disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-100',
         size === 'lg' ? 'h-11 px-5 text-[14px]' : 'h-9 px-3.5 text-[13px]',
-        variant === 'primary' && 'bg-radiant text-white shadow-[0_1px_0_rgb(255_255_255/.18)_inset,0_6px_16px_-4px_rgb(74_124_240/.45)] hover:brightness-110',
+        variant === 'primary' && 'bg-radiant text-white shadow-[0_1px_0_rgb(255_255_255/.18)_inset,0_6px_16px_-4px_rgb(18_36_90/.35)] hover:brightness-110',
         variant === 'secondary' && 'bg-white text-slate-700 ring-1 ring-slate-200 shadow-sm hover:bg-slate-50 hover:ring-slate-300',
         variant === 'ghost' && 'text-slate-600 hover:bg-slate-100',
         variant === 'whatsapp' && 'bg-whatsapp text-white shadow-[0_6px_16px_-4px_rgb(34_197_94/.45)] hover:brightness-105',

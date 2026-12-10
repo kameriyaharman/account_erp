@@ -163,7 +163,7 @@ export default function Layout() {
         <button onClick={() => setKeys('help')} className="hidden h-10 items-center gap-1.5 rounded-xl px-3 text-sm text-slate-500 hover:bg-slate-100 lg:flex" title="Keyboard shortcuts (Tally keys)">
           <Keyboard className="size-4" /> Shortcuts
         </button>
-        <Link to="/sales/new" className="ml-auto hidden h-10 items-center gap-1.5 rounded-xl bg-radiant px-4 text-sm font-semibold text-white shadow-[0_6px_16px_-4px_rgb(74_124_240/.5)] transition hover:brightness-110 md:flex"><Plus className="size-4" /> New invoice</Link>
+        <Link to="/sales/new" className="ml-auto hidden h-10 items-center gap-1.5 rounded-xl bg-radiant px-4 text-sm font-semibold text-white shadow-[0_6px_16px_-4px_rgb(18_36_90/.35)] transition hover:brightness-110 md:flex"><Plus className="size-4" /> New invoice</Link>
       </header>
 
       <Modal open={keys !== ''} onClose={() => setKeys('')} title={keys === 'voucher' ? 'Voucher entry' : 'Keyboard shortcuts (like Tally)'}>
@@ -194,7 +194,7 @@ export default function Layout() {
           </NavLink>
         ) : (
           <button key={i} onClick={() => setFab(true)} className="flex flex-col items-center" aria-label="New">
-            <span className="-mt-6 flex size-14 items-center justify-center rounded-2xl bg-radiant text-white shadow-[0_8px_20px_-4px_rgb(74_124_240/.55)] ring-4 ring-white"><Plus className="size-7" /></span>
+            <span className="-mt-6 flex size-14 items-center justify-center rounded-2xl bg-radiant text-white shadow-[0_8px_20px_-4px_rgb(18_36_90/.35)] ring-4 ring-white"><Plus className="size-7" /></span>
           </button>
         ))}
       </nav>
