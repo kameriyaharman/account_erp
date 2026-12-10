@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\AccountGroup;
+use App\Models\Company;
 use App\Models\Item;
 use App\Models\Ledger;
 use App\Models\Voucher;
@@ -358,21 +359,78 @@ class ReportService
     }
 
     /** Party balances: receivables (Dr balances) and payables (Cr balances), with overdue days. */
+    /**
+     * Sundry debtors / creditors exactly as Tally: every ledger under that group (and its sub-groups),
+     * with its signed balance. For debtors a credit balance (advance received) shows as negative;
+     * for creditors a debit balance (advance paid) shows as negative. The total equals the balance sheet figure.
+     */
     public function outstanding(string $kind, string $asOf): Collection
     {
+        $code = $kind === 'receivable' ? 'sundry_debtors' : 'sundry_creditors';
+        $root = AccountGroup::where('system_code', $code)->first();
+        if (! $root) {
+            return collect();
+        }
+        $sign = $kind === 'receivable' ? 1 : -1;
         $moves = $this->movements(null, $asOf);
 
-        return Ledger::where('type', 'party')->orderBy('name')->get()->map(function (Ledger $l) use ($moves, $asOf) {
+        return Ledger::whereIn('group_id', $this->groupIds($root->id))->orderBy('name')->get()->map(function (Ledger $l) use ($moves, $asOf, $sign) {
             $m = $moves->get($l->id);
-            $bal = round((float) $l->opening_balance + ($m ? $m->debit - $m->credit : 0), 2);
-            $oldestDue = Voucher::where('party_ledger_id', $l->id)->where('status', 'posted')->whereNotNull('due_date')
-                ->where('due_date', '<', $asOf)->min('due_date');
+            $bal = round($sign * ((float) $l->opening_balance + ($m ? $m->debit - $m->credit : 0)), 2);
+            $oldestDue = $bal > 0 ? Voucher::where('party_ledger_id', $l->id)->where('status', 'posted')->whereNotNull('due_date')
+                ->where('due_date', '<', $asOf)->min('due_date') : null;
 
             return ['ledger_id' => $l->id, 'name' => $l->name, 'phone' => $l->phone, 'balance' => $bal,
                 'overdue_days' => $oldestDue ? Carbon::parse($oldestDue)->diffInDays(Carbon::parse($asOf)) : 0];
-        })->filter(fn ($r) => $kind === 'receivable' ? $r['balance'] > 0 : $r['balance'] < 0)
-            ->map(fn ($r) => [...$r, 'balance' => abs($r['balance'])])
-            ->sortByDesc('balance')->values();
+        })->filter(fn ($r) => $r['balance'] != 0)->sortByDesc('balance')->values();
+    }
+
+    /** A group and all groups under it. */
+    public function groupIds(int $groupId): array
+    {
+        $all = AccountGroup::get(['id', 'parent_id'])->groupBy('parent_id');
+        $ids = [$groupId];
+        for ($i = 0; $i < count($ids); $i++) {
+            foreach ($all->get($ids[$i], collect()) as $child) {
+                $ids[] = $child->id;
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
+     * Tally "Group Summary": the sub-groups and ledgers directly under a group, each with its
+     * closing balance as on a date in Debit / Credit columns.
+     */
+    public function groupSummary(AccountGroup $group, string $asOf): array
+    {
+        $moves = $this->movements(null, $asOf);
+        $ledgers = Ledger::orderBy('name')->get();
+        $bal = fn (Ledger $l) => round((float) $l->opening_balance + (($m = $moves->get($l->id)) ? $m->debit - $m->credit : 0), 2);
+        $rows = [];
+        foreach (AccountGroup::where('parent_id', $group->id)->orderBy('name')->get() as $sub) {
+            $ids = $this->groupIds($sub->id);
+            $b = round($ledgers->whereIn('group_id', $ids)->sum(fn ($l) => $bal($l)), 2);
+            if ($b != 0) {
+                $rows[] = ['kind' => 'group', 'id' => $sub->id, 'name' => $sub->name, 'balance' => $b];
+            }
+        }
+        foreach ($ledgers->where('group_id', $group->id) as $l) {
+            if (($b = $bal($l)) != 0) {
+                $rows[] = ['kind' => 'ledger', 'id' => $l->id, 'name' => $l->name, 'balance' => $b];
+            }
+        }
+        $c = $this->current->require();
+
+        return [
+            'group' => ['id' => $group->id, 'name' => $group->name, 'parent_id' => $group->parent_id],
+            'company' => ['name' => $c->name, 'address' => $c->address, 'city' => $c->city, 'pincode' => $c->pincode, 'phone' => $c->phone, 'gstin' => $c->gstin],
+            'from' => Company::fyStartFor($asOf)->toDateString(), 'to' => $asOf,
+            'rows' => $rows,
+            'debit' => round(array_sum(array_map(fn ($r) => max($r['balance'], 0), $rows)), 2),
+            'credit' => round(array_sum(array_map(fn ($r) => max(-$r['balance'], 0), $rows)), 2),
+        ];
     }
 
     public function dashboard(string $today): array
@@ -400,8 +458,8 @@ class ReportService
             'company' => $company->only(['id', 'name', 'gstin']),
             'sales_this_month' => $sum('sales', $monthStart),
             'purchase_this_month' => $sum('purchase', $monthStart),
-            'receivable' => round($this->outstanding('receivable', $today)->sum('balance'), 2),
-            'payable' => round($this->outstanding('payable', $today)->sum('balance'), 2),
+            'receivable' => round($this->outstanding('receivable', $today)->where('balance', '>', 0)->sum('balance'), 2),
+            'payable' => round($this->outstanding('payable', $today)->where('balance', '>', 0)->sum('balance'), 2),
             'cash_bank' => $cashBank,
             'gst_payable_this_month' => round(max(array_sum($gst), 0), 2),
             'trend' => $trend,

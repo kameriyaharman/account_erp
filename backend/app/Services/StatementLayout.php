@@ -76,7 +76,7 @@ class StatementLayout
                 ->filter(fn ($r) => $r['amount'] != 0)->values()->all();
             $sum = round(array_sum(array_column($ledgers, 'amount')), 2);
             if ($ledgers) {
-                $children[] = ['label' => $sub->name, 'amount' => $sum, 'ledgers' => $ledgers];
+                $children[] = ['label' => $sub->name, 'amount' => $sum, 'group_id' => $sub->id, 'ledgers' => $ledgers];
             }
         }
         foreach ($this->ledgers->where('group_id', $g->id) as $l) {
@@ -90,7 +90,7 @@ class StatementLayout
             return null;
         }
 
-        return ['label' => $g->name, 'amount' => $children ? $total : null, 'kind' => 'group', 'children' => $children];
+        return ['label' => $g->name, 'group_id' => $g->id, 'amount' => $children ? $total : null, 'kind' => 'group', 'children' => $children];
     }
 
     private function header(string $title, string $from, string $to): array

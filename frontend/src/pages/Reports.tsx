@@ -67,8 +67,8 @@ function Actions({ onCsv }: { onCsv?: () => void }) {
   return <>{onCsv && <Button variant="secondary" onClick={onCsv}><Download className="size-4" /> Excel (CSV)</Button>}<Button variant="secondary" onClick={() => window.print()}>Print / PDF</Button></>
 }
 
-type SChild = { label: string; amount: number; ledger_id?: number; ledgers?: { label: string; amount: number; ledger_id: number }[] }
-type SRow = { label: string; amount: number | null; kind: 'group' | 'line' | 'subtotal'; children: SChild[] }
+type SChild = { label: string; amount: number; ledger_id?: number; group_id?: number; ledgers?: { label: string; amount: number; ledger_id: number }[] }
+type SRow = { label: string; group_id?: number; amount: number | null; kind: 'group' | 'line' | 'subtotal'; children: SChild[] }
 type Layout = { title: string; from: string; to: string; company: { name: string; address?: string; city?: string; pincode?: string; phone?: string; gstin?: string }
   left: SRow[]; right: SRow[]; total: number; left_title: string; right_title: string }
 
@@ -97,24 +97,24 @@ function TallyStatement({ data, mode }: { data: Layout; mode: Mode }) {
         {rows.filter((r) => r.kind !== 'subtotal').map((r, i) => (
           <div key={i} className="px-3 py-1.5 md:px-4 print:px-2 print:py-0.5">
             <div className={`grid grid-cols-[minmax(0,1fr)_78px_92px] md:grid-cols-[minmax(0,1fr)_92px_104px] gap-2 text-[13.5px] print:text-[11px] ${r.kind === 'line' ? 'font-bold text-slate-900' : 'font-semibold text-slate-900'}`}>
-              <span>{r.label}{r.annex && <span className="ml-1.5 text-xs font-normal text-brand-700">(Annexure {r.annex})</span>}</span><span />
+              <span>{r.group_id ? <Link to={`/reports/group/${r.group_id}`} title="Open the full list" className="hover:text-brand-700 hover:underline">{r.label}</Link> : r.label}{r.annex && <span className="ml-1.5 text-xs font-normal text-brand-700">(Annexure {r.annex})</span>}</span><span />
               <span className="text-right num">{amt(r.amount)}</span>
             </div>
             {mode === 'detailed' && r.children.map((ch, k) => {
               const key = `${r.label}/${ch.label}`
               return (
                 <div key={k}>
-                  <div className="grid grid-cols-[minmax(0,1fr)_78px_92px] md:grid-cols-[minmax(0,1fr)_92px_104px] gap-2 text-[13px] text-slate-600 print:text-[10.5px]">
-                    <span className="truncate pl-3 italic">
+                  <div className="grid grid-cols-[minmax(0,1fr)_78px_92px] md:grid-cols-[minmax(0,1fr)_92px_104px] gap-2 text-[13px] text-slate-900 print:text-[10.5px]">
+                    <span className="truncate pl-3 italic print:whitespace-normal">
                       {ch.ledger_id ? <Link to={`/reports/ledger/${ch.ledger_id}`} className="hover:text-brand-700 hover:underline">{ch.label}</Link>
-                        : ch.ledgers ? <button type="button" onClick={() => setOpen((o) => ({ ...o, [key]: !o[key] }))} className="text-left italic hover:text-brand-700">{open[key] ? '▾' : '▸'} {ch.label}</button>
+                        : ch.ledgers ? <><button type="button" aria-label={open[key] ? 'Hide accounts' : 'Show accounts'} onClick={() => setOpen((o) => ({ ...o, [key]: !o[key] }))} className="no-print -ml-1 px-1 text-slate-500 hover:text-brand-700">{open[key] ? '▾' : '▸'}</button>{ch.group_id ? <Link to={`/reports/group/${ch.group_id}`} title="Open the full list" className="hover:text-brand-700 hover:underline">{ch.label}</Link> : ch.label}</>
                         : ch.label}
                     </span>
                     <span className="text-right num italic">{amt(ch.amount)}</span><span />
                   </div>
                   {open[key] && ch.ledgers?.map((l, j) => (
-                    <div key={j} className="grid grid-cols-[minmax(0,1fr)_78px_92px] md:grid-cols-[minmax(0,1fr)_92px_104px] gap-2 text-[12.5px] text-slate-500">
-                      <Link to={`/reports/ledger/${l.ledger_id}`} className="truncate pl-8 hover:text-brand-700 hover:underline">{l.label}</Link><span className="text-right num">{amt(l.amount)}</span><span />
+                    <div key={j} className="grid grid-cols-[minmax(0,1fr)_78px_92px] md:grid-cols-[minmax(0,1fr)_92px_104px] gap-2 text-[12.5px] text-slate-800">
+                      <Link to={`/reports/ledger/${l.ledger_id}`} className="truncate pl-8 print:whitespace-normal hover:text-brand-700 hover:underline">{l.label}</Link><span className="text-right num">{amt(l.amount)}</span><span />
                     </div>
                   ))}
                 </div>
@@ -128,22 +128,22 @@ function TallyStatement({ data, mode }: { data: Layout; mode: Mode }) {
 
   const sub = (rows: SRow[]) => rows.find((r) => r.kind === 'subtotal')?.amount
   return (
-    <div className="print-area overflow-hidden rounded-2xl bg-white text-slate-800 shadow-card ring-1 ring-slate-200/70 print:rounded-none print:shadow-none print:ring-0">
+    <div className="print-area print-black overflow-hidden rounded-2xl bg-white text-slate-900 shadow-card ring-1 ring-slate-200/70 print:rounded-none print:shadow-none print:ring-0">
       <div className="border-b border-slate-200 px-4 py-4 text-center print:py-2">
         <p className="font-display text-lg font-extrabold text-slate-900">{c.name}</p>
-        {(c.address || c.city) && <p className="text-xs text-slate-500">{[c.address, c.city, c.pincode].filter(Boolean).join(', ')}</p>}
-        {c.phone && <p className="text-xs text-slate-500">Contact: {c.phone}</p>}
+        {(c.address || c.city) && <p className="text-xs text-slate-700">{[c.address, c.city, c.pincode].filter(Boolean).join(', ')}</p>}
+        {c.phone && <p className="text-xs text-slate-700">Contact: {c.phone}</p>}
         <p className="mt-1 font-semibold text-slate-900">{data.title}</p>
-        <p className="text-xs text-slate-500">{date(data.from)} to {date(data.to)}</p>
+        <p className="text-xs text-slate-700">{date(data.from)} to {date(data.to)}</p>
       </div>
       {sections.map(([l, r], i) => (
         <div key={i} className="grid border-b border-slate-200 last:border-b-0 md:grid-cols-2 md:divide-x md:divide-slate-200 print:grid-cols-2 print:divide-x">
           {[[l, data.left_title], [r, data.right_title]].map(([rows, title], k) => (
             <div key={k} className="flex flex-col">
-              {i === 0 && <div className="grid grid-cols-[minmax(0,1fr)_230px] gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 md:px-4 print:px-2"><span>{title as string}</span><span className="text-right">{date(data.from) === date(data.to) ? `as at ${date(data.to)}` : data.title === 'Balance Sheet' ? `as at ${date(data.to)}` : `${date(data.from)} to ${date(data.to)}`}</span></div>}
+              {i === 0 && <div className="grid grid-cols-[minmax(0,1fr)_230px] gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-700 md:px-4 print:px-2"><span>{title as string}</span><span className="text-right">{date(data.from) === date(data.to) ? `as at ${date(data.to)}` : data.title === 'Balance Sheet' ? `as at ${date(data.to)}` : `${date(data.from)} to ${date(data.to)}`}</span></div>}
               <div className="flex-1"><Side rows={rows as ReturnType<typeof prepared>} /></div>
-              {sub(rows as SRow[]) != null && <div className="mx-3 mb-2 grid grid-cols-[minmax(0,1fr)_92px] md:grid-cols-[minmax(0,1fr)_104px] border-t border-slate-300 pt-1 text-[13.5px] font-semibold md:mx-4"><span /><span className="text-right num">{amt(sub(rows as SRow[]))}</span></div>}
-              {i === sections.length - 1 && <div className="grid grid-cols-[minmax(0,1fr)_92px] md:grid-cols-[minmax(0,1fr)_104px] gap-2 border-t-2 border-slate-800 bg-slate-50 px-3 py-2.5 font-bold text-slate-900 md:px-4 print:px-2"><span>Total</span><span className="text-right num">{amt(data.total)}</span></div>}
+              {sub(rows as SRow[]) != null && <div className="mx-3 mb-2 grid grid-cols-[minmax(0,1fr)_auto] border-t border-slate-300 pt-1 text-[13.5px] font-semibold md:mx-4"><span /><span className="text-right num">{amt(sub(rows as SRow[]))}</span></div>}
+              {i === sections.length - 1 && <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 border-t-2 border-slate-800 bg-slate-50 px-3 py-2.5 font-bold text-slate-900 md:px-4 print:px-2"><span>Total</span><span className="text-right num">{amt(data.total)}</span></div>}
             </div>
           ))}
         </div>
@@ -157,7 +157,7 @@ function TallyStatement({ data, mode }: { data: Layout; mode: Mode }) {
                 {a.rows.map((ch, k) => (
                   <div key={k}>
                     <div className="flex justify-between gap-3 py-0.5 text-[13px] font-medium">{ch.ledger_id ? <Link to={`/reports/ledger/${ch.ledger_id}`} className="hover:text-brand-700">{ch.label}</Link> : <span>{ch.label}</span>}<span className="num">{amt(ch.amount)}</span></div>
-                    {ch.ledgers?.map((l, j) => <div key={j} className="flex justify-between gap-3 pl-4 text-[12.5px] text-slate-500"><Link to={`/reports/ledger/${l.ledger_id}`} className="hover:text-brand-700">{l.label}</Link><span className="num">{amt(l.amount)}</span></div>)}
+                    {ch.ledgers?.map((l, j) => <div key={j} className="flex justify-between gap-3 pl-4 text-[12.5px] text-slate-800"><Link to={`/reports/ledger/${l.ledger_id}`} className="hover:text-brand-700">{l.label}</Link><span className="num">{amt(l.amount)}</span></div>)}
                   </div>
                 ))}
                 <div className="mt-1 flex justify-between border-t border-slate-200 pt-1 text-sm font-semibold"><span>Total</span><span className="num">{amt(a.rows.reduce((t, r) => t + r.amount, 0))}</span></div>
@@ -219,8 +219,64 @@ export function BalanceSheet() {
       {!data ? <Spinner /> : (
         <>
           <ModeToggle {...m} />
+          <p className="no-print -mt-2 mb-3 text-xs text-slate-500">Tip: tap a group name (like Sundry Debtors) to open its full list. Tap ▸ to see the accounts here.</p>
           <TallyStatement data={data.layout} mode={m.mode} />
         </>
+      )}
+    </div>
+  )
+}
+
+/** Company name, address and report title on top of a printed report, like Tally. */
+function PrintHead({ title, sub }: { title: string; sub: string }) {
+  const { company } = useAuth()
+  return (
+    <div className="border-b border-slate-200 px-4 py-4 text-center print:py-2">
+      <p className="font-display text-lg font-extrabold text-slate-900">{company?.name}</p>
+      {(company?.address || company?.city) && <p className="text-xs text-slate-700">{[company?.address, company?.city, company?.pincode].filter(Boolean).join(', ')}</p>}
+      {(company?.phone || company?.gstin) && <p className="text-xs text-slate-700">{[company?.phone && `Contact: ${company.phone}`, company?.gstin && `GSTIN: ${company.gstin}`].filter(Boolean).join(' · ')}</p>}
+      <p className="mt-1 font-semibold text-slate-900">{title}</p>
+      <p className="text-xs text-slate-700">{sub}</p>
+    </div>
+  )
+}
+
+/** Tally "Group Summary": everything under one group (e.g. Sundry Debtors) with Debit / Credit closing balances. */
+export function GroupSummary() {
+  const { id } = useParams()
+  const { to, bar } = usePeriod(true)
+  const { data } = useQuery({ queryKey: ['group', id, to], queryFn: () => api(`/reports/group/${id}`, { query: { to } }) })
+  const csv = () => exportCsv(`${data.group.name}`, [['Particulars', 'Debit', 'Credit'], ...data.rows.map((r: any) => [r.name, r.balance > 0 ? r.balance : '', r.balance < 0 ? -r.balance : '']), ['Grand total', data.debit, data.credit]])
+  const net = data ? data.debit - data.credit : 0
+  return (
+    <div>
+      <PageHeader title={data?.group.name ?? 'Group'} subtitle={`As at ${date(to)}`} back={data?.group.parent_id ? `/reports/group/${data.group.parent_id}` : '/reports/balance-sheet'} actions={data && <Actions onCsv={csv} />} />
+      {bar}
+      {!data ? <Spinner /> : (
+        <Card className="print-area print-black overflow-x-auto text-slate-900">
+          <PrintHead title={`${data.group.name}: Group Summary`} sub={`As at ${date(to)}`} />
+          <table className="w-full text-[13px] md:text-sm">
+            <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-700">
+              <tr><th className="px-4 py-2.5 text-left">Particulars</th><th className="w-24 px-2 text-right md:w-36 md:px-3">Debit ₹</th><th className="w-24 px-3 text-right md:w-36 md:px-4">Credit ₹</th></tr>
+            </thead>
+            <tbody>
+              {data.rows.length === 0 && <tr><td colSpan={3} className="px-4 py-8 text-center text-slate-500">No balances in this group on this date.</td></tr>}
+              {data.rows.map((r: any) => (
+                <tr key={`${r.kind}${r.id}`} className="border-t border-slate-100 hover:bg-slate-50/70">
+                  <td className="px-3 py-2 md:px-4">
+                    <Link to={r.kind === 'group' ? `/reports/group/${r.id}` : `/reports/ledger/${r.id}`} className={`hover:text-brand-700 hover:underline ${r.kind === 'group' ? 'font-semibold' : ''}`}>{r.name}</Link>
+                  </td>
+                  <td className="px-2 text-right num md:px-3">{r.balance > 0 ? money(r.balance) : ''}</td>
+                  <td className="px-3 text-right num md:px-4">{r.balance < 0 ? money(-r.balance) : ''}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot className="border-t-2 border-slate-800 bg-slate-50 font-bold">
+              <tr><td className="px-3 py-2.5 md:px-4">Grand total</td><td className="px-2 text-right num md:px-3">{money(data.debit)}</td><td className="px-3 text-right num md:px-4">{money(data.credit)}</td></tr>
+              <tr className="text-[13px] font-semibold"><td className="px-4 pb-2.5">Net balance</td><td colSpan={2} className="px-4 pb-2.5 text-right num">{money(Math.abs(net))} {net >= 0 ? 'Dr' : 'Cr'}</td></tr>
+            </tfoot>
+          </table>
+        </Card>
       )}
     </div>
   )
@@ -289,7 +345,7 @@ export function LedgerReport() {
             <Card className="p-3"><p className="text-xs text-slate-500">Credit{inout ? ' (money out)' : ''}</p><p className="font-semibold num">{money(data.total_credit)}</p></Card>
             <Card className="p-3"><p className="text-xs text-slate-500">Closing</p><p className="font-semibold num">{drcr(data.closing)}</p></Card>
           </div>
-          <Card className="print-area overflow-x-auto">
+          <Card className="print-area print-black overflow-x-auto">
             <div className="border-b border-slate-100 px-4 pb-4 pt-5 text-center">
               <p className="font-display text-lg font-extrabold uppercase text-slate-900">{company?.name}</p>
               {[company?.address, [company?.city, company?.state_name].filter(Boolean).join(', ') + (company?.pincode ? ` - ${company.pincode}` : '')].filter(Boolean).map((t, i) => <p key={i} className="text-xs text-slate-600">{t}</p>)}
@@ -418,7 +474,7 @@ export function StockItemReport() {
             <Card className="p-3"><p className="text-xs text-slate-500">Out</p><p className="font-semibold num">{qty(data.total_out)}</p></Card>
             <Card className="p-3"><p className="text-xs text-slate-500">Closing</p><p className="font-semibold num">{qty(data.closing_qty)} <span className="text-xs font-normal text-slate-500">· {money(data.closing_value)}</span></p></Card>
           </div>
-          <Card className="print-area overflow-x-auto">
+          <Card className="print-area print-black overflow-x-auto">
             <div className="border-b border-slate-100 px-4 pb-4 pt-5 text-center">
               <p className="font-display text-lg font-extrabold uppercase text-slate-900">{company?.name}</p>
               <p className="mt-2 text-base font-bold text-slate-900">{data.item.name}</p>
@@ -450,22 +506,30 @@ export function Outstanding() {
   const kind = params.get('kind') === 'payable' ? 'payable' : 'receivable'
   const { to, bar } = usePeriod(true)
   const { data } = useQuery({ queryKey: ['outstanding', kind, to], queryFn: () => api(`/reports/outstanding/${kind}`, { query: { to } }) })
+  const title = kind === 'receivable' ? 'Sundry debtors' : 'Sundry creditors'
   return (
     <div>
       <PageHeader title={kind === 'receivable' ? 'Sundry debtors (who owes me)' : 'Sundry creditors (whom I owe)'} back="/reports" actions={<Actions />} />
       {bar}
+      <p className="no-print -mt-2 mb-3 text-xs text-slate-500">Same as the balance sheet. (-) means {kind === 'receivable' ? 'you got an advance from this customer' : 'you paid this supplier in advance'}.</p>
       {!data ? <Spinner /> : (
-        <Table head={<tr><th className="px-4 py-2">Party</th><th>Phone</th><th>Overdue</th><th className="px-4 text-right">Amount ₹</th></tr>}
-          foot={<tr><td className="px-4 py-2">Total</td><td colSpan={2} /><td className="px-4 text-right num">{money(data.reduce((s: number, r: any) => s + r.balance, 0))}</td></tr>}>
-          {data.map((r: any) => (
-            <tr key={r.ledger_id} className="border-b border-slate-50">
-              <td className="px-4 py-2"><Link to={`/reports/ledger/${r.ledger_id}`} className="text-brand-700">{r.name}</Link></td>
-              <td>{r.phone && <a href={`https://wa.me/${r.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Namaste, a payment of ₹${money(r.balance)} is pending. Kindly arrange. Thank you.`)}`} target="_blank" className="text-emerald-700">{r.phone} · Remind</a>}</td>
-              <td>{r.overdue_days > 0 ? <Badge tone={r.overdue_days > 45 ? 'red' : 'amber'}>{r.overdue_days} days</Badge> : <Badge tone="green">Not due</Badge>}</td>
-              <td className="px-4 text-right num">{money(r.balance)}</td>
-            </tr>
-          ))}
-        </Table>
+        <Card className="print-area print-black overflow-x-auto text-slate-900">
+          <PrintHead title={title} sub={`As at ${date(to)}`} />
+          <table className="w-full min-w-[600px] text-sm [&_td]:py-2.5">
+            <thead className="bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-700"><tr><th className="px-4 py-2.5">Party</th><th className="no-print px-3">Phone</th><th className="no-print px-3">Overdue</th><th className="px-4 text-right">Amount ₹</th></tr></thead>
+            <tbody>
+              {data.map((r: any) => (
+                <tr key={r.ledger_id} className="border-t border-slate-100 hover:bg-slate-50/70">
+                  <td className="px-4"><Link to={`/reports/ledger/${r.ledger_id}`} className="hover:text-brand-700 hover:underline">{r.name}</Link></td>
+                  <td className="no-print px-3">{r.phone && r.balance > 0 && kind === 'receivable' && <a href={`https://wa.me/${r.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Namaste, a payment of ₹${money(r.balance)} is pending. Kindly arrange. Thank you.`)}`} target="_blank" className="text-emerald-700">{r.phone} · Remind</a>}{r.phone && !(r.balance > 0 && kind === 'receivable') && r.phone}</td>
+                  <td className="no-print px-3">{r.balance <= 0 ? <Badge tone="slate">Advance</Badge> : r.overdue_days > 0 ? <Badge tone={r.overdue_days > 45 ? 'red' : 'amber'}>{r.overdue_days} days</Badge> : <Badge tone="green">Not due</Badge>}</td>
+                  <td className="px-4 text-right num">{amt(r.balance)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot className="border-t-2 border-slate-800 bg-slate-50 font-bold"><tr><td className="px-4">Total</td><td colSpan={2} className="no-print" /><td className="px-4 text-right num">{amt(Math.round(data.reduce((s: number, r: any) => s + r.balance, 0) * 100) / 100)}</td></tr></tfoot>
+          </table>
+        </Card>
       )}
     </div>
   )

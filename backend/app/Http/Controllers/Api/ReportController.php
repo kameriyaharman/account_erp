@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\AccountGroup;
 use App\Models\Company;
 use App\Models\Item;
 use App\Models\Ledger;
@@ -77,6 +78,13 @@ class ReportController extends Controller
         [$from, $to] = $this->period($request);
 
         return $this->reports->stockItem($item->load('unit'), $from, $to);
+    }
+
+    public function group(Request $request, AccountGroup $group)
+    {
+        [, $to] = $this->period($request);
+
+        return $this->reports->groupSummary($group, $to);
     }
 
     public function stock(Request $request)

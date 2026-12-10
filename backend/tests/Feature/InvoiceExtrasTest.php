@@ -158,6 +158,29 @@ class InvoiceExtrasTest extends TestCase
         $this->getJson("/api/v1/public/ledger/{$id}/bad000000000000000000000")->assertNotFound();
     }
 
+    public function test_sundry_debtors_follow_the_group_like_tally(): void
+    {
+        $a = $this->party();
+        $this->sale($a)->assertCreated();
+        $b = $this->api('POST', 'ledgers', ['name' => 'Advance Customer', 'type' => 'party', 'party_kind' => 'customer', 'opening_balance' => 500, 'opening_side' => 'cr'])->assertCreated()->json('id');
+        $c = $this->api('POST', 'ledgers', ['name' => 'Paid Supplier', 'type' => 'party', 'party_kind' => 'supplier', 'opening_balance' => 300, 'opening_side' => 'dr'])->assertCreated()->json('id');
+
+        $rec = collect($this->api('GET', 'reports/outstanding/receivable')->assertOk()->json());
+        $this->assertEquals([$a => 1180, $b => -500], $rec->pluck('balance', 'ledger_id')->all());
+        $pay = collect($this->api('GET', 'reports/outstanding/payable')->assertOk()->json());
+        $this->assertEquals([$c => -300], $pay->pluck('balance', 'ledger_id')->all());
+
+        $group = AccountGroup::withoutGlobalScopes()->where('company_id', $this->companyId)->where('system_code', 'sundry_debtors')->value('id');
+        $sum = $this->api('GET', "reports/group/{$group}")->assertOk()->json();
+        $this->assertSame('Sundry Debtors', $sum['group']['name']);
+        $this->assertEquals(1180, $sum['debit']);
+        $this->assertEquals(500, $sum['credit']);
+        $bs = $this->api('GET', 'reports/balance-sheet')->assertOk()->json('layout.right');
+        $ca = collect($bs)->firstWhere('label', 'Current Assets');
+        $this->assertEquals(680, collect($ca['children'])->firstWhere('label', 'Sundry Debtors')['amount']);
+        $this->assertEquals($group, collect($ca['children'])->firstWhere('label', 'Sundry Debtors')['group_id']);
+    }
+
     public function test_quotation_and_orders_do_not_touch_books_and_convert_to_invoice(): void
     {
         $party = $this->party();

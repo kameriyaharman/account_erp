@@ -68,6 +68,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('gst-summary', [ReportController::class, 'gstSummary']);
                 Route::get('hsn', [ReportController::class, 'hsn']);
                 Route::get('register/{type}', [ReportController::class, 'register']);
+                Route::get('group/{group}', [ReportController::class, 'group'])->whereNumber('group');
                 Route::get('outstanding/{kind}', [ReportController::class, 'outstanding']);
             });
 

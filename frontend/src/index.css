@@ -26,7 +26,7 @@
 
 html { -webkit-tap-highlight-color: transparent; }
 body {
-  @apply bg-[#f5f7fb] text-slate-700 antialiased;
+  @apply bg-[#f5f7fb] text-slate-900 antialiased;
   font-feature-settings: "cv11", "ss01";
 }
 h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: -0.015em; }
@@ -55,6 +55,8 @@ input, select, textarea { font-size: 16px; } /* stops iOS zoom on focus */
   .print-area .mt-8 { margin-top: 16px !important; padding-top: 14px !important; }
   .print-area .mt-14 { margin-top: 32px !important; }
   .print-area td { padding-top: 7px; padding-bottom: 7px; }
+  .print-black, .print-black * { color: #000 !important; }
+  .print-black a { text-decoration: none !important; }
 }
 
 /* Classic invoice style: square boxes and ruled lines, like a printed bill book */
