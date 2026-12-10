@@ -161,7 +161,9 @@ class EInvoiceJson
             'userGstin' => $company->gstin,
             'supplyType' => in_array($v->type, ['purchase', 'debit_note'], true) ? 'I' : 'O',
             'subSupplyType' => 1,
-            'docType' => 'INV',
+            'docType' => match ($v->type) {
+                'delivery_challan' => 'CHL', 'credit_note' => 'CRN', default => 'INV'
+            },
             'docNo' => $v->number,
             'docDate' => $v->date->format('d/m/Y'),
             'transType' => 1,

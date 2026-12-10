@@ -61,6 +61,13 @@ class LedgerController extends Controller
         $old = $ledger->toArray();
         $ledger->update($data);
         AuditLog::record('updated', $ledger, $old, $ledger->toArray());
+        // party moved abroad: its old bills without GST were saved with the home state as place of supply.
+        // Only bills with no tax are touched, so no ledger posting changes.
+        if ($ledger->gst_type === 'overseas' && ($old['gst_type'] ?? null) !== 'overseas') {
+            Voucher::where('party_ledger_id', $ledger->id)->where('place_of_supply', '!=', '96')
+                ->where('cgst', 0)->where('sgst', 0)->where('igst', 0)
+                ->update(['place_of_supply' => '96', 'is_inter_state' => true]);
+        }
 
         return $ledger->load('group');
     }
@@ -133,6 +140,8 @@ class LedgerController extends Controller
             }],
             'gst_type' => 'nullable|in:regular,composition,unregistered,consumer,sez,overseas',
             'state_code' => ['nullable', Rule::in(array_keys(IndianStates::STATES))],
+            'country' => 'nullable|string|max:60',
+            'currency' => 'nullable|string|size:3',
             'pan' => 'nullable|string|max:10',
             'tan' => 'nullable|string|max:10',
             'tds_section' => 'nullable|string|max:10',
@@ -168,6 +177,25 @@ class LedgerController extends Controller
             $data['state_code'] ??= Gstin::stateCode($data['gstin']);
             $data['pan'] ??= Gstin::pan($data['gstin']);
             $data['gst_type'] ??= 'regular';
+        }
+        // a party outside India: export customer / import supplier, place of supply "96 Other Country"
+        if (array_key_exists('country', $data)) {
+            $data['country'] = trim((string) $data['country']) ?: null;
+            if ($data['country'] && strcasecmp($data['country'], 'India') !== 0) {
+                $data['gst_type'] = 'overseas';
+                $data['state_code'] = '96';
+                $data['gstin'] = null;
+                $data['currency'] = isset($data['currency']) ? strtoupper($data['currency']) : null;
+            } else {
+                $data['country'] = null;
+                $data['currency'] = null;
+                if (($data['gst_type'] ?? null) === 'overseas') {
+                    $data['gst_type'] = 'unregistered';
+                }
+                if (($data['state_code'] ?? null) === '96') {
+                    $data['state_code'] = null;
+                }
+            }
         }
         // simple UI sends a positive amount + side; store signed (Dr +, Cr -)
         if (isset($data['opening_balance'], $data['opening_side'])) {

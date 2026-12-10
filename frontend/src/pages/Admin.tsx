@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Building2, ChevronDown, ChevronRight, FileText, Sparkles, UserCheck, Users } from 'lucide-react'
+import { Building2, ChevronDown, ChevronRight, FileText, LogIn, Sparkles, UserCheck, Users } from 'lucide-react'
 import { ApiError, api, put } from '../lib/api'
 import { date } from '../lib/format'
 import { Badge, Card, ErrorBox, PageHeader, SearchInput, Select, Spinner } from '../components/ui'
@@ -24,7 +24,7 @@ const ago = (iso: string | null) => {
 const day = (iso: string | null) => (iso ? date(iso.slice(0, 10)) : '—')
 
 export function Admin() {
-  const { user } = useAuth()
+  const { user, viewAs } = useAuth()
   const qc = useQueryClient()
   const { data, error } = useQuery({ queryKey: ['admin'], queryFn: () => api('/admin/overview'), enabled: !!user?.is_super_admin })
   const [q, setQ] = useState('')
@@ -40,6 +40,11 @@ export function Admin() {
   }, [data, q, show])
 
   if (!user?.is_super_admin) return <Navigate to="/" />
+
+  const open_ = async (u: Person) => {
+    setActError(null)
+    try { await viewAs(u.id) } catch (e) { setActError(e as ApiError) }
+  }
 
   const setStatus = async (a: Account, status: string) => {
     if (status === 'suspended' && !window.confirm(`Suspend "${a.name}"? Its users will not be able to open their books until you make it active again.`)) return
@@ -58,7 +63,7 @@ export function Admin() {
 
   return (
     <div>
-      <PageHeader title="Master admin" subtitle="Every ClearTally account, its companies and how much it is used" />
+      <PageHeader title="Master admin" subtitle="Every ClearTally account, its companies and how much it is used. Open books shows that user's dashboard, as them." />
       <ErrorBox error={error ?? actError} />
       {!data ? <Spinner /> : (
         <div className="space-y-4">
@@ -85,7 +90,8 @@ export function Admin() {
                   <Fragment key={a.id}>
                     <tr className="cursor-pointer border-t border-slate-100 hover:bg-slate-50/70" onClick={() => setOpen(open === a.id ? null : a.id)}>
                       <td className="pl-3 text-slate-400">{open === a.id ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}</td>
-                      <td className="px-2 py-2.5 font-semibold">{a.name}<span className="block text-[11px] font-normal text-slate-500">#{a.id}</span></td>
+                      <td className="px-2 py-2.5 font-semibold">{a.name}<span className="block text-[11px] font-normal text-slate-500">#{a.id}</span>
+                        {a.owner && a.owner.id !== user.id && <button onClick={(e) => { e.stopPropagation(); open_(a.owner!) }} className="mt-1 inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-brand-800 px-2 py-1 text-[11.5px] font-semibold text-white hover:bg-brand-700"><LogIn className="size-3.5" /> Open books</button>}</td>
                       <td>{a.owner?.name ?? '—'}<span className="block text-[11px] text-slate-500">{a.owner?.email}{a.owner?.phone ? ` · ${a.owner.phone}` : ''}</span></td>
                       <td className="px-2 text-right font-semibold num">{a.company_count}</td>
                       <td className="px-2 text-right num">{a.voucher_count.toLocaleString('en-IN')}</td>
@@ -109,7 +115,7 @@ export function Admin() {
                           </div>
                           <p className="mb-1.5 mt-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Users ({a.users.length})</p>
                           <div className="flex flex-wrap gap-2">{a.users.map((u) => (
-                            <div key={u.id} className="rounded-xl border border-slate-200 bg-white px-3 py-2"><p className="font-medium">{u.name}</p><p className="text-[11.5px] text-slate-500">{u.email}{u.phone ? ` · ${u.phone}` : ''}</p><p className="text-[11px] text-slate-500">Last used {ago(u.last_seen)}</p></div>
+                            <div key={u.id} className="rounded-xl border border-slate-200 bg-white px-3 py-2"><p className="font-medium">{u.name}</p><p className="text-[11.5px] text-slate-500">{u.email}{u.phone ? ` · ${u.phone}` : ''}</p><p className="text-[11px] text-slate-500">Last used {ago(u.last_seen)}</p>{u.id !== user.id && <button onClick={() => open_(u)} className="mt-1.5 inline-flex items-center gap-1 text-[12px] font-semibold text-brand-700 hover:underline"><LogIn className="size-3.5" /> Open {u.name.split(' ')[0]}'s books</button>}</div>
                           ))}</div>
                           <div className="mt-3 flex flex-wrap items-center gap-2">
                             {a.users.some((u) => u.id === user.id) ? <span className="text-[11.5px] text-slate-500">This is your own account.</span> : a.status === 'active'

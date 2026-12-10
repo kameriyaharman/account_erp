@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLedgers, type Ledger } from '../lib/hooks'
 import { EditAccount } from './Accounts'
@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { BookOpen, Calendar, Pencil, Download, FileJson, FileSpreadsheet, Landmark, Package, MessageCircle, Scale, Share2, TrendingDown, TrendingUp, Users, Wallet } from 'lucide-react'
 import { ApiError, api, post } from '../lib/api'
 import { date, drcr, fyStart, money, today, VOUCHER_LABEL, voucherPath } from '../lib/format'
-import { Badge, Button, Card, ErrorBox, Input, PageHeader, Select, Spinner } from '../components/ui'
+import { Badge, Button, Card, ErrorBox, Input, Modal, PageHeader, Select, Spinner } from '../components/ui'
 
 const REPORTS = [
   { to: '/reports/profit-loss', label: 'Profit & loss', text: 'Did I make money this year?', icon: TrendingUp },
@@ -48,10 +48,27 @@ export function ReportsHome() {
 function usePeriod(single = false) {
   const [from, setFrom] = useState(fyStart())
   const [to, setTo] = useState(today())
+  // F2 (like Tally): ask for a date and show only that day
+  const [ask, setAsk] = useState(false)
+  const [day, setDay] = useState(today())
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'F2') { e.preventDefault(); setDay(to); setAsk(true) } }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [to])
+  const applyDay = () => { if (!day) return; if (!single) setFrom(day); setTo(day); setAsk(false) }
   const bar = (
     <div className="mb-4 flex flex-wrap items-end gap-2 no-print">
       {!single && <label className="text-xs text-slate-500">From<Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="!h-9 !w-40" /></label>}
       <label className="text-xs text-slate-500">{single ? 'As on' : 'To'}<Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="!h-9 !w-40" /></label>
+      <button type="button" onClick={() => { setDay(to); setAsk(true) }} className="flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50" title="Show one date (F2)"><Calendar className="size-3.5" /> One date <kbd className="rounded bg-slate-100 px-1 font-mono text-[10px]">F2</kbd></button>
+      {!single && (from !== fyStart() || to !== today()) && <button type="button" onClick={() => { setFrom(fyStart()); setTo(today()) }} className="h-9 px-2 text-xs font-medium text-brand-700 hover:underline">Full year</button>}
+      <Modal open={ask} onClose={() => setAsk(false)} title={single ? 'Show as on date' : 'Show entries of one date'}>
+        <form onSubmit={(e) => { e.preventDefault(); applyDay() }} className="space-y-4">
+          <Input type="date" value={day} onChange={(e) => setDay(e.target.value)} autoFocus />
+          <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={() => setAsk(false)}>Cancel</Button><Button type="submit">Show</Button></div>
+        </form>
+      </Modal>
     </div>
   )
   return { from, to, bar }
@@ -97,8 +114,8 @@ function TallyStatement({ data, mode }: { data: Layout; mode: Mode }) {
     <div className="flex flex-col">
       <div className="flex-1">
         {rows.filter((r) => r.kind !== 'subtotal').map((r, i) => (
-          <div key={i} className="px-3 py-1.5 md:px-4 print:px-2 print:py-0.5">
-            <div className={`grid grid-cols-[minmax(0,1fr)_78px_92px] md:grid-cols-[minmax(0,1fr)_92px_104px] gap-2 text-[13.5px] print:text-[11px] ${r.kind === 'line' ? 'font-bold text-slate-900' : 'font-semibold text-slate-900'}`}>
+          <div key={i} className="t-row px-3 py-1.5 md:px-4 print:px-2 print:py-0.5">
+            <div className={`t-cells grid grid-cols-[minmax(0,1fr)_78px_92px] md:grid-cols-[minmax(0,1fr)_92px_104px] gap-2 text-[13.5px] print:text-[11px] ${r.kind === 'line' ? 'font-bold text-slate-900' : 'font-semibold text-slate-900'}`}>
               <span>{r.group_id ? <Link to={`/reports/group/${r.group_id}`} title="Open the full list" className="hover:text-brand-700 hover:underline">{r.label}</Link> : r.label}{r.annex && <span className="ml-1.5 text-xs font-normal text-brand-700">(Annexure {r.annex})</span>}</span><span />
               <span className="text-right num">{amt(r.amount)}</span>
             </div>
@@ -106,7 +123,7 @@ function TallyStatement({ data, mode }: { data: Layout; mode: Mode }) {
               const key = `${r.label}/${ch.label}`
               return (
                 <div key={k}>
-                  <div className="grid grid-cols-[minmax(0,1fr)_78px_92px] md:grid-cols-[minmax(0,1fr)_92px_104px] gap-2 text-[13px] text-slate-900 print:text-[10.5px]">
+                  <div className="t-cells grid grid-cols-[minmax(0,1fr)_78px_92px] md:grid-cols-[minmax(0,1fr)_92px_104px] gap-2 text-[13px] text-slate-900 print:text-[10.5px]">
                     <span className="truncate pl-3 italic print:whitespace-normal">
                       {ch.ledger_id ? <Link to={`/reports/ledger/${ch.ledger_id}`} className="hover:text-brand-700 hover:underline">{ch.label}</Link>
                         : ch.ledgers ? <><button type="button" aria-label={open[key] ? 'Hide accounts' : 'Show accounts'} onClick={() => setOpen((o) => ({ ...o, [key]: !o[key] }))} className="no-print -ml-1 px-1 text-slate-500 hover:text-brand-700">{open[key] ? '▾' : '▸'}</button>{ch.group_id ? <Link to={`/reports/group/${ch.group_id}`} title="Open the full list" className="hover:text-brand-700 hover:underline">{ch.label}</Link> : ch.label}</>
@@ -130,7 +147,7 @@ function TallyStatement({ data, mode }: { data: Layout; mode: Mode }) {
 
   const sub = (rows: SRow[]) => rows.find((r) => r.kind === 'subtotal')?.amount
   return (
-    <div className="print-area print-black overflow-hidden rounded-2xl bg-white text-slate-900 shadow-card ring-1 ring-slate-200/70 print:rounded-none print:shadow-none print:ring-0">
+    <div className="tally-ruled print-area print-black overflow-hidden rounded-2xl bg-white text-slate-900 shadow-card ring-1 ring-slate-200/70 print:rounded-none print:shadow-none print:ring-0">
       <div className="border-b border-slate-200 px-4 py-4 text-center print:py-2">
         <p className="font-display text-lg font-extrabold text-slate-900">{c.name}</p>
         {(c.address || c.city) && <p className="text-xs text-slate-700">{[c.address, c.city, c.pincode].filter(Boolean).join(', ')}</p>}

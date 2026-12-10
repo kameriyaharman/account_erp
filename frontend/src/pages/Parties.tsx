@@ -7,6 +7,7 @@ import { useLedgers, useStates, type Ledger } from '../lib/hooks'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, SearchInput, Modal, PageHeader, Select, Spinner } from '../components/ui'
 import { GstinField, fillFromGstin, type GstinInfo } from '../components/GstinField'
 import { IfscField } from '../components/IfscField'
+import { COUNTRIES, CURRENCIES, currencyOf } from '../lib/countries'
 import { TDS_SECTIONS } from '../lib/tds'
 import { useSaveKeys } from '../lib/shortcuts'
 
@@ -63,8 +64,8 @@ export function PartyList() {
   )
 }
 
-type PartyFields = { name: string; party_kind: string; gstin: string; gst_type: string; state_code: string; phone: string; email: string; pan: string; tan: string; tds_section: string; address: string; city: string; pincode: string; credit_days: string; opening_balance: string; opening_side: string; bank_account_no: string; bank_ifsc: string; bank_name: string; bank_branch: string; ship_same: boolean; ship_name: string; ship_address: string; ship_city: string; ship_state: string; ship_pincode: string; ship_gstin: string }
-const empty: PartyFields = { name: '', party_kind: 'customer', gstin: '', gst_type: 'unregistered', state_code: '', phone: '', email: '', pan: '', tan: '', tds_section: '', address: '', city: '', pincode: '', credit_days: '', opening_balance: '', opening_side: 'dr', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '', ship_same: true, ship_name: '', ship_address: '', ship_city: '', ship_state: '', ship_pincode: '', ship_gstin: '' }
+type PartyFields = { name: string; party_kind: string; country: string; currency: string; gstin: string; gst_type: string; state_code: string; phone: string; email: string; pan: string; tan: string; tds_section: string; address: string; city: string; pincode: string; credit_days: string; opening_balance: string; opening_side: string; bank_account_no: string; bank_ifsc: string; bank_name: string; bank_branch: string; ship_same: boolean; ship_name: string; ship_address: string; ship_city: string; ship_state: string; ship_pincode: string; ship_gstin: string }
+const empty: PartyFields = { name: '', party_kind: 'customer', country: 'India', currency: '', gstin: '', gst_type: 'unregistered', state_code: '', phone: '', email: '', pan: '', tan: '', tds_section: '', address: '', city: '', pincode: '', credit_days: '', opening_balance: '', opening_side: 'dr', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '', ship_same: true, ship_name: '', ship_address: '', ship_city: '', ship_state: '', ship_pincode: '', ship_gstin: '' }
 const GST_TYPES: [string, string][] = [['regular', 'Regular (has GSTIN)'], ['composition', 'Composition'], ['unregistered', 'Unregistered (no GSTIN)'], ['consumer', 'Consumer'], ['sez', 'SEZ'], ['overseas', 'Overseas / export']]
 
 /** Form fields without the ship-to inputs (those go as one ship_to object). */
@@ -77,29 +78,43 @@ function usePartyForm(initial: PartyFields) {
   const onGstin = (r: GstinInfo) => setF((p) => fillFromGstin(p, r, { name: 'name', address: 'address', city: 'city', pincode: 'pincode', pan: 'pan', gst_type: 'gst_type' }))
   const onPartial = (x: { state_code?: string; pan?: string }) => setF((p) => ({ ...p, ...(x.state_code ? { state_code: x.state_code } : {}), ...(x.pan ? { pan: x.pan } : {}) }))
   const nul = (v: string) => v.trim() || null
-  const body = () => ({ ...shipless(f), ship_to: f.ship_same || !f.ship_address.trim() ? null : { name: nul(f.ship_name), address: nul(f.ship_address), city: nul(f.ship_city), state_code: f.ship_state || null, pincode: nul(f.ship_pincode), gstin: nul(f.ship_gstin) }, type: 'party', gstin: nul(f.gstin), gst_type: f.gstin ? (f.gst_type === 'unregistered' || f.gst_type === 'consumer' ? 'regular' : f.gst_type) : f.gst_type, state_code: f.state_code || null, credit_days: f.credit_days || null, opening_balance: f.opening_balance || 0,
-    email: nul(f.email), pan: nul(f.pan), tan: nul(f.tan), tds_section: nul(f.tds_section), bank_account_no: nul(f.bank_account_no), bank_ifsc: nul(f.bank_ifsc), bank_name: nul(f.bank_name), bank_branch: nul(f.bank_branch) })
+  const foreign = f.country && f.country !== 'India'
+  const body = () => ({ ...shipless(f), country: foreign ? f.country : null, currency: foreign ? (f.currency || currencyOf(f.country)) : null, ship_to: f.ship_same || !f.ship_address.trim() ? null : { name: nul(f.ship_name), address: nul(f.ship_address), city: nul(f.ship_city), state_code: f.ship_state || null, pincode: nul(f.ship_pincode), gstin: nul(f.ship_gstin) }, type: 'party', gstin: nul(f.gstin), gst_type: f.gstin ? (f.gst_type === 'unregistered' || f.gst_type === 'consumer' ? 'regular' : f.gst_type) : f.gst_type, state_code: f.state_code || null, credit_days: f.credit_days || null, opening_balance: f.opening_balance || 0,
+    email: nul(f.email), pan: nul(f.pan), tan: nul(f.tan), tds_section: nul(f.tds_section), bank_account_no: nul(f.bank_account_no), bank_ifsc: nul(f.bank_ifsc), bank_name: nul(f.bank_name), bank_branch: nul(f.bank_branch),
+    ...(foreign ? { gstin: null, gst_type: 'overseas', state_code: '96' } : {}) })
   return { f, setF, set, onGstin, onPartial, states, body }
 }
 
 function PartyFieldsView({ form, error, full = true }: { form: ReturnType<typeof usePartyForm>; error: ApiError | null; full?: boolean }) {
   const { f, set, setF, onGstin, onPartial, states } = form
   const upper = (k: keyof PartyFields) => (e: React.ChangeEvent<HTMLInputElement>) => setF((p) => ({ ...p, [k]: e.target.value.toUpperCase() }))
+  const abroad = !!f.country && f.country !== 'India'
   return (
     <div className="grid gap-4 md:grid-cols-2">
       <Field label="Name" error={error?.field('name')} className="md:col-span-2"><Input value={f.name} onChange={set('name')} required autoFocus /></Field>
       <Field label="This is a">
         <Select value={f.party_kind} onChange={set('party_kind')}><option value="customer">Customer (I sell to them)</option><option value="supplier">Supplier (I buy from them)</option></Select>
       </Field>
+      <Field label="Country" hint={abroad ? 'Bills to them are export bills (place of supply: Other country)' : undefined}>
+        <Select value={f.country || 'India'} onChange={(e) => { const c = e.target.value; setF((p) => ({ ...p, country: c, currency: currencyOf(c) ?? '', ...(c !== 'India' ? { gst_type: 'overseas', state_code: '96', gstin: '' } : p.gst_type === 'overseas' ? { gst_type: 'unregistered', state_code: '' } : {}) })) }}>
+          {COUNTRIES.map(([n]) => <option key={n} value={n}>{n}</option>)}
+        </Select>
+      </Field>
+      {abroad ? (
+        <Field label="Their currency" hint="New bills to them start in this currency">
+          <Select value={f.currency || currencyOf(f.country) || 'USD'} onChange={set('currency')}>{CURRENCIES.filter((c) => c !== 'INR').map((c) => <option key={c} value={c}>{c}</option>)}</Select>
+        </Field>
+      ) : <>
       <GstinField value={f.gstin} error={error?.field('gstin')} onChange={(v) => setF((p) => ({ ...p, gstin: v }))} onResult={onGstin} onPartial={onPartial} />
       <Field label="GST type" hint={f.gst_type === 'composition' ? 'They cannot charge GST on their bills.' : undefined}>
         <Select value={f.gstin && (f.gst_type === 'unregistered' || f.gst_type === 'consumer') ? 'regular' : f.gst_type} onChange={set('gst_type')}>
-          {GST_TYPES.filter(([k]) => !f.gstin || (k !== 'unregistered' && k !== 'consumer')).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          {GST_TYPES.filter(([k]) => k !== 'overseas' && (!f.gstin || (k !== 'unregistered' && k !== 'consumer'))).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </Select>
       </Field>
       <Field label="State" error={error?.field('state_code')}>
-        <Select value={f.state_code} onChange={set('state_code')}><option value="">Select</option>{states.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}</Select>
+        <Select value={f.state_code} onChange={set('state_code')}><option value="">Select</option>{states.filter((s) => s.code !== '96').map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}</Select>
       </Field>
+      </>}
       <Field label="Mobile" error={error?.field('phone')}><Input value={f.phone} onChange={set('phone')} inputMode="tel" placeholder="10-digit mobile" /></Field>
       <Field label="Email" error={error?.field('email')}><Input type="email" value={f.email} onChange={set('email')} /></Field>
       <Field label="Address" className="md:col-span-2"><Input value={f.address} onChange={set('address')} placeholder="Shop / building, street, area" /></Field>
@@ -163,7 +178,7 @@ export function PartyForm() {
     if (!l) return
     const ob = Number(l.opening_balance)
     const t = (k: string) => (l[k] ?? '') as string
-    form.setF({ name: l.name, party_kind: l.group?.name === 'Sundry Creditors' ? 'supplier' : 'customer', gstin: t('gstin'), gst_type: l.gst_type ?? (l.gstin ? 'regular' : 'unregistered'), state_code: t('state_code'), phone: t('phone'), email: t('email'), pan: t('pan'), tan: t('tan'), tds_section: t('tds_section'),
+    form.setF({ name: l.name, party_kind: l.group?.name === 'Sundry Creditors' ? 'supplier' : 'customer', country: l.country || 'India', currency: l.currency ?? '', gstin: t('gstin'), gst_type: l.gst_type ?? (l.gstin ? 'regular' : 'unregistered'), state_code: t('state_code'), phone: t('phone'), email: t('email'), pan: t('pan'), tan: t('tan'), tds_section: t('tds_section'),
       address: t('address'), city: t('city'), pincode: t('pincode'), credit_days: l.credit_days ? String(l.credit_days) : '', opening_balance: ob ? String(Math.abs(ob)) : '', opening_side: ob < 0 ? 'cr' : 'dr',
       bank_account_no: t('bank_account_no'), bank_ifsc: t('bank_ifsc'), bank_name: t('bank_name'), bank_branch: t('bank_branch'),
       ship_same: !l.ship_to?.address, ship_name: l.ship_to?.name ?? '', ship_address: l.ship_to?.address ?? '', ship_city: l.ship_to?.city ?? '', ship_state: l.ship_to?.state_code ?? '', ship_pincode: l.ship_to?.pincode ?? '', ship_gstin: l.ship_to?.gstin ?? '' })

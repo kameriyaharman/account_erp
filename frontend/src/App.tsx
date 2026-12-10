@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './lib/auth'
 import Layout from './components/Layout'
-import { Spinner } from './components/ui'
+import { PageHeader, Spinner } from './components/ui'
 import { Login, Signup } from './pages/Auth'
 import Dashboard from './pages/Dashboard'
 import InvoiceForm from './pages/InvoiceForm'
@@ -15,8 +15,9 @@ import Accounts from './pages/Accounts'
 import { Gstr1 } from './pages/Gstr1'
 import { Landing } from './pages/Landing'
 import { Admin } from './pages/Admin'
+import AdminLayout from './components/AdminLayout'
 import { BalanceSheet, CashBankBook, DayBook, Gst, LedgerReport, Outstanding, ProfitLoss, Register, ReportsHome, StockReport, StockItemReport, TrialBalance, GroupSummary, Depreciation } from './pages/Reports'
-import { NewCompany, Settings } from './pages/Settings'
+import { NewCompany, PasswordSettings, Settings } from './pages/Settings'
 import Bank from './pages/Bank'
 import DataTools from './pages/DataTools'
 import SharedInvoice, { SharedLedger } from './pages/Shared'
@@ -46,6 +47,18 @@ export default function App() {
         <Route path="/" element={<Landing />} />
         <Route path="/signup" element={<Signup />} />
         <Route path="*" element={<Login />} />
+      </Routes>
+    )
+  }
+
+  if (user.is_super_admin) {
+    return (
+      <Routes>
+        <Route element={<AdminLayout />}>
+          <Route path="admin" element={<Admin />} />
+          <Route path="admin/password" element={<div className="max-w-3xl"><PageHeader title="Login and password" /><PasswordSettings /></div>} />
+          <Route path="*" element={<Navigate to="/admin" />} />
+        </Route>
       </Routes>
     )
   }
@@ -99,7 +112,6 @@ export default function App() {
         <Route path="tally" element={<DataTools />} />
         <Route path="settings" element={<Settings />} />
         <Route path="settings/new-company" element={<NewCompany />} />
-        <Route path="admin" element={<Admin />} />
         <Route path="*" element={<Navigate to="/" />} />
       </Route>
     </Routes>

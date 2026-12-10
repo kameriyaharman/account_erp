@@ -6,6 +6,7 @@ import { ApiError, api, post, put } from '../lib/api'
 import { THEMES, imageToDataUrl, type ThemeKey } from '../lib/themes'
 import { GstinField, fillFromGstin } from '../components/GstinField'
 import { useAuth } from '../lib/auth'
+import { EwaySettings } from '../components/EwayApi'
 import { useLedgers, useStates, type Ledger } from '../lib/hooks'
 import { AddAccount, EditAccount } from './Accounts'
 import { Button, Card, ErrorBox, Field, Input, Modal, PageHeader, Select } from '../components/ui'
@@ -138,6 +139,7 @@ export function Settings() {
       </Card>
       <div className="mt-4 flex items-center gap-3"><Button size="lg" onClick={save}>Save changes</Button>{saved && <span className="text-sm text-emerald-700">Saved</span>}</div>
 
+      <div id="eway"><EwaySettings /></div>
       <BankAccounts />
       <div id="series"><SeriesSettings /></div>
       <div id="password"><PasswordSettings /></div>
@@ -146,7 +148,7 @@ export function Settings() {
 }
 
 /** Change the login password. Other devices are logged out after a change. */
-function PasswordSettings() {
+export function PasswordSettings() {
   const { user } = useAuth()
   const [f, setF] = useState({ current_password: '', password: '', password_confirmation: '' })
   const [error, setError] = useState<ApiError | null>(null)

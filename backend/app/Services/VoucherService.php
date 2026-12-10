@@ -299,6 +299,29 @@ class VoucherService
             unset($l);
         }
 
+        // export / foreign party: rates are typed in the party's currency, books stay in rupees
+        $fx = (float) ($data['meta']['currency']['rate'] ?? 0);
+        $fxCode = strtoupper((string) ($data['meta']['currency']['code'] ?? ''));
+        if ($fx > 0 && $fxCode && $fxCode !== 'INR') {
+            foreach ($lines as &$l) {
+                $l['fc_rate'] = (float) $l['rate'];
+                $l['rate'] = round((float) $l['rate'] * $fx, 2);
+            }
+            unset($l);
+            $data['round_off'] = false;
+        } else {
+            unset($data['meta']['currency']);
+        }
+        // export under LUT / bond (without paying IGST): zero-rated, rate kept for GSTR-1
+        if ($isSalesSide && ($data['meta']['export']['type'] ?? null) === 'WOPAY') {
+            foreach ($lines as &$l) {
+                if ($l['tax_category'] === 'taxable') {
+                    $l['tax_category'] = 'zero_rated';
+                }
+            }
+            unset($l);
+        }
+
         $calc = $this->gst->calculate($lines, $interState, $data['round_off'] ?? true);
         // taxable amount on the bill counts only the GST lines; charges without GST are outside it
         $calc['totals']['taxable_amount'] = round(array_sum(array_map(fn ($l) => (($l['line_kind'] ?? 'item') === 'charge' && $l['tax_category'] === 'non_gst') ? 0 : $l['taxable_value'], $calc['lines'])), 2);
@@ -317,6 +340,11 @@ class VoucherService
             'narration' => $data['narration'] ?? null,
             'meta' => $data['meta'] ?? null,
         ];
+        if (isset($header['meta']['currency'])) {
+            $header['meta']['currency'] = ['code' => $fxCode, 'rate' => $fx,
+                'fc_rates' => array_values(array_map(fn ($l) => $l['fc_rate'] ?? null, $lines)),
+                'fc_total' => round($header['total'] / $fx, 2)];
+        }
         $tds = round((float) ($data['tds_amount'] ?? 0), 2);
         if ($tds > 0) {
             if ($tds >= $calc['totals']['total']) {

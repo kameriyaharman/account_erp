@@ -61,6 +61,12 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
   const einv = v.meta?.einvoice
   const eway = v.meta?.eway
   const theme = THEMES[(p.theme as keyof typeof THEMES) ?? 'navy'] ?? THEMES.navy
+  // foreign-currency (export) bill: amounts print in that currency, books stay in rupees
+  const fx = v.meta?.currency
+  const fxr = fx?.rate ? n(fx.rate) : 0
+  const cv = (x: unknown) => (fxr ? n(x) / fxr : n(x))
+  const fm = (x: unknown) => money(cv(x))
+  const exportNote = v.meta?.export?.type === 'WOPAY' ? 'Supply meant for export under LUT / bond without payment of IGST' : v.meta?.export?.type === 'WPAY' ? 'Supply meant for export on payment of IGST' : null
   const noLabel = DOC_NO[v.type] ?? (v.type === 'credit_note' ? 'Credit note no.' : v.type === 'debit_note' ? 'Debit note no.' : sales ? 'Invoice no.' : 'Our ref. no.')
   const third: [string, string] = v.type === 'purchase' ? ['Supplier bill no.', v.reference_no || '—']
     : v.type === 'credit_note' || v.type === 'debit_note' ? ['Against invoice', [v.reference_no, v.reference_date && date(v.reference_date)].filter(Boolean).join(' · ') || '—']
@@ -125,7 +131,7 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
           <div className="rounded-xl border border-slate-200 p-4">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--inv2)]">{sales ? 'Bill to' : 'Supplier'}</p>
             <p className="mt-1 font-display text-[15px] font-bold text-slate-900">{party.name ?? v.party_name ?? 'Cash sale'}</p>
-            <p className="text-slate-500">{fullAddr(party.address, party.city, party.state_name, party.pincode)}</p>
+            <p className="text-slate-500">{fullAddr(party.address, party.city, party.country ? null : party.state_name, party.pincode)}{party.country ? `, ${party.country}` : ''}</p>
             {party.phone && <p className="text-slate-500">Ph: {party.phone}</p>}
             {(party.gstin || v.party_gstin) && <p className="mt-1 font-semibold text-slate-800">GSTIN: <span className="font-mono">{party.gstin || v.party_gstin}</span></p>}
           </div>
@@ -145,30 +151,30 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
 
         {/* items */}
         <div className="mt-6 overflow-x-auto rounded-xl ring-1 ring-slate-200">
-          <table className="w-full min-w-[640px]">
+          <table className="no-grid w-full min-w-[640px]">
             <thead>
               <tr className="bg-[var(--inv1)] text-left text-[10.5px] font-semibold uppercase tracking-wider text-white">
                 <th className="px-3 py-2.5 w-8">#</th>
                 <th className="px-3 py-2.5">Item</th>
                 <th className="px-3 py-2.5">HSN/SAC</th>
                 <th className="px-3 py-2.5 text-right">Qty</th>
-                <th className="px-3 py-2.5 text-right">Rate</th>
+                <th className="px-3 py-2.5 text-right">Rate{fx ? ` (${fx.code})` : ''}</th>
                 <th className="px-3 py-2.5 text-right">Taxable</th>
                 <th className="px-3 py-2.5 text-right">GST</th>
-                <th className="px-3 py-2.5 text-right">Amount</th>
+                <th className="px-3 py-2.5 text-right">Amount{fx ? ` (${fx.code})` : ''}</th>
               </tr>
             </thead>
             <tbody>
               {goods.map((i: any, k: number) => (
                 <tr key={i.id} className="border-t border-slate-100 odd:bg-white even:bg-slate-50/60">
                   <td className="px-3 py-2.5 text-slate-400">{k + 1}</td>
-                  <td className="px-3 py-2.5 font-semibold text-slate-900">{i.description}{n(i.discount_amount) > 0 && <span className="block text-[11px] font-normal text-slate-500">Discount {n(i.discount_percent) ? `${n(i.discount_percent)}%` : ''} ₹{money(i.discount_amount)}</span>}</td>
+                  <td className="px-3 py-2.5 font-semibold text-slate-900">{i.description}{n(i.discount_amount) > 0 && <span className="block text-[11px] font-normal text-slate-500">Discount {n(i.discount_percent) ? `${n(i.discount_percent)}%` : ''} {fx ? fx.code : '₹'}{fm(i.discount_amount)}</span>}</td>
                   <td className="px-3 py-2.5 font-mono text-slate-500">{i.hsn_sac}</td>
                   <td className="px-3 py-2.5 text-right num">{n(i.qty)} <span className="text-slate-400">{i.unit}</span></td>
-                  <td className="px-3 py-2.5 text-right num">{money(i.rate)}</td>
-                  <td className="px-3 py-2.5 text-right num">{money(i.taxable_value)}</td>
-                  <td className="px-3 py-2.5 text-right num"><span className="block">{money(n(i.cgst) + n(i.sgst) + n(i.igst))}</span><span className="text-[11px] text-slate-400">{n(i.gst_rate)}%</span></td>
-                  <td className="px-3 py-2.5 text-right font-semibold text-slate-900 num">{money(i.total)}</td>
+                  <td className="px-3 py-2.5 text-right num">{fx ? money(fx.fc_rates?.[k] ?? cv(i.rate)) : money(i.rate)}</td>
+                  <td className="px-3 py-2.5 text-right num">{fm(i.taxable_value)}</td>
+                  <td className="px-3 py-2.5 text-right num"><span className="block">{fm(n(i.cgst) + n(i.sgst) + n(i.igst))}</span><span className="text-[11px] text-slate-400">{n(i.gst_rate)}%</span></td>
+                  <td className="px-3 py-2.5 text-right font-semibold text-slate-900 num">{fm(i.total)}</td>
                 </tr>
               ))}
             </tbody>
@@ -177,9 +183,9 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
                 <td className="px-3 py-2.5" colSpan={3}>Total</td>
                 <td className="px-3 py-2.5 text-right num">{totalQty}</td>
                 <td />
-                <td className="px-3 py-2.5 text-right num">{money(goodsTaxable)}</td>
-                <td className="px-3 py-2.5 text-right num">{money(goodsTax)}</td>
-                <td className="px-3 py-2.5 text-right num">{money(goodsTaxable + goodsTax)}</td>
+                <td className="px-3 py-2.5 text-right num">{fm(goodsTaxable)}</td>
+                <td className="px-3 py-2.5 text-right num">{fm(goodsTax)}</td>
+                <td className="px-3 py-2.5 text-right num">{fm(goodsTaxable + goodsTax)}</td>
               </tr>
             </tfoot>
           </table>
@@ -191,10 +197,12 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
             <div className="rounded-xl bg-[var(--inv3)] p-4 ring-1 ring-slate-200/70">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--inv2)]">Amount in words</p>
               <p className="mt-1 font-semibold text-slate-900">{p.amount_in_words}</p>
+              {fx && (p as any).amount_in_words_inr && <p className="mt-1 text-[11.5px] text-slate-600">In rupees: {(p as any).amount_in_words_inr}</p>}
             </div>
+            {exportNote && <p className="rounded-xl border border-slate-300 px-4 py-2 text-[12px] font-semibold uppercase tracking-wide text-slate-800">{exportNote}</p>}
             {p.hsn_summary?.length > 0 && totalTax > 0 && (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[420px] text-[11.5px]">
+                <table className="no-grid w-full min-w-[420px] text-[11.5px]">
                   <thead><tr className="border-b border-slate-200 text-left text-[10px] uppercase tracking-wider text-slate-500">
                     <th className="py-1.5">HSN/SAC</th><th className="py-1.5 text-right">Taxable</th><th className="py-1.5 text-right">Rate</th>
                     {igst ? <th className="py-1.5 text-right">IGST</th> : <><th className="py-1.5 text-right">CGST</th><th className="py-1.5 text-right">SGST</th></>}
@@ -202,9 +210,9 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
                   </tr></thead>
                   <tbody>{p.hsn_summary.map((h, k) => (
                     <tr key={k} className="border-b border-slate-100">
-                      <td className="py-1.5 font-mono">{h.hsn_sac ?? '—'}</td><td className="py-1.5 text-right num">{money(h.taxable)}</td><td className="py-1.5 text-right">{h.gst_rate}%</td>
-                      {igst ? <td className="py-1.5 text-right num">{money(h.igst)}</td> : <><td className="py-1.5 text-right num">{money(h.cgst)}</td><td className="py-1.5 text-right num">{money(h.sgst)}</td></>}
-                      <td className="py-1.5 text-right num">{money(h.cgst + h.sgst + h.igst)}</td>
+                      <td className="py-1.5 font-mono">{h.hsn_sac ?? '—'}</td><td className="py-1.5 text-right num">{fm(h.taxable)}</td><td className="py-1.5 text-right">{h.gst_rate}%</td>
+                      {igst ? <td className="py-1.5 text-right num">{fm(h.igst)}</td> : <><td className="py-1.5 text-right num">{fm(h.cgst)}</td><td className="py-1.5 text-right num">{fm(h.sgst)}</td></>}
+                      <td className="py-1.5 text-right num">{fm(h.cgst + h.sgst + h.igst)}</td>
                     </tr>
                   ))}</tbody>
                 </table>
@@ -212,19 +220,20 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
             )}
           </div>
           <div className="space-y-1.5">
-            {taxedCharges.length > 0 && <Row k="Items value" v={goodsTaxable} />}
-            {taxedCharges.map((c: any) => <Row key={c.id} k={`${c.description} (GST ${n(c.gst_rate)}%)`} v={c.taxable_value} />)}
-            <Row k="Taxable value" v={v.taxable_amount} />
-            {n(v.cgst) > 0 && <Row k="CGST" v={v.cgst} />}
-            {n(v.sgst) > 0 && <Row k="SGST" v={v.sgst} />}
-            {n(v.igst) > 0 && <Row k="IGST" v={v.igst} />}
-            {n(v.cess) > 0 && <Row k="Cess" v={v.cess} />}
-            {afterCharges.map((c: any) => <Row key={c.id} k={c.description} v={c.taxable_value} />)}
-            {n(v.round_off) !== 0 && <Row k="Round off" v={v.round_off} />}
+            {taxedCharges.length > 0 && <Row k="Items value" v={cv(goodsTaxable)} />}
+            {taxedCharges.map((c: any) => <Row key={c.id} k={`${c.description} (GST ${n(c.gst_rate)}%)`} v={cv(c.taxable_value)} />)}
+            <Row k="Taxable value" v={cv(v.taxable_amount)} />
+            {n(v.cgst) > 0 && <Row k="CGST" v={cv(v.cgst)} />}
+            {n(v.sgst) > 0 && <Row k="SGST" v={cv(v.sgst)} />}
+            {n(v.igst) > 0 && <Row k="IGST" v={cv(v.igst)} />}
+            {n(v.cess) > 0 && <Row k="Cess" v={cv(v.cess)} />}
+            {afterCharges.map((c: any) => <Row key={c.id} k={c.description} v={cv(c.taxable_value)} />)}
+            {n(v.round_off) !== 0 && <Row k="Round off" v={cv(v.round_off)} />}
             <div className="inv-total !mt-3 flex items-center justify-between rounded-xl bg-gradient-to-r from-[var(--inv1)] to-[var(--inv2)] px-4 py-3 text-white">
               <span className="text-sm font-semibold">Grand total</span>
-              <span className="font-display text-xl font-extrabold num">{rupees(v.total)}</span>
+              <span className="font-display text-xl font-extrabold num">{fx ? `${fx.code} ${money(fx.fc_total ?? cv(v.total))}` : rupees(v.total)}</span>
             </div>
+            {fx && <div className="px-1 pt-1 text-[12px] text-slate-600">In rupees <b className="text-slate-900">{rupees(v.total)}</b> · 1 {fx.code} = ₹{n(fx.rate)}</div>}
             {v.meta?.tds?.amount > 0 && <div className="px-1 pt-1 text-[12px] text-slate-500">TDS {v.meta.tds.section ? `u/s ${v.meta.tds.section} ` : ''}₹{money(v.meta.tds.amount)} · Net payable <b className="text-slate-800">{rupees(n(v.total) - n(v.meta.tds.amount))}</b></div>}
             {p.balance && (
               <div className="!mt-3 space-y-1 rounded-xl border border-slate-200 p-3 text-[12.5px]">
@@ -247,7 +256,7 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
                 {p.bank.ifsc && <p>IFSC: <span className="font-mono">{p.bank.ifsc}</span></p>}
               </>
             )}
-            {sales && p.upi && (
+            {sales && p.upi && !fx && (
               <div className="mt-3 flex items-center gap-3">
                 <Qr text={upiUrl(p.upi, company?.name ?? '', n(v.total))} dark={theme.c1} />
                 <div><p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Scan to pay</p><p className="font-mono text-xs">{p.upi}</p></div>
@@ -311,7 +320,7 @@ export function VoucherDocument({ v, company: own }: { v: any; company: Company 
           <p className="font-display text-3xl font-extrabold text-slate-900 num">{rupees(v.total)}</p>
           <p className="mt-1 text-slate-600">{p.amount_in_words}</p>
         </div>
-        <table className="mt-6 w-full">
+        <table className="no-grid mt-6 w-full">
           <thead><tr className="border-b border-slate-200 text-left text-[10.5px] font-semibold uppercase tracking-wider text-slate-500"><th className="py-2">Account</th><th className="py-2 text-right">Debit ₹</th><th className="py-2 text-right">Credit ₹</th></tr></thead>
           <tbody>{[...dr, ...cr].map((e: any) => (
             <tr key={e.id} className="border-b border-slate-100"><td className="py-2.5 font-medium text-slate-800">{e.ledger.name}</td><td className="py-2.5 text-right num">{n(e.debit) ? money(e.debit) : ''}</td><td className="py-2.5 text-right num">{n(e.credit) ? money(e.credit) : ''}</td></tr>

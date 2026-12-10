@@ -13,6 +13,10 @@ type AuthState = {
   signup: (data: Record<string, unknown>) => Promise<void>
   logout: () => Promise<void>
   switchCompany: (id: number) => void
+  /** Master admin: open a user's books (returns via backToAdmin). */
+  viewAs: (userId: number) => Promise<void>
+  backToAdmin: () => Promise<void>
+  viewing: boolean
   refresh: () => Promise<void>
 }
 
@@ -53,9 +57,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         signup: async (data) => accept(await post('/auth/register', data)),
         logout: async () => {
           await post('/auth/logout', {}).catch(() => {})
+          if (session.adminToken) {
+            const admin = session.adminToken
+            session.adminToken = null
+            session.token = admin
+            await post('/auth/logout', {}).catch(() => {})
+          }
           session.token = null
           session.companyId = null
           setUser(null)
+        },
+        viewing: !!session.adminToken,
+        viewAs: async (userId) => {
+          const r = await post<{ token: string }>(`/admin/users/${userId}/impersonate`, {})
+          session.adminToken = session.token
+          session.token = r.token
+          session.companyId = null
+          location.href = '/'
+        },
+        backToAdmin: async () => {
+          await post('/auth/logout', {}).catch(() => {})
+          session.token = session.adminToken
+          session.adminToken = null
+          session.companyId = null
+          location.href = '/admin'
         },
         switchCompany: (id) => {
           session.companyId = String(id)

@@ -64,7 +64,7 @@ class Gstr1Service
             // nil / exempt / non-GST lines go to table 8, taxable lines by rate
             // a "taxable" line at 0% (common in Tally imports) is nil-rated, unless it is an export / SEZ supply
             $zeroNil = fn ($i) => ! $export && ! $sez && (float) $i->gst_rate == 0 && $i->line_kind !== 'charge';
-            $isTaxable = fn ($i) => ($i->tax_category ?? 'taxable') === 'taxable' && ! $zeroNil($i);
+            $isTaxable = fn ($i) => in_array($i->tax_category ?? 'taxable', ['taxable', 'zero_rated'], true) && ! $zeroNil($i);
             if ($v->items->contains(fn ($i) => ($i->tax_category ?? 'taxable') === 'taxable' && $zeroNil($i))) {
                 $zeroRated++;
             }
@@ -107,7 +107,10 @@ class Gstr1Service
             if (! $isNote) {
                 if ($export) {
                     $wp = (float) $v->igst > 0;
+                    $sb = $v->meta['export'] ?? [];
                     $exp[$wp ? 'WPAY' : 'WOPAY'][] = ['inum' => $v->number, 'idt' => $this->d($v->date), 'val' => $val,
+                        ...array_filter(['sbpcode' => $sb['port_code'] ?? null, 'sbnum' => $sb['shipping_bill_no'] ?? null,
+                            'sbdt' => ! empty($sb['shipping_bill_date']) ? $this->d($sb['shipping_bill_date']) : null]),
                         'itms' => array_map(fn ($r) => ['txval' => $r['txval'], 'rt' => $r['rt'], 'iamt' => $r['iamt'], 'csamt' => $r['csamt']], $byRate)];
                 } elseif ($registered) {
                     $b2b[$gstin][] = ['inum' => $v->number, 'idt' => $this->d($v->date), ...$base,
@@ -227,11 +230,11 @@ class Gstr1Service
         foreach ($s['exp'] as $p) {
             foreach ($p['inv'] as $i) {
                 foreach ($i['itms'] as $d) {
-                    $rows[] = [$p['exp_typ'], $i['inum'], $i['idt'], $i['val'], $d['rt'], $d['txval'], $d['iamt'], $d['csamt']];
+                    $rows[] = [$p['exp_typ'], $i['inum'], $i['idt'], $i['val'], $i['sbpcode'] ?? '', $i['sbnum'] ?? '', $i['sbdt'] ?? '', $d['rt'], $d['txval'], $d['iamt'], $d['csamt']];
                 }
             }
         }
-        $sheet('exp', ['Export type', 'Invoice number', 'Invoice date', 'Invoice value', 'Rate', 'Taxable value', 'IGST', 'Cess'], $rows);
+        $sheet('exp', ['Export type', 'Invoice number', 'Invoice date', 'Invoice value', 'Port code', 'Shipping bill no.', 'Shipping bill date', 'Rate', 'Taxable value', 'IGST', 'Cess'], $rows);
         $rows = [];
         foreach ($s['cdnr'] as $p) {
             foreach ($p['nt'] as $n) {

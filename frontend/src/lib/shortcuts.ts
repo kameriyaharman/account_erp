@@ -20,7 +20,7 @@ export const OTHER_KEYS: [string, string][] = [
   ['D', 'Day book'],
   ['Ctrl A', 'Save (accept) the entry you are on'],
   ['Ctrl Enter', 'Save, same as Ctrl A'],
-  ['Alt C', 'In a party / account / item box: create a new one'],
+  ['F2', 'In any report or ledger: show one date'], ['Alt C', 'In a party / account / item box: create a new one'],
   ['Esc', 'Go back'],
   ['Ctrl K', 'Search or jump anywhere'],
   ['?', 'Show this list'],

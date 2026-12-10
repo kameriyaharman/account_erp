@@ -13,6 +13,7 @@ import { InvoiceDocument, VoucherDocument } from '../components/InvoicePrint'
 import { QuickLedger, type QuickKind } from './Parties'
 import { StockJournalDocument } from './StockJournal'
 import { useSaveKeys } from '../lib/shortcuts'
+import { EwayApiPanel } from '../components/EwayApi'
 
 /** List page shared by sales, purchases, returns and money entries. */
 export function VoucherList({ types, title, base, newLabel }: { types: string; title: string; base: string; newLabel: string }) {
@@ -232,6 +233,7 @@ export function VoucherView({ base }: { base: string }) {
         {v.type === 'stock_journal' ? <StockJournalDocument v={v} company={company} /> : isInvoice ? <InvoiceDocument v={v} company={company} /> : <VoucherDocument v={v} company={company} />}
       </div>
 
+      {['sales', 'credit_note', 'debit_note', 'delivery_challan'].includes(v.type) && v.status !== 'cancelled' && <EwayApiPanel v={v} />}
       {['sales', 'credit_note', 'debit_note'].includes(v.type) && v.status !== 'cancelled' && <EInvoicePanel v={v} />}
       {isInvoice && !isDoc && (
         <details className="mx-auto mt-4 max-w-[860px] no-print">

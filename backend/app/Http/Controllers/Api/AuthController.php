@@ -92,6 +92,7 @@ class AuthController extends Controller
             'password' => ['required', 'confirmed', Password::min(8)],
         ]);
         $user = $request->user();
+        abort_if(str_starts_with((string) $user->currentAccessToken()?->name, 'admin-view:'), 403, 'The password cannot be changed while the master admin is viewing this account.');
         if (! Hash::check($data['current_password'], $user->password)) {
             throw ValidationException::withMessages(['current_password' => 'Current password is wrong.']);
         }

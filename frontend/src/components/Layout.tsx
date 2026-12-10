@@ -55,7 +55,7 @@ const JUMP = [...QUICK, ...NAV.map((n) => ({ to: n.to, label: `Go to ${n.label}`
   { to: '/reports/stock', label: 'Stock summary', key: '' }, { to: '/reports/outstanding?kind=receivable', label: 'Sundry debtors (who owes me)', key: '' }, { to: '/reports/outstanding?kind=payable', label: 'Sundry creditors (whom I owe)', key: '' }]
 
 export default function Layout() {
-  const { user, company, companies, logout, switchCompany } = useAuth()
+  const { user, company, companies, logout, switchCompany, viewing, backToAdmin } = useAuth()
   const [drawer, setDrawer] = useState(false)
   const [mini, setMini] = useState(() => localStorage.getItem('ct_sidebar') === 'mini')
   const toggleMini = () => setMini((m) => { localStorage.setItem('ct_sidebar', m ? 'full' : 'mini'); return !m })
@@ -143,7 +143,7 @@ export default function Layout() {
   )
 
   return (
-    <div className={cx('min-h-dvh transition-[padding] duration-200 print:pl-0', mini ? 'md:pl-[76px]' : 'md:pl-60')}>
+    <div className={cx('print-root min-h-dvh transition-[padding] duration-200 print:pl-0', mini ? 'md:pl-[76px]' : 'md:pl-60')}>
       <aside className={cx('fixed inset-y-0 left-0 z-30 hidden transition-[width] duration-200 md:block no-print', mini ? 'w-[76px]' : 'w-60')}>{sidebar(mini)}</aside>
 
       {drawer && (
@@ -152,6 +152,13 @@ export default function Layout() {
         </div>
       )}
 
+      {viewing && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-amber-400 px-4 py-1.5 text-[13px] font-medium text-amber-950 no-print md:px-8">
+          <ShieldCheck className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1">Master admin view: <b>{user?.name}</b>'s books<span className="hidden sm:inline"> ({user?.email}). Changes you make are saved in their books.</span></span>
+          <button onClick={backToAdmin} className="rounded-lg bg-amber-950 px-3 py-1 text-[12px] font-semibold text-white hover:bg-amber-900">Back to admin</button>
+        </div>
+      )}
       <header className="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-slate-200/70 bg-white/80 px-3 backdrop-blur-xl md:px-8 no-print">
         <button className="rounded-lg p-2 md:hidden" onClick={() => setDrawer(true)} aria-label="Menu"><Menu className="size-5" /></button>
         <button className="hidden rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 md:block" onClick={toggleMini} title={mini ? 'Show full menu' : 'Make menu small'} aria-label="Toggle menu">{mini ? <PanelLeftOpen className="size-5" /> : <PanelLeftClose className="size-5" />}</button>

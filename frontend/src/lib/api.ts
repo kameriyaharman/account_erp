@@ -21,6 +21,9 @@ export const session = {
   set token(v: string | null) { v ? localStorage.setItem('ct_token', v) : localStorage.removeItem('ct_token') },
   get companyId() { return localStorage.getItem('ct_company') },
   set companyId(v: string | null) { v ? localStorage.setItem('ct_company', v) : localStorage.removeItem('ct_company') },
+  /** Set while the master admin is viewing someone's books: the admin's own login, to go back to. */
+  get adminToken() { return localStorage.getItem('ct_admin_token') },
+  set adminToken(v: string | null) { v ? localStorage.setItem('ct_admin_token', v) : localStorage.removeItem('ct_admin_token') },
 }
 
 export async function api<T = any>(path: string, options: { method?: string; body?: unknown; query?: Record<string, unknown> } = {}): Promise<T> {
@@ -37,7 +40,11 @@ export async function api<T = any>(path: string, options: { method?: string; bod
   if (res.status === 204) return undefined as T
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
-    if (res.status === 401) {
+    if (res.status === 401 && session.adminToken) {
+      // the 2-hour "view as" login ended: back to the master admin's own login
+      session.token = session.adminToken; session.adminToken = null; session.companyId = null
+      location.href = '/admin'
+    } else if (res.status === 401) {
       session.token = null
       if (!location.pathname.startsWith('/login')) location.href = '/login'
     }

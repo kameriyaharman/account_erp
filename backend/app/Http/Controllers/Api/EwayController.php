@@ -1,0 +1,105 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\EwayAccount;
+use App\Models\Voucher;
+use App\Services\Eway\EwayException;
+use App\Services\Eway\EwayService;
+use App\Support\CurrentCompany;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+
+class EwayController extends Controller
+{
+    public function __construct(private EwayService $service) {}
+
+    public function settings(Request $request)
+    {
+        $this->ensureCan($request, 'vouchers.view');
+
+        return [
+            'account' => $this->service->account()?->masked(),
+            'providers' => collect(EwayService::PROVIDERS)->map(fn ($c, $k) => ['key' => $k, 'label' => $c::label(), 'fields' => $c::fields()])->values(),
+        ];
+    }
+
+    public function save(Request $request)
+    {
+        $this->ensureCan($request, 'company.edit');
+        $data = $request->validate([
+            'provider' => ['required', Rule::in(array_keys(EwayService::PROVIDERS))],
+            'username' => 'nullable|string|max:100', 'password' => 'nullable|string|max:200',
+            'client_id' => 'nullable|string|max:200', 'client_secret' => 'nullable|string|max:200',
+            'extra' => 'nullable|array', 'extra.*' => 'nullable|string|max:5000',
+        ]);
+        $company = app(CurrentCompany::class)->require();
+        $a = $this->service->account() ?? new EwayAccount(['company_id' => $company->id]);
+        $a->provider = $data['provider'];
+        $a->gstin = $company->gstin;
+        // empty secret = keep the saved one
+        foreach (['username', 'password', 'client_id', 'client_secret'] as $k) {
+            if (isset($data[$k]) && $data[$k] !== '') {
+                $a->{$k} = $data[$k];
+            }
+        }
+        $a->extra = [...($a->extra ?? []), ...array_filter($data['extra'] ?? [], fn ($v) => $v !== null && $v !== '')];
+        $a->session = null;
+        $a->verified_at = null;
+        $a->save();
+        try {
+            $this->service->provider($a)->authenticate($a);
+            $a->forceFill(['verified_at' => now()])->save();
+
+            return ['account' => $a->masked(), 'ok' => true, 'message' => 'Connected. Login worked.'];
+        } catch (EwayException $e) {
+            return ['account' => $a->masked(), 'ok' => false, 'message' => $e->getMessage()];
+        }
+    }
+
+    public function remove(Request $request)
+    {
+        $this->ensureCan($request, 'company.edit');
+        $this->service->account()?->delete();
+
+        return response()->noContent();
+    }
+
+    public function generate(Request $request, Voucher $voucher)
+    {
+        $this->ensureCan($request, 'vouchers.edit');
+        abort_unless(in_array($voucher->type, ['sales', 'purchase', 'delivery_challan', 'credit_note', 'debit_note'], true) && $voucher->status !== 'cancelled', 422, 'E-way bill can be made only from a live bill.');
+        $t = $request->validate([
+            'vehicle_no' => 'nullable|string|max:15', 'transporter' => 'nullable|string|max:100', 'transporter_id' => 'nullable|string|max:15',
+            'distance_km' => 'nullable|integer|min:0|max:4000', 'lr_no' => 'nullable|string|max:15',
+        ]);
+        $t['vehicle_no'] = isset($t['vehicle_no']) ? strtoupper(preg_replace('/\s+/', '', $t['vehicle_no'])) : null;
+
+        return $this->wrap(fn () => $this->service->generate(app(CurrentCompany::class)->require(), $voucher, $t));
+    }
+
+    public function cancel(Request $request, Voucher $voucher)
+    {
+        $this->ensureCan($request, 'vouchers.edit');
+        $d = $request->validate(['reason' => 'required|integer|in:1,2,3,4', 'remark' => 'required|string|max:50']);
+
+        return $this->wrap(fn () => $this->service->cancel($voucher, (int) $d['reason'], $d['remark']));
+    }
+
+    public function status(Request $request, Voucher $voucher)
+    {
+        $this->ensureCan($request, 'vouchers.view');
+
+        return $this->wrap(fn () => $this->service->status($voucher));
+    }
+
+    private function wrap(callable $fn)
+    {
+        try {
+            return ['meta' => $fn()->meta];
+        } catch (EwayException $e) {
+            return response()->json(['message' => $e->getMessage(), 'retryable' => $e->retryable], 422);
+        }
+    }
+}

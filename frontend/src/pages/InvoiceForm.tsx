@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, MapPin, Minus, Plus, Trash2, Truck } from 'lucide-react'
+import { ChevronDown, Globe2, MapPin, Minus, Plus, Trash2, Truck } from 'lucide-react'
 import { ApiError, api, post, put } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useItems, useLedgers, useStates, type Item } from '../lib/hooks'
@@ -12,6 +12,7 @@ import { QuickParty } from './Parties'
 import { QuickItem, rateOptions } from './Items'
 import { TDS_SECTIONS, tdsRate } from '../lib/tds'
 import { useSaveKeys } from '../lib/shortcuts'
+import { CURRENCIES } from '../lib/countries'
 
 type Line = { key: number; item_id: number | null; description: string; hsn_sac: string; qty: string; unit: string; rate: string; discount_percent: string; gst_rate: string; incl: boolean }
 
@@ -73,6 +74,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const edocSetting = !!company?.settings?.einvoice_on
   const [meta, setMeta] = useState<Record<string, any>>({})
   const [showBal, setShowBal] = useState(false)
+  const [inrText, setInrText] = useState<string | null>(null)
   const [tdsOn, setTdsOn] = useState(false)
   const [tdsSection, setTdsSection] = useState('194J')
   const [tdsAmt, setTdsAmt] = useState('')
@@ -102,7 +104,11 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     if (m.ship_to) { setShipOn(true); setShip({ ...noShip, ...noNulls(m.ship_to) }) }
     if (m.einvoice || m.eway) { setEdocOn(true); setEdoc({ ...noEDoc, ...noNulls(m.einvoice ?? {}), ...noNulls(m.eway ?? {}) }) }
     setCharges(v.items.filter((i: any) => i.line_kind === 'charge').map((i: any) => ({ key: seq++, name: i.description, amount: String(Math.abs(Number(i.rate))), minus: Number(i.rate) < 0, gst: i.tax_category === 'taxable' ? String(Number(i.gst_rate)) : '' })))
-    setLines(v.items.filter((i: any) => i.line_kind !== 'charge').map((i: any) => ({ key: seq++, item_id: i.item_id, description: i.description, hsn_sac: i.hsn_sac ?? '', qty: String(Number(i.qty)), unit: i.unit ?? '', rate: String(Number(i.rate)), discount_percent: Number(i.discount_percent) ? String(Number(i.discount_percent)) : '', gst_rate: String(Number(i.gst_rate)), incl: !!i.price_includes_tax })))
+    // a foreign-currency bill: show the rates as typed (in that currency), not the rupee value
+    const fcr: (number | null)[] = m.currency?.fc_rates ?? []
+    const nGoods = v.items.filter((i: any) => i.line_kind !== 'charge').length
+    if (m.currency) setCharges((cs) => cs.map((c, k) => (fcr[nGoods + k] != null ? { ...c, amount: String(Math.abs(Number(fcr[nGoods + k]))) } : c)))
+    setLines(v.items.filter((i: any) => i.line_kind !== 'charge').map((i: any, k: number) => ({ key: seq++, item_id: i.item_id, description: i.description, hsn_sac: i.hsn_sac ?? '', qty: String(Number(i.qty)), unit: i.unit ?? '', rate: String(fcr[k] != null ? Number(fcr[k]) : Number(i.rate)), discount_percent: Number(i.discount_percent) ? String(Number(i.discount_percent)) : '', gst_rate: String(Number(i.gst_rate)), incl: !!i.price_includes_tax })))
   }, [existing.data, source.data])
 
   const party = parties.find((p) => p.id === partyId)
@@ -129,12 +135,27 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   // composition / unregistered business does not charge GST; nor does such a supplier
   const noGst = salesSide ? company?.gst_type === 'composition' || company?.gst_type === 'unregistered' : pg === 'composition' || pg === 'unregistered' || pg === 'consumer'
 
+  // export / foreign party: currency, exchange rate and LUT
+  const abroad = pg === 'overseas'
+  const fxCode: string = meta.currency?.code ?? ''
+  const fxRate = Number(meta.currency?.rate || 0)
+  const fxOn = !!fxCode && fxCode !== 'INR'
+  const lut = abroad && salesSide && meta.export?.type === 'WOPAY'
+  const setFx = (patch: Record<string, unknown>) => setMeta((m) => ({ ...m, currency: { ...(m.currency ?? {}), ...patch } }))
+  const setExp = (patch: Record<string, unknown>) => setMeta((m) => ({ ...m, export: { ...(m.export ?? {}), ...patch } }))
+  // a new bill for a foreign party starts in that party's currency, under LUT (no IGST)
+  useEffect(() => {
+    if (id || !party) return
+    if (pg === 'overseas') setMeta((m) => ({ ...m, currency: m.currency?.code ? m.currency : { code: party.currency || 'USD', rate: '' }, export: m.export?.type ? m.export : { type: salesSide ? 'WOPAY' : undefined } }))
+    else setMeta((m) => { const { currency: _c, export: _e, ...rest } = m; return rest })
+  }, [partyId])
+
   // live totals, same maths as the server (server is the source of truth on save)
   const totals = useMemo(() => {
     let taxable = 0, tax = 0
     const rows = lines.map((l) => {
       const gross = r2(Number(l.qty || 0) * Number(l.rate || 0))
-      const rate = noGst ? 0 : Number(l.gst_rate)
+      const rate = noGst || lut ? 0 : Number(l.gst_rate)
       const net = r2(gross - r2((gross * Number(l.discount_percent || 0)) / 100))
       const value = l.incl && rate > 0 ? r2(net / (1 + rate / 100)) : net
       const t = inter ? r2((value * rate) / 100) : 2 * r2((value * rate) / 200)
@@ -144,14 +165,17 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     let after = 0
     for (const c of charges) {
       const amt = r2(Number(c.amount || 0) * (c.minus ? -1 : 1))
-      if (c.gst !== '' && !noGst) {
+      if (c.gst !== '' && !noGst && !lut) {
         const rate = Number(c.gst)
         taxable += amt; tax += inter ? r2((amt * rate) / 100) : 2 * r2((amt * rate) / 200)
       } else after += amt
     }
     const exact = r2(taxable + tax + after)
+    if (fxOn) return { rows, taxable: r2(taxable), tax: r2(tax), after: r2(after), round: 0, total: exact }
     return { rows, taxable: r2(taxable), tax: r2(tax), after: r2(after), round: r2(Math.round(exact) - exact), total: Math.round(exact) }
-  }, [lines, charges, inter, noGst])
+  }, [lines, charges, inter, noGst, lut, fxOn])
+  const inrTotal = fxOn && fxRate > 0 ? r2(totals.total * fxRate) : 0
+  const cur = fxOn ? fxCode : '₹'
 
   const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)))
   const writeText = (key: number, t: string) => {
@@ -174,6 +198,8 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       charges: charges.filter((c) => Number(c.amount)).map((c) => ({ name: c.name, amount: Number(c.amount) * (c.minus ? -1 : 1), gst_rate: c.gst === '' ? null : Number(c.gst) })),
       meta: {
         ...meta,
+        currency: fxOn && fxRate > 0 ? { code: fxCode, rate: fxRate } : null,
+        export: abroad && salesSide ? meta.export ?? null : null,
         show_balance: type === 'sales' ? showBal : undefined,
         ship_to: shipOn && (ship.name || ship.address) ? ship : null,
         einvoice: edocOn && edoc.irn ? { irn: edoc.irn.trim(), ack_no: edoc.ack_no, ack_date: edoc.ack_date, signed_qr: edoc.signed_qr.trim() } : null,
@@ -233,7 +259,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
           ) : (
           <Picker autoFocus={!id} value={partyId} onChange={(v) => setPartyId(v)} placeholder={`Type ${cfg.party.toLowerCase()} name, GSTIN or phone`}
             options={[...parties].sort((a, b) => Number(a.type !== 'party') - Number(b.type !== 'party') || a.name.localeCompare(b.name))
-              .map((p) => ({ id: p.id, label: p.type === 'party' ? p.name : `${p.name} (${cfg.party === 'Customer' ? 'cash sale' : 'cash purchase'})`, sub: p.type === 'party' ? [p.gstin, p.state_name, p.phone].filter(Boolean).join(' · ') : 'No party name needed, paid on the spot' }))}
+              .map((p) => ({ id: p.id, label: p.type === 'party' ? p.name : `${p.name} (${cfg.party === 'Customer' ? 'cash sale' : 'cash purchase'})`, sub: p.type === 'party' ? [p.gstin, p.country && p.country !== 'India' ? p.country : p.state_name, p.phone].filter(Boolean).join(' · ') : 'No party name needed, paid on the spot' }))}
             onCreate={(t) => setNewParty(t)} createLabel={`Add new ${cfg.party.toLowerCase()}`} />
           )}
         </Field>
@@ -251,7 +277,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
           </div>
           {!id && salesSide && <Link to="/settings#series" className="mt-1 inline-block text-xs font-medium text-brand-700 hover:underline">{mySeries.length > 1 ? 'Manage series' : '+ Add another series (e.g. export, branch)'}</Link>}
         </Field>
-        <Field label="Place of supply" hint={inter ? 'Other state: IGST applies' : 'Same state: CGST + SGST'}>
+        <Field label="Place of supply" hint={abroad ? 'Export: outside India' : inter ? 'Other state: IGST applies' : 'Same state: CGST + SGST'}>
           <Select value={placeOfSupply} onChange={(e) => setPos(e.target.value)}>
             {states.map((s) => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}
           </Select>
@@ -271,7 +297,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
               <div className="min-w-0">
                 <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-brand-700"><MapPin className="size-3.5" /> {salesSide ? 'Bill to' : 'Supplier address'}</p>
                 <p className="font-semibold text-slate-900">{party.name}</p>
-                <p className="text-slate-500">{[party.address, party.city, party.state_name, (party as any).pincode].filter(Boolean).join(', ') || <span className="text-amber-700">No address saved. Add it in Customers & suppliers.</span>}</p>
+                <p className="text-slate-500">{[party.address, party.city, abroad && party.country ? party.country : party.state_name, (party as any).pincode].filter(Boolean).join(', ') || <span className="text-amber-700">No address saved. Add it in Customers & suppliers.</span>}</p>
                 {party.gstin && <p className="text-slate-600">GSTIN: <span className="font-mono">{party.gstin}</span></p>}
               </div>
               {salesSide && !shipOn && (
@@ -299,6 +325,33 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
         </div>
       )}
 
+      {(abroad || fxOn) && (
+        <Card className="mb-4 p-4">
+          <p className="mb-3 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-brand-700"><Globe2 className="size-3.5" /> {salesSide ? 'Export bill' : 'Foreign party'}{party?.country ? ` · ${party.country}` : ''}</p>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            <Field label="Bill currency" hint="Rates below are in this currency">
+              <Select value={fxCode || 'INR'} onChange={(e) => setFx({ code: e.target.value })}>
+                {CURRENCIES.map((c) => <option key={c} value={c}>{c === 'INR' ? 'INR (rupees)' : c}</option>)}
+              </Select>
+            </Field>
+            {fxOn && <Field label={`1 ${fxCode} = ₹`} hint="Exchange rate on the bill date" error={fxRate > 0 ? undefined : 'Type the rate'}>
+              <Input inputMode="decimal" value={meta.currency?.rate ?? ''} onChange={(e) => setFx({ rate: e.target.value.replace(/[^\d.]/g, '') })} placeholder="e.g. 83.50" />
+            </Field>}
+            {salesSide && abroad && <Field label="GST on export" hint={lut ? 'No IGST. Bill says "under LUT".' : 'IGST is charged; claim refund later.'}>
+              <Select value={meta.export?.type ?? 'WOPAY'} onChange={(e) => setExp({ type: e.target.value })}>
+                <option value="WOPAY">Under LUT / bond (no IGST)</option>
+                <option value="WPAY">With IGST paid</option>
+              </Select>
+            </Field>}
+            {salesSide && abroad && <Field label="Port code" hint="Only for goods">
+              <Input value={meta.export?.port_code ?? ''} onChange={(e) => setExp({ port_code: e.target.value.toUpperCase().slice(0, 6) })} className="font-mono" placeholder="INDEL4" />
+            </Field>}
+            {salesSide && abroad && <Field label="Shipping bill no." hint="Only for goods"><Input value={meta.export?.shipping_bill_no ?? ''} onChange={(e) => setExp({ shipping_bill_no: e.target.value.replace(/\D/g, '').slice(0, 7) })} inputMode="numeric" className="font-mono" /></Field>}
+            {salesSide && abroad && <Field label="Shipping bill date"><Input type="date" value={meta.export?.shipping_bill_date ?? ''} onChange={(e) => setExp({ shipping_bill_date: e.target.value })} /></Field>}
+          </div>
+        </Card>
+      )}
+
       <Card className="mb-4">
         {!noGst && (
           <label className="flex items-center gap-2 border-b border-slate-100 px-4 py-2.5 text-sm text-slate-700">
@@ -307,7 +360,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
           </label>
         )}
         <div className="hidden grid-cols-[minmax(0,1fr)_84px_72px_110px_72px_92px_110px_36px] gap-2 border-b border-slate-100 px-4 py-2 text-xs font-medium uppercase text-slate-500 xl:grid">
-          <span>Item / service</span><span>HSN</span><span className="text-right">Qty</span><span className="text-right">Rate ₹</span><span className="text-right">Disc %</span><span className="text-right">GST %</span><span className="text-right">Amount ₹</span><span />
+          <span>Item / service</span><span>HSN</span><span className="text-right">Qty</span><span className="text-right">Rate {cur}</span><span className="text-right">Disc %</span><span className="text-right">GST %</span><span className="text-right">Amount {cur}</span><span />
         </div>
         {lines.map((l, i) => (
           <div key={l.key} className="grid grid-cols-6 gap-2 border-b border-slate-100 p-3 xl:grid-cols-[minmax(0,1fr)_84px_72px_110px_72px_92px_110px_36px] xl:items-center xl:px-4 xl:py-2">
@@ -318,12 +371,12 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             </div>
             <L label="HSN"><Input placeholder="HSN" value={l.hsn_sac} onChange={(e) => setLine(l.key, { hsn_sac: e.target.value })} /></L>
             <L label="Qty"><Input className="text-right" inputMode="decimal" placeholder="Qty" value={l.qty} onChange={(e) => setLine(l.key, { qty: e.target.value })} /></L>
-            <L label="Rate ₹"><Input className="text-right" inputMode="decimal" placeholder="Rate" value={l.rate} onChange={(e) => setLine(l.key, { rate: e.target.value })} /></L>
+            <L label={`Rate ${cur}`}><Input className="text-right" inputMode="decimal" placeholder="Rate" value={l.rate} onChange={(e) => setLine(l.key, { rate: e.target.value })} /></L>
             <L label="Disc %"><Input className="text-right" inputMode="decimal" placeholder="Disc %" value={l.discount_percent} onChange={(e) => setLine(l.key, { discount_percent: e.target.value })} /></L>
             <L label="GST"><Select value={l.gst_rate} onChange={(e) => setLine(l.key, { gst_rate: e.target.value })}>
               {rateOptions(l.gst_rate)}
             </Select></L>
-            <L label="Amount ₹"><p className="flex h-11 items-center justify-end font-semibold text-slate-900 num xl:h-10">{money(totals.rows[i]?.value + totals.rows[i]?.tax)}</p></L>
+            <L label={`Amount ${cur}`}><p className="flex h-11 items-center justify-end font-semibold text-slate-900 num xl:h-10">{money(totals.rows[i]?.value + totals.rows[i]?.tax)}</p></L>
             <button type="button" onClick={() => setLines(lines.length > 1 ? lines.filter((x) => x.key !== l.key) : [blank()])} className="col-span-6 flex items-center justify-center gap-1 justify-self-end rounded-lg p-2 text-xs text-slate-400 hover:bg-red-50 hover:text-red-600 xl:col-span-1" aria-label="Remove line"><Trash2 className="size-4" /><span className="xl:hidden">Remove</span></button>
           </div>
         ))}
@@ -410,7 +463,14 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
           {!noGst && (inter ? <Row label="IGST" value={totals.tax} /> : <><Row label="CGST" value={totals.tax / 2} /><Row label="SGST" value={totals.tax / 2} /></>)}
           {totals.after !== 0 && <Row label={totals.after > 0 ? 'Charges (no GST)' : 'Discount'} value={totals.after} />}
           {totals.round !== 0 && <Row label="Round off" value={totals.round} />}
-          <div className="flex justify-between border-t border-slate-100 pt-2 text-lg font-semibold"><span>Total</span><span className="num">{rupees(totals.total)}</span></div>
+          {fxOn ? <>
+            <div className="flex justify-between border-t border-slate-100 pt-2 text-lg font-semibold"><span>Total</span><span className="num">{fxCode} {money(totals.total)}</span></div>
+            <label className="flex items-center justify-between gap-3 pt-1 text-slate-600">
+              <span>Total in ₹ <span className="block text-[11px] text-slate-500">Goes to your books and GSTR-1. Change it to match the bank.</span></span>
+              <Input className="!h-9 !w-36 text-right font-semibold" inputMode="decimal" value={inrText ?? (inrTotal ? String(inrTotal) : '')} placeholder="₹" onBlur={() => setInrText(null)}
+                onChange={(e) => { const t = e.target.value.replace(/[^\d.]/g, ''); setInrText(t); const inr = Number(t); if (totals.total > 0 && inr > 0) setFx({ rate: String(Math.round((inr / totals.total) * 1000000) / 1000000) }) }} />
+            </label>
+          </> : <div className="flex justify-between border-t border-slate-100 pt-2 text-lg font-semibold"><span>Total</span><span className="num">{rupees(totals.total)}</span></div>}
         </Card>
       </div>
 

@@ -8,6 +8,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Master admin (super admin) view across every account: who signed up, how many companies and
@@ -28,6 +29,7 @@ class AdminController extends Controller
         $ledgers = DB::table('ledgers')->selectRaw('company_id, count(*) as n')->groupBy('company_id')->pluck('n', 'company_id');
         $items = DB::table('items')->selectRaw('company_id, count(*) as n')->groupBy('company_id')->pluck('n', 'company_id');
         $seen = DB::table('personal_access_tokens')->where('tokenable_type', User::class)
+            ->where('name', 'not like', 'admin-view:%')
             ->selectRaw('tokenable_id, max(coalesce(last_used_at, created_at)) as at')->groupBy('tokenable_id')->pluck('at', 'tokenable_id');
         $companies = DB::table('companies')->orderBy('id')->get(['id', 'tenant_id', 'name', 'gstin', 'state_code', 'city', 'created_at'])->groupBy('tenant_id');
         $users = DB::table('users')->orderBy('id')->get(['id', 'tenant_id', 'name', 'email', 'phone', 'created_at'])->groupBy('tenant_id');
@@ -81,5 +83,23 @@ class AdminController extends Controller
         $tenant->update($data);
 
         return $tenant->fresh();
+    }
+
+    /**
+     * Open a user's books as that user (for support). Gives a short-lived token marked as an admin view,
+     * logged with who opened it. Another master admin cannot be opened this way.
+     */
+    public function impersonate(Request $request, User $user)
+    {
+        $this->guard($request);
+        abort_if($user->is_super_admin, 422, 'Another master admin cannot be opened this way.');
+        $admin = $request->user();
+        Log::info('Master admin opened a user account', ['admin_id' => $admin->id, 'admin' => $admin->email, 'user_id' => $user->id]);
+
+        return [
+            'token' => $user->createToken('admin-view:'.$admin->id, ['*'], now()->addHours(2))->plainTextToken,
+            'user' => $user,
+            'companies' => $user->companies()->get(),
+        ];
     }
 }

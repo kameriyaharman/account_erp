@@ -152,3 +152,17 @@ Without them, the GSTR-1 page offers download + "Open my email app" instead.
 
 Set `SUPER_ADMIN_EMAILS` (comma separated logins) on the app service, or run `php artisan admin:grant you@example.com`.
 Those logins see "Master admin" in the sidebar (/admin): every account, its companies, users and usage.
+
+## E-way bill API (automatic)
+
+Each company enters its own API login in **Settings → E-way bill API**. Nothing is set on the server.
+
+- **Test mode**: works out of the box. It checks the bill like the portal and gives a dummy 12-digit number. No real e-way bill is made.
+- **NIC direct API**: needs API access from NIC for the GSTIN and a whitelisted static server IP. Enter the API username/password, client ID/secret, base URL and NIC public key.
+- Adding a GSP later = one class in `backend/app/Services/Eway` that implements `EwayProvider`, plus one line in `EwayService::PROVIDERS`.
+- Logins are encrypted with `APP_KEY` (do not change `APP_KEY` after users save logins, or they must re-enter them) and are never sent back to the browser.
+- Generate is protected against duplicates: a lock per bill, a refusal if the bill already has an active e-way bill, and a "find by document number" before every new request.
+
+## Master admin "Open books"
+
+The master admin can open any user's books from /admin (button **Open books**). It gives a 2-hour login as that user, marked `admin-view:<admin id>` and written to the log. It cannot change that user's password or open another master admin. **Back to admin** (yellow bar) ends it.

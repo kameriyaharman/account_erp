@@ -23,8 +23,11 @@ class GstCalculator
             $discountPct = (float) ($line['discount_percent'] ?? 0);
             $category = $line['tax_category'] ?? 'taxable';
             $taxable = $category === 'taxable';
+            // zero-rated (export under LUT): the rate is kept for returns, but no tax is charged
+            $zero = $category === 'zero_rated';
             $gstRate = $taxable ? (float) ($line['gst_rate'] ?? 0) : 0.0;
             $cessRate = $taxable ? (float) ($line['cess_rate'] ?? 0) : 0.0;
+            $keepRate = $zero ? (float) ($line['gst_rate'] ?? 0) : $gstRate;
 
             $gross = $this->r($qty * $rate);
             $discount = $this->r($gross * $discountPct / 100);
@@ -51,7 +54,7 @@ class GstCalculator
                 'discount_amount' => $discount,
                 'taxable_value' => $value,
                 'tax_category' => $category,
-                'gst_rate' => $gstRate,
+                'gst_rate' => $keepRate,
                 'cgst' => $cgst,
                 'sgst' => $sgst,
                 'igst' => $igst,

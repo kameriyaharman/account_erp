@@ -65,6 +65,7 @@ input, select, textarea { font-size: 16px; } /* stops iOS zoom on focus */
   .no-print { display: none !important; }
   html, body { background: white !important; }
   main { padding: 0 !important; max-width: none !important; }
+  .print-root { padding-left: 0 !important; transition: none !important; }
   .print-area { box-shadow: none !important; border: 0 !important; border-radius: 0 !important; padding: 0 !important; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .print-area .mt-6 { margin-top: 14px !important; }
@@ -73,6 +74,18 @@ input, select, textarea { font-size: 16px; } /* stops iOS zoom on focus */
   .print-area td { padding-top: 7px; padding-bottom: 7px; }
   .print-black, .print-black * { color: #000 !important; }
   .print-black a { text-decoration: none !important; }
+  /* statements print as a ruled table: a line around every cell (invoices keep their own design) */
+  main table:not(.no-grid) { border-collapse: collapse !important; width: 100%; }
+  main table:not(.no-grid) th, main table:not(.no-grid) td { border: 1px solid #555 !important; padding: 4px 6px !important; }
+  main table:not(.no-grid) tr { break-inside: avoid; }
+  main table:not(.no-grid) thead { display: table-header-group; }
+  main table:not(.no-grid) { min-width: 0 !important; font-size: 10.5px !important; }
+  main .overflow-x-auto { overflow: visible !important; }
+  /* Tally-style P&L / balance sheet: ruled box, a line under each group, lines between amount columns */
+  .tally-ruled { border: 1px solid #555 !important; }
+  .tally-ruled > div { border-color: #555 !important; }
+  .tally-ruled .t-row { border-bottom: 1px solid #999; }
+  .tally-ruled .t-cells > span + span { border-left: 1px solid #bbb; padding-left: 4px; }
 }
 
 /* Classic invoice style: square boxes and ruled lines, like a printed bill book */

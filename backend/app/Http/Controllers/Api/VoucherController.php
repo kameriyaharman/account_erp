@@ -66,8 +66,11 @@ class VoucherController extends Controller
             'igst' => round($rows->sum('igst'), 2),
         ])->values();
 
+        $fx = $voucher->meta['currency'] ?? null;
+
         return [
-            'amount_in_words' => AmountInWords::rupees((float) $voucher->total),
+            'amount_in_words' => $fx ? AmountInWords::currency((float) $fx['fc_total'], $fx['code']) : AmountInWords::rupees((float) $voucher->total),
+            'amount_in_words_inr' => $fx ? AmountInWords::rupees((float) $voucher->total) : null,
             'place_of_supply' => $voucher->place_of_supply ? $voucher->place_of_supply.'-'.IndianStates::name($voucher->place_of_supply) : null,
             'bank' => $bank ? ['name' => $bank->bank_name ?: $bank->name, 'branch' => $bank->bank_branch, 'account_no' => $bank->bank_account_no, 'ifsc' => $bank->bank_ifsc] : null,
             'terms' => $settings['invoice_terms'] ?? "Goods once sold will not be taken back.\nInterest @18% p.a. will be charged if payment is delayed beyond the due date.\nSubject to local jurisdiction.",

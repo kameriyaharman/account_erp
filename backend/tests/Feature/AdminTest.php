@@ -46,4 +46,26 @@ class AdminTest extends TestCase
         config(['app.super_admins' => ['ravi@example.com']]);
         $this->assertTrue(User::where('email', 'ravi@example.com')->first()->is_super_admin);
     }
+
+    public function test_master_admin_can_open_a_users_books(): void
+    {
+        [$boss] = $this->signup('boss@example.com', 'Boss Co');
+        [$tok, $cid] = $this->signup('ravi@example.com', 'Ravi Traders');
+        $ravi = User::where('email', 'ravi@example.com')->first();
+
+        $this->withToken($tok)->postJson("/api/v1/admin/users/{$ravi->id}/impersonate")->assertForbidden();
+        $this->artisan('admin:grant', ['email' => 'boss@example.com'])->assertSuccessful();
+        $this->app['auth']->forgetGuards();
+        $r = $this->withToken($boss)->postJson("/api/v1/admin/users/{$ravi->id}/impersonate")->assertOk()->json();
+        $this->assertSame('ravi@example.com', $r['user']['email']);
+        $this->assertSame($cid, $r['companies'][0]['id']);
+        $boss_id = User::where('email', 'boss@example.com')->first()->id;
+        $this->withToken($boss)->postJson("/api/v1/admin/users/{$boss_id}/impersonate")->assertStatus(422);
+
+        $this->app['auth']->forgetGuards();
+        $this->withToken($r['token'])->withHeaders(['X-Company-Id' => $cid])->getJson('/api/v1/ledgers')->assertOk();
+        $this->withToken($r['token'])->getJson('/api/v1/auth/me')->assertJsonPath('user.email', 'ravi@example.com');
+        $this->withToken($r['token'])->putJson('/api/v1/auth/password', ['current_password' => 'secret123', 'password' => 'newpass123', 'password_confirmation' => 'newpass123'])->assertForbidden();
+        $this->withToken($r['token'])->getJson('/api/v1/admin/overview')->assertForbidden();
+    }
 }

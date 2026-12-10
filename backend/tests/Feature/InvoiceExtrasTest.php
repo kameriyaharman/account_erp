@@ -236,6 +236,37 @@ class InvoiceExtrasTest extends TestCase
         $this->api('POST', 'reports/gstr1/email', ['email' => 'ca@example.com'])->assertStatus(409);
     }
 
+    public function test_export_party_currency_invoice_and_gstr1_exports(): void
+    {
+        $us = $this->api('POST', 'ledgers', ['name' => 'Acme LLC', 'type' => 'party', 'party_kind' => 'customer', 'country' => 'United States', 'currency' => 'usd'])->assertCreated()->json();
+        $this->assertSame('overseas', $us['gst_type']);
+        $this->assertSame('96', $us['state_code']);
+        $v = $this->api('POST', 'vouchers', ['type' => 'sales', 'date' => now()->toDateString(), 'party_ledger_id' => $us['id'],
+            'meta' => ['currency' => ['code' => 'USD', 'rate' => 83.5], 'export' => ['type' => 'WOPAY', 'port_code' => 'INDEL4', 'shipping_bill_no' => '1234567', 'shipping_bill_date' => now()->toDateString()]],
+            'items' => [['description' => 'Video editing', 'hsn_sac' => '998386', 'qty' => 1, 'rate' => 1000, 'gst_rate' => 18]]])->assertCreated()->json();
+        $this->assertEquals(83500, $v['total']);
+        $this->assertEquals(0, $v['igst']);
+        $this->assertEquals(1000, $v['meta']['currency']['fc_total']);
+        $this->assertSame('96', $v['place_of_supply']);
+        // with IGST paid
+        $this->api('POST', 'vouchers', ['type' => 'sales', 'date' => now()->toDateString(), 'party_ledger_id' => $us['id'],
+            'meta' => ['currency' => ['code' => 'USD', 'rate' => 80], 'export' => ['type' => 'WPAY']],
+            'items' => [['description' => 'Video', 'hsn_sac' => '998386', 'qty' => 1, 'rate' => 100, 'gst_rate' => 18]]])->assertCreated()->assertJsonPath('igst', '1440.00');
+
+        $g = $this->api('GET', 'reports/gstr1')->assertOk()->json();
+        $exp = collect($g['sections']['exp'])->keyBy('exp_typ');
+        $this->assertSame('INDEL4', $exp['WOPAY']['inv'][0]['sbpcode']);
+        $this->assertEquals(18, $exp['WOPAY']['inv'][0]['itms'][0]['rt']);
+        $this->assertEquals(83500, $exp['WOPAY']['inv'][0]['itms'][0]['txval']);
+        $this->assertEquals(1440, $exp['WPAY']['inv'][0]['itms'][0]['iamt']);
+        // a party moved abroad later: old tax-free bills follow
+        $old = $this->api('POST', 'ledgers', ['name' => 'Old Client', 'type' => 'party', 'party_kind' => 'customer', 'state_code' => '27'])->assertCreated()->json('id');
+        $b = $this->api('POST', 'vouchers', ['type' => 'sales', 'date' => now()->toDateString(), 'party_ledger_id' => $old,
+            'items' => [['description' => 'Work', 'hsn_sac' => '998386', 'qty' => 1, 'rate' => 500, 'gst_rate' => 0]]])->assertCreated()->json('id');
+        $this->api('PUT', "ledgers/{$old}", ['name' => 'Old Client', 'type' => 'party', 'party_kind' => 'customer', 'country' => 'Canada'])->assertOk();
+        $this->assertSame('96', $this->api('GET', "vouchers/{$b}")->json('place_of_supply'));
+    }
+
     public function test_quotation_and_orders_do_not_touch_books_and_convert_to_invoice(): void
     {
         $party = $this->party();
