@@ -452,16 +452,16 @@ function LineExtras({ l, item, priceField, noGst, onChange }: { l: Line; item?: 
     <div className="mt-1 flex flex-wrap items-center gap-3 text-[11.5px] text-slate-500">
       {alt && (
         <span className="flex items-center gap-1">Unit
-          <select value={l.unit || base} onChange={(e) => {
+          <Select value={l.unit || base} onChange={(e) => {
             const u = e.target.value
             const r = Number(l.rate || 0)
             // switch the rate with the unit: 1 BOX = factor × base units
             const rate = u === alt && (l.unit || base) !== alt ? (r || basePrice) * factor : u !== alt && (l.unit || base) === alt ? r / factor : r
             onChange({ unit: u, rate: rate ? String(Math.round(rate * 100) / 100) : l.rate })
-          }} className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[11.5px] text-slate-700">
+          }} className="!h-7 !w-auto min-w-28 !rounded-md !pl-2 !pr-7 text-[11.5px]">
             <option value={base}>{base || 'Base'}</option>
             <option value={alt}>{alt} (= {factor} {base})</option>
-          </select>
+          </Select>
         </span>
       )}
       {!noGst && Number(l.gst_rate) > 0 && <label className="flex items-center gap-1"><input type="checkbox" checked={l.incl} onChange={(e) => onChange({ incl: e.target.checked })} className="size-3.5 accent-brand-700" /> Rate includes GST</label>}

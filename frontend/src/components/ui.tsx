@@ -1,6 +1,7 @@
 import { forwardRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { pageIcon } from '../lib/pageIcons'
+import { SearchSelect } from './SearchSelect'
 import { Loader2, Search } from 'lucide-react'
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
@@ -44,8 +45,9 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
   return <input ref={ref} {...rest} className={cx(inputCls, className)} />
 })
 
-export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
-  return <select {...rest} className={cx(inputCls, 'pr-8', className)}>{children}</select>
+/** Every dropdown in forms: searchable, like select2. Same props as a native <select>. */
+export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
+  return <SearchSelect {...props} />
 }
 
 export function Card({ children, className }: { children: ReactNode; className?: string }) {

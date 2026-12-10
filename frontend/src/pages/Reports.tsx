@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { BookOpen, Calendar, Pencil, Download, FileJson, FileSpreadsheet, Landmark, Package, MessageCircle, Scale, Share2, TrendingDown, TrendingUp, Users, Wallet } from 'lucide-react'
 import { ApiError, api, post } from '../lib/api'
 import { date, drcr, fyStart, money, today, VOUCHER_LABEL, voucherPath } from '../lib/format'
-import { Badge, Button, Card, ErrorBox, Input, PageHeader, Spinner } from '../components/ui'
+import { Badge, Button, Card, ErrorBox, Input, PageHeader, Select, Spinner } from '../components/ui'
 
 const REPORTS = [
   { to: '/reports/profit-loss', label: 'Profit & loss', text: 'Did I make money this year?', icon: TrendingUp },
@@ -362,8 +362,8 @@ export function LedgerReport() {
           <Card className="no-print mb-3 p-3">
             <div className="grid grid-cols-2 gap-2 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_110px_110px_auto] md:items-end">
               <label className="col-span-2 text-xs text-slate-500 md:col-span-1">Search<Input value={flt.q} onChange={(e) => setFlt({ ...flt, q: e.target.value })} placeholder="Name, bill no., narration, ref…" className="!h-9" /></label>
-              <label className="text-xs text-slate-500">Vch type<select value={flt.type} onChange={(e) => setFlt({ ...flt, type: e.target.value })} className="mt-0 h-9 w-full rounded-xl border border-slate-200 bg-white px-2 text-sm"><option value="">All</option>{types.map((t) => <option key={t} value={t}>{VCH_TYPE[t] ?? VOUCHER_LABEL[t] ?? t}</option>)}</select></label>
-              <label className="text-xs text-slate-500">Side<select value={flt.side} onChange={(e) => setFlt({ ...flt, side: e.target.value })} className="h-9 w-full rounded-xl border border-slate-200 bg-white px-2 text-sm"><option value="">Debit + credit</option><option value="dr">Only debit{inout ? ' (in)' : ''}</option><option value="cr">Only credit{inout ? ' (out)' : ''}</option></select></label>
+              <label className="text-xs text-slate-500">Vch type<Select value={flt.type} onChange={(e) => setFlt({ ...flt, type: e.target.value })} className="!h-9 text-sm"><option value="">All</option>{types.map((t) => <option key={t} value={t}>{VCH_TYPE[t] ?? VOUCHER_LABEL[t] ?? t}</option>)}</Select></label>
+              <label className="text-xs text-slate-500">Side<Select value={flt.side} onChange={(e) => setFlt({ ...flt, side: e.target.value })} className="!h-9 text-sm"><option value="">Debit + credit</option><option value="dr">Only debit{inout ? ' (in)' : ''}</option><option value="cr">Only credit{inout ? ' (out)' : ''}</option></Select></label>
               <label className="text-xs text-slate-500">Amount from<Input inputMode="decimal" value={flt.min} onChange={(e) => setFlt({ ...flt, min: e.target.value })} className="!h-9" /></label>
               <label className="text-xs text-slate-500">Amount to<Input inputMode="decimal" value={flt.max} onChange={(e) => setFlt({ ...flt, max: e.target.value })} className="!h-9" /></label>
               {filtering ? <Button variant="ghost" className="!h-9" onClick={() => setFlt({ q: '', type: '', side: '', min: '', max: '' })}>Clear</Button> : <span />}

@@ -29,7 +29,7 @@ export const OTHER_KEYS: [string, string][] = [
 /** True when the user is typing in a field, so single-letter keys like V should not fire. */
 export const typing = () => {
   const el = document.activeElement as HTMLElement | null
-  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.dataset.select !== undefined || el.isContentEditable)
 }
 
 /** Ctrl+A (as in Tally) or Ctrl+Enter saves the form. */
