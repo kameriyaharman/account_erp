@@ -1,35 +1,45 @@
 @import "tailwindcss";
-@import "@fontsource-variable/inter";
-@import "@fontsource-variable/plus-jakarta-sans";
 
 @theme {
-  /* ClearTally logo colours: navy wordmark, teal "Tally", mint check */
-  --color-brand-50: #effaf8;
-  --color-brand-100: #d2f3ee;
-  --color-brand-200: #a5e7dd;
-  --color-brand-300: #5eead4;
-  --color-brand-400: #2fc4ad;
-  --color-brand-500: #1a9a8a;
-  --color-brand-600: #15887a;
-  --color-brand-700: #127a6e;
-  --color-brand-800: #0f5f57;
-  --color-brand-900: #0b4741;
-  --color-navy: #0d2d57;
-  --color-navy-800: #0a2447;
-  --color-navy-900: #071a35;
-  --color-mint: #5ee6c0;
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-display: "Plus Jakarta Sans Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  /* ClearTally theme: blue to purple radiant (blue #3b82f6, purple #8b5cf6) */
+  --color-brand-50: #f3f3ff;
+  --color-brand-100: #e7e6ff;
+  --color-brand-200: #d2d0fe;
+  --color-brand-300: #b3aefc;
+  --color-brand-400: #8e86f8;
+  --color-brand-500: #6c6af2;
+  --color-brand-600: #5a54e4;
+  --color-brand-700: #4b42cc;
+  --color-brand-800: #3d35a5;
+  --color-brand-900: #302b80;
+  --color-navy: #1e3a8a;
+  --color-navy-800: #2b2f87;
+  --color-navy-900: #3b1f78;
+  --color-mint: #c4b5fd;
+  /* same font as myhaulstore.in: Segoe UI on Windows, the system font elsewhere */
+  --font-sans: "Segoe UI", "Aptos", system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Segoe UI", "Aptos", system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
   --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 4px 16px -4px rgb(15 23 42 / 0.06);
   --shadow-lift: 0 2px 4px rgb(15 23 42 / 0.04), 0 12px 32px -8px rgb(15 23 42 / 0.14);
 }
 
-html { -webkit-tap-highlight-color: transparent; }
+html { -webkit-tap-highlight-color: transparent; font-size: 15px; }
 body {
-  @apply bg-[#f5f7fb] text-slate-900 antialiased;
+  @apply text-slate-900 antialiased;
+  background: radial-gradient(1200px 500px at 100% -10%, rgb(139 92 246 / .07), transparent 60%),
+    radial-gradient(900px 400px at 0% 0%, rgb(59 130 246 / .06), transparent 60%), #f6f7fc;
+  background-attachment: fixed;
   font-feature-settings: "cv11", "ss01";
 }
-h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: -0.015em; }
+h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: -0.01em; }
+
+/* blue to purple radiant */
+.bg-radiant { background-image: linear-gradient(135deg, #3b82f6 0%, #6366f1 50%, #8b5cf6 100%); }
+.hero-radiant { background: radial-gradient(80% 120% at 100% 0%, rgb(167 139 250 / .45), transparent 55%), linear-gradient(135deg, #1d4ed8 0%, #4338ca 50%, #6d28d9 100%); }
+.text-radiant { background-image: linear-gradient(120deg, #2563eb, #7c3aed); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.sidebar-radiant { background: radial-gradient(120% 60% at 0% 0%, rgb(96 165 250 / .35), transparent 60%), linear-gradient(170deg, #1e40af 0%, #3730a3 48%, #5b21b6 100%); }
+.icon-tile { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 0.8rem; color: #4b42cc;
+  background: linear-gradient(135deg, #e0ecff, #ede4ff); box-shadow: inset 0 0 0 1px rgb(99 102 241 / .14); }
 input, select, textarea { font-size: 16px; } /* stops iOS zoom on focus */
 @media (min-width: 768px) { input, select, textarea { font-size: 14px; } }
 .num { font-variant-numeric: tabular-nums; }

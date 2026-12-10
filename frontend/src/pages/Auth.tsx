@@ -18,7 +18,7 @@ const POINTS = [
 function Shell({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
   return (
     <div className="grid min-h-dvh lg:grid-cols-[1.05fr_1fr]">
-      <div className="relative hidden overflow-hidden bg-gradient-to-br from-navy via-[#0f3d6e] to-brand-800 p-12 text-white lg:flex lg:flex-col">
+      <div className="relative hidden overflow-hidden hero-radiant p-12 text-white lg:flex lg:flex-col">
         <div className="pointer-events-none absolute -right-24 -top-24 size-96 rounded-full bg-mint/20 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-32 -left-16 size-96 rounded-full bg-sky-400/10 blur-3xl" />
         <div className="relative flex items-center gap-2.5"><img src="/icon.svg" className="size-10 rounded-xl bg-white p-1" alt="" /><Wordmark dark className="text-2xl" /></div>
@@ -31,9 +31,9 @@ function Shell({ title, sub, children }: { title: string; sub: string; children:
         </div>
         <p className="relative text-sm text-white/50">© ClearTally · Made for Bharat</p>
       </div>
-      <div className="flex items-center justify-center bg-[#f5f7fb] px-4 py-10">
+      <div className="flex items-center justify-center px-4 py-10">
         <div className="w-full max-w-md animate-rise">
-          <img src="/logo.png" alt="ClearTally: ERP, smart accounting" className="mx-auto mb-6 h-14 w-auto lg:hidden" />
+          <div className="mb-6 flex items-center justify-center gap-2.5 lg:hidden"><img src="/icon.svg" className="size-10" alt="" /><Wordmark className="text-2xl" /></div>
           <div className="rounded-3xl border border-slate-200/70 bg-white p-6 shadow-lift md:p-8">
             <h1 className="text-2xl font-bold text-slate-900">{title}</h1>
             <p className="mb-6 mt-1 text-sm text-slate-500">{sub}</p>

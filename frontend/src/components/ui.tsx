@@ -1,5 +1,6 @@
 import { forwardRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
+import { pageIcon } from '../lib/pageIcons'
 import { Loader2, Search } from 'lucide-react'
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
@@ -12,8 +13,8 @@ export function Button({ variant = 'primary', loading, size = 'md', className, c
       disabled={disabled || loading}
       className={cx(
         'inline-flex select-none items-center justify-center gap-2 rounded-xl font-semibold transition-all duration-150 active:scale-[.98] disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-100',
-        size === 'lg' ? 'h-12 px-6 text-[15px]' : 'h-10 px-4 text-sm',
-        variant === 'primary' && 'bg-gradient-to-b from-brand-600 to-brand-700 text-white shadow-[0_1px_0_rgb(255_255_255/.15)_inset,0_4px_12px_-2px_rgb(18_122_110/.45)] hover:from-brand-700 hover:to-brand-800',
+        size === 'lg' ? 'h-11 px-5 text-[14px]' : 'h-9 px-3.5 text-[13px]',
+        variant === 'primary' && 'bg-radiant text-white shadow-[0_1px_0_rgb(255_255_255/.18)_inset,0_6px_16px_-4px_rgb(99_102_241/.5)] hover:brightness-110',
         variant === 'secondary' && 'bg-white text-slate-700 ring-1 ring-slate-200 shadow-sm hover:bg-slate-50 hover:ring-slate-300',
         variant === 'ghost' && 'text-slate-600 hover:bg-slate-100',
         variant === 'danger' && 'bg-white text-red-600 ring-1 ring-red-200 hover:bg-red-50',
@@ -51,12 +52,18 @@ export function Card({ children, className }: { children: ReactNode; className?:
 }
 
 export function PageHeader({ title, subtitle, actions, back }: { title: string; subtitle?: string; actions?: ReactNode; back?: string }) {
+  const Icon = pageIcon(useLocation().pathname)
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        {back && <Link to={back} className="mb-1 inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-brand-700 no-print">← Back</Link>}
-        <h1 className="text-[22px] font-bold text-slate-900 md:text-[26px]">{title}</h1>
-        {subtitle && <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>}
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+      <div className="min-w-0">
+        {back && <Link to={back} className="mb-1.5 inline-flex items-center gap-1 text-[13px] font-medium text-slate-500 hover:text-brand-700 no-print">← Back</Link>}
+        <div className="flex items-center gap-3">
+          <span className="icon-tile size-10 no-print"><Icon className="size-5" /></span>
+          <div className="min-w-0">
+            <h1 className="text-[20px] font-bold leading-tight text-slate-900 md:text-[22px]">{title}</h1>
+            {subtitle && <p className="mt-0.5 text-[13px] text-slate-500">{subtitle}</p>}
+          </div>
+        </div>
       </div>
       {actions && <div className="flex flex-wrap gap-2 no-print">{actions}</div>}
     </div>
@@ -88,14 +95,14 @@ export function ErrorBox({ error }: { error: unknown }) {
   return <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{(error as Error).message}</div>
 }
 
-export function Stat({ label, value, tone, sub, to, icon, accent = 'bg-brand-50 text-brand-700' }: { label: string; value: string; tone?: string; sub?: string; to?: string; icon?: ReactNode; accent?: string }) {
+export function Stat({ label, value, tone, sub, to, icon, accent = 'icon-tile' }: { label: string; value: string; tone?: string; sub?: string; to?: string; icon?: ReactNode; accent?: string }) {
   const body = (
     <Card className="group h-full p-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lift md:p-5">
       <div className="flex items-start justify-between gap-2">
         <p className="text-[13px] font-medium text-slate-500">{label}</p>
         {icon && <span className={cx('rounded-xl p-2 [&>svg]:size-4', accent)}>{icon}</span>}
       </div>
-      <p className={cx('mt-2 font-display text-[22px] font-bold tracking-tight text-slate-900 num md:text-[26px]', tone)}>{value}</p>
+      <p className={cx('mt-2 font-display text-[20px] font-bold tracking-tight text-slate-900 num md:text-[23px]', tone)}>{value}</p>
       {sub && <p className="mt-0.5 text-xs text-slate-500">{sub}</p>}
     </Card>
   )

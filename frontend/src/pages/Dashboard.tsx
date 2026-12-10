@@ -27,19 +27,19 @@ export default function Dashboard() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-sm font-medium text-brand-700">{greet}, {user?.name.split(' ')[0]} 👋</p>
-          <h1 className="mt-0.5 text-[24px] font-bold text-slate-900 md:text-[28px]">{data.company.name}</h1>
+          <h1 className="mt-0.5 text-[21px] font-bold text-slate-900 md:text-[24px]">{data.company.name}</h1>
           <p className="text-sm text-slate-500">Here is how your business is doing this month.</p>
         </div>
       </div>
 
       {/* hero: money in hand */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-navy via-[#0f3d6e] to-brand-800 p-5 text-white shadow-lift md:p-7">
+      <div className="relative overflow-hidden rounded-3xl hero-radiant p-5 text-white shadow-lift md:p-7">
         <div className="pointer-events-none absolute -right-16 -top-20 size-64 rounded-full bg-mint/20 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-24 left-1/3 size-64 rounded-full bg-sky-400/10 blur-3xl" />
         <div className="relative grid gap-6 md:grid-cols-[1.2fr_1fr]">
           <div>
             <p className="flex items-center gap-2 text-sm text-white/70"><Wallet className="size-4" /> Money in cash & bank</p>
-            <p className="mt-1 font-display text-[34px] font-extrabold tracking-tight num md:text-[44px]">{rupees(cash)}</p>
+            <p className="mt-1 font-display text-[30px] font-extrabold tracking-tight num md:text-[36px]">{rupees(cash)}</p>
             <div className="mt-4 flex flex-wrap gap-2">
               {data.cash_bank.map((c: any) => (
                 <Link key={c.ledger_id} to={`/reports/ledger/${c.ledger_id}`} className="rounded-xl bg-white/10 px-3 py-2 text-sm ring-1 ring-white/15 backdrop-blur transition hover:bg-white/15">
@@ -70,7 +70,7 @@ export default function Dashboard() {
           { to: '/money/new?type=payment', label: 'Payment', icon: ArrowUpRight },
         ].map((a) => (
           <Link key={a.to} to={a.to} className="flex flex-col items-center gap-1.5 rounded-2xl border border-slate-200/70 bg-white py-3 text-xs font-semibold text-slate-700 shadow-card">
-            <span className="rounded-xl bg-brand-50 p-2 text-brand-700"><a.icon className="size-5" /></span> {a.label}
+            <span className="icon-tile size-9"><a.icon className="size-5" /></span> {a.label}
           </Link>
         ))}
       </div>

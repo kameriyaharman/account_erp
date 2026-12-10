@@ -35,7 +35,7 @@ export function ReportsHome() {
       <PageHeader title="Reports" subtitle="Tap any report. All reports open for this financial year; change dates inside." />
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {REPORTS.map((r) => (
-          <Link key={r.to} to={r.to}><Card className="flex h-full gap-3 p-4 hover:border-brand-300"><div className="rounded-xl bg-brand-50 p-2.5 text-brand-700"><r.icon className="size-5" /></div><div><p className="font-medium">{r.label}</p><p className="text-sm text-slate-500">{r.text}</p></div></Card></Link>
+          <Link key={r.to} to={r.to}><Card className="flex h-full gap-3 p-4 transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-lift"><span className="icon-tile size-10"><r.icon className="size-5" /></span><div><p className="font-medium">{r.label}</p><p className="text-sm text-slate-500">{r.text}</p></div></Card></Link>
         ))}
       </div>
     </div>
@@ -197,7 +197,7 @@ export function ProfitLoss() {
         <>
           <Card className={`no-print mb-4 p-5 ${np >= 0 ? 'bg-emerald-50' : 'bg-red-50'}`}>
             <p className="text-sm text-slate-600">{np >= 0 ? 'Net profit' : 'Net loss'} from {date(from)} to {date(to)}</p>
-            <p className={`text-3xl font-bold num ${np >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>₹{money(Math.abs(np))}</p>
+            <p className={`text-2xl font-bold num ${np >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>₹{money(Math.abs(np))}</p>
             <p className="text-sm text-slate-600">Gross {gp >= 0 ? 'profit' : 'loss'} ₹{money(Math.abs(gp))}</p>
           </Card>
           <ModeToggle {...m} />
