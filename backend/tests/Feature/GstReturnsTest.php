@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Ledger;
 use App\Support\Gstin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -87,8 +88,14 @@ class GstReturnsTest extends TestCase
         $this->assertEquals(10000, $rcm['total']['txval']);
         $this->assertEquals(250, $rcm['total']['cgst']);
 
+        // freight paid straight from cash (no bill): no GST rate, so it is flagged, not counted
+        $cash = Ledger::withoutGlobalScopes()->where('company_id', $this->companyId)->where('system_code', 'cash')->value('id');
+        $this->api('POST', 'vouchers', ['type' => 'payment', 'date' => $date, 'from_ledger_id' => $cash, 'to_ledger_id' => $freight, 'amount' => 3000])->assertCreated();
+
         $b = $this->api('GET', "reports/gstr3b?from={$from}&to={$to}")->assertOk()->json();
         $this->assertSame('books', $b['source']);
+        $this->assertCount(1, $b['rcm_outside']);
+        $this->assertEquals(3000, $b['rcm_outside'][0]['amount']);
         $this->assertEquals(100000, $b['s3_1']['a']['txval']);
         $this->assertEquals(9000, $b['s3_1']['a']['cgst']);
         $this->assertEquals(10000, $b['s3_1']['d']['txval']);

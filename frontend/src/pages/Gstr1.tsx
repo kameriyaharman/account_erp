@@ -12,6 +12,14 @@ export function monthRange(m: string) {
   return { from: `${m}-01`, to: `${m}-${String(last).padStart(2, '0')}` }
 }
 
+/** Month shared by all GST screens (GSTR-1, 3B, 2A, RCM), so a month picked on one stays on the others. Starts on the current month. */
+export function useGstMonth(): [string, (m: string) => void] {
+  const now = new Date()
+  const cur = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  const [m, setM] = useState(() => sessionStorage.getItem('gstMonth') || cur)
+  return [m, (v: string) => { sessionStorage.setItem('gstMonth', v); setM(v) }]
+}
+
 export function lastMonth() {
   const d = new Date()
   d.setDate(1)
@@ -25,7 +33,7 @@ const when = (iso: string) => {
 }
 
 export function Gstr1() {
-  const [month, setMonth] = useState(lastMonth())
+  const [month, setMonth] = useGstMonth()
   const { from, to } = monthRange(month)
   const qc = useQueryClient()
   const { data, error: loadError } = useQuery({ queryKey: ['gstr1', from, to], queryFn: () => api('/reports/gstr1', { query: { from, to } }) })

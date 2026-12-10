@@ -8,6 +8,7 @@ use App\Support\CurrentCompany;
 use App\Support\IndianStates;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use ZipArchive;
 
@@ -52,6 +53,21 @@ class GstReturnsService
         }
 
         return $out;
+    }
+
+    /**
+     * Amounts booked to RCM accounts through payment / journal / receipt entries. Those carry no GST rate,
+     * so no RCM tax can be worked out: the screens ask the user to enter them as a purchase bill instead.
+     */
+    public function rcmOutside(string $from, string $to): array
+    {
+        return DB::table('ledger_entries as e')
+            ->join('vouchers as v', 'v.id', '=', 'e.voucher_id')->join('ledgers as l', 'l.id', '=', 'e.ledger_id')
+            ->where('e.company_id', $this->current->require()->id)->where('l.rcm', true)->where('v.status', 'posted')
+            ->whereNotIn('v.type', ['purchase', 'debit_note'])->whereBetween('v.date', [$from, $to])
+            ->groupBy('l.id', 'l.name')->selectRaw('l.id as ledger_id, l.name, SUM(e.debit) - SUM(e.credit) as amount, COUNT(DISTINCT v.id) as entries')
+            ->get()->filter(fn ($r) => abs((float) $r->amount) >= 0.01)
+            ->map(fn ($r) => ['ledger_id' => $r->ledger_id, 'name' => $r->name, 'amount' => round((float) $r->amount, 2), 'entries' => (int) $r->entries])->values()->all();
     }
 
     public function gstr3b(string $from, string $to): array
@@ -125,7 +141,7 @@ class GstReturnsService
         return [
             'source' => 'books', 'from' => $from, 'to' => $to, 'gstin' => $company->gstin, 'no_credit' => $noCredit,
             's3_1' => $s31, 's3_2' => $s32, 'itc' => $itc, 'itc_available' => $available, 'itc_reversed' => $reversed, 'itc_net' => $net,
-            's5' => $s5, 'payment' => $payment,
+            's5' => $s5, 'payment' => $payment, 'rcm_outside' => $this->rcmOutside($from, $to),
         ];
     }
 
@@ -172,7 +188,7 @@ class GstReturnsService
             }
         }
 
-        return ['from' => $from, 'to' => $to, 'rows' => $rows, 'total' => $total];
+        return ['from' => $from, 'to' => $to, 'rows' => $rows, 'total' => $total, 'rcm_outside' => $this->rcmOutside($from, $to)];
     }
 
     // ---------------- GSTR-2A / 2B ----------------

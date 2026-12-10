@@ -5,7 +5,7 @@ import { AlertTriangle, BookOpen, CloudDownload, Download, Trash2, Upload } from
 import { api, del, upload } from '../lib/api'
 import { date, money, voucherPath } from '../lib/format'
 import { Badge, Button, Card, ErrorBox, Input, PageHeader, SearchInput, Spinner } from '../components/ui'
-import { lastMonth, monthRange } from './Gstr1'
+import { monthRange, useGstMonth } from './Gstr1'
 import { exportCsv } from './Reports'
 
 const HEADS = ['igst', 'cgst', 'sgst', 'cess'] as const
@@ -55,14 +55,28 @@ function TaxTable({ title, note, rows, total, cols = HEADS }: { title: string; n
   )
 }
 
+/** RCM accounts used in payment / journal entries: no GST rate there, so no RCM tax. Tell the user how to fix it. */
+function RcmOutside({ rows }: { rows?: { ledger_id: number; name: string; amount: number; entries: number }[] }) {
+  if (!rows?.length) return null
+  return (
+    <Card className="border-amber-200 bg-amber-50/70 p-3 text-sm text-amber-900">
+      <p className="flex items-center gap-2 font-semibold"><AlertTriangle className="size-4" /> Some RCM expenses are not in the RCM tax</p>
+      <ul className="mt-1 list-disc pl-5">{rows.map((r) => <li key={r.ledger_id}><Link to={`/reports/ledger/${r.ledger_id}`} className="underline">{r.name}</Link>: ₹{money(r.amount)} in {r.entries} payment / journal {r.entries === 1 ? 'entry' : 'entries'}</li>)}</ul>
+      <p className="mt-1 text-[12.5px]">A payment or journal has no GST rate, so the reverse charge tax cannot be worked out. Enter these as a <Link to="/purchases/new" className="font-semibold underline">Purchase bill</Link> (pick the account on the line, RCM gets ticked) and pay the supplier from Payment.</p>
+    </Card>
+  )
+}
+
 export function Gstr3b() {
-  const [month, setMonth] = useState(lastMonth())
+  const [month, setMonth] = useGstMonth()
   const { from, to } = monthRange(month)
   const { data, error } = useQuery({ queryKey: ['gstr3b', from, to], queryFn: () => api('/reports/gstr3b', { query: { from, to } }) })
   const twoA = useQuery({ queryKey: ['gstr2a', month], queryFn: () => api('/reports/gstr2a', { query: { period: month } }) })
   const s = data?.s3_1
   const pay = data?.payment
   const cash = pay ? HEADS.reduce((t, h) => t + pay[h].total_cash, 0) : 0
+  // total liability = tax on own sales (3.1 a+b) + reverse charge tax (3.1 d)
+  const due = (h: string) => pay[h].liability + pay[h].rcm_cash
   const csv = () => {
     if (!data) return
     const r = (no: string, l: string, x: Tax) => [no, l, x.txval ?? '', x.igst, x.cgst, x.sgst, x.cess]
@@ -71,7 +85,7 @@ export function Gstr3b() {
       ...data.s3_2.map((x: any) => ['3.2', `Unregistered: ${x.state}`, x.txval, x.igst, '', '', '']),
       r('4A(1)', 'Import of goods', data.itc.import_goods), r('4A(2)', 'Import of services', data.itc.import_services), r('4A(3)', 'Reverse charge (RCM)', data.itc.rcm), r('4A(5)', 'All other ITC', data.itc.other),
       r('4B', 'ITC reversed', data.itc_reversed), r('4C', 'Net ITC available', data.itc_net),
-      ['6.1', 'Tax payable', '', ...HEADS.map((h) => pay[h].liability)], ['6.1', 'Paid through ITC', '', ...HEADS.map((h) => pay[h].paid_by_itc)], ['6.1', 'Paid in cash (incl. RCM)', '', ...HEADS.map((h) => pay[h].total_cash)]])
+      ['6.1', 'Tax payable (incl. RCM)', '', ...HEADS.map((h) => due(h))], ['6.1', 'of which RCM', '', ...HEADS.map((h) => pay[h].rcm_cash)], ['6.1', 'Paid through ITC', '', ...HEADS.map((h) => pay[h].paid_by_itc)], ['6.1', 'Paid in cash (incl. RCM)', '', ...HEADS.map((h) => pay[h].total_cash)]])
   }
   return (
     <div>
@@ -87,10 +101,11 @@ export function Gstr3b() {
               : <span>Portal data (2A/2B) not uploaded for this month. <Link to="/gst/gstr2a" className="text-brand-700 underline">Upload it</Link> to check your input credit.</span>}
           </div>
           {data.no_credit && <Card className="border-amber-200 bg-amber-50/60 p-3 text-sm text-amber-900">Your business is not a regular GST dealer (composition or unregistered), so input credit is not claimed.</Card>}
+          <RcmOutside rows={data.rcm_outside} />
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Card className="p-3"><p className="text-xs uppercase text-slate-500">Tax on sales</p><p className="font-semibold num">₹{money(HEADS.reduce((t, h) => t + pay[h].liability, 0))}</p></Card>
+            <Card className="p-3"><p className="text-xs uppercase text-slate-500">Total tax liability</p><p className="font-semibold num">₹{money(HEADS.reduce((t, h) => t + due(h), 0))}</p><p className="text-[11px] text-slate-500">Sales ₹{money(HEADS.reduce((t, h) => t + pay[h].liability, 0))} + RCM ₹{money(HEADS.reduce((t, h) => t + pay[h].rcm_cash, 0))}</p></Card>
             <Card className="p-3"><p className="text-xs uppercase text-slate-500">Input credit (ITC)</p><p className="font-semibold num">₹{money(HEADS.reduce((t, h) => t + data.itc_net[h], 0))}</p></Card>
-            <Card className="p-3"><p className="text-xs uppercase text-slate-500">Reverse charge (cash)</p><p className="font-semibold num">₹{money(HEADS.reduce((t, h) => t + pay[h].rcm_cash, 0))}</p></Card>
+            <Card className="p-3"><p className="text-xs uppercase text-slate-500">RCM liability (cash)</p><p className="font-semibold num">₹{money(HEADS.reduce((t, h) => t + pay[h].rcm_cash, 0))}</p></Card>
             <Card className={`p-3 ${cash > 0 ? 'bg-amber-50' : 'bg-emerald-50'}`}><p className="text-xs uppercase text-slate-500">Net payable in cash</p><p className="font-semibold num">₹{money(cash)}</p></Card>
           </div>
           <TaxTable title="3.1 Outward supplies and inward supplies on reverse charge" rows={[
@@ -122,10 +137,10 @@ export function Gstr3b() {
           </Card>
           <Card className="overflow-x-auto">
             <div className="border-b border-slate-100 px-4 py-2.5"><p className="font-semibold text-slate-900">6.1 Payment of tax</p><p className="text-xs text-slate-500">Credit is used in the legal order (IGST first). Reverse charge tax is always paid in cash.</p></div>
-            <table className="w-full min-w-[640px] text-[13px]">
-              <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-700"><tr><th className="px-4 py-2 text-left">Tax</th><th className="px-2 text-right">Payable</th><th className="px-2 text-right">Paid by ITC</th><th className="px-2 text-right">Cash (own)</th><th className="px-2 text-right">Cash (RCM)</th><th className="px-2 text-right">Total cash</th><th className="px-4 text-right">Credit left</th></tr></thead>
+            <table className="w-full min-w-[860px] text-[13px]">
+              <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-700"><tr><th className="px-4 py-2 text-left">Tax</th><th className="px-2 text-right">Payable (sales)</th><th className="px-2 text-right">Payable (RCM)</th><th className="px-2 text-right">Total payable</th><th className="px-2 text-right">Paid by ITC</th><th className="px-2 text-right">Cash (sales)</th><th className="px-2 text-right">Cash (RCM)</th><th className="px-2 text-right">Total cash</th><th className="px-4 text-right">Credit left</th></tr></thead>
               <tbody>
-                {HEADS.map((h) => <tr key={h} className="border-t border-slate-100"><td className="px-4 py-2 font-medium uppercase">{h}</td><td className="px-2 text-right num">{money(pay[h].liability)}</td><td className="px-2 text-right num">{money(pay[h].paid_by_itc)}</td><td className="px-2 text-right num">{money(pay[h].cash)}</td><td className="px-2 text-right num">{money(pay[h].rcm_cash)}</td><td className="px-2 text-right num font-semibold">{money(pay[h].total_cash)}</td><td className="px-4 text-right num">{money(pay[h].credit_left)}</td></tr>)}
+                {HEADS.map((h) => <tr key={h} className="border-t border-slate-100"><td className="px-4 py-2 font-medium uppercase">{h}</td><td className="px-2 text-right num">{money(pay[h].liability)}</td><td className="px-2 text-right num">{money(pay[h].rcm_cash)}</td><td className="px-2 text-right num font-semibold">{money(due(h))}</td><td className="px-2 text-right num">{money(pay[h].paid_by_itc)}</td><td className="px-2 text-right num">{money(pay[h].cash)}</td><td className="px-2 text-right num">{money(pay[h].rcm_cash)}</td><td className="px-2 text-right num font-semibold">{money(pay[h].total_cash)}</td><td className="px-4 text-right num">{money(pay[h].credit_left)}</td></tr>)}
               </tbody>
             </table>
           </Card>
@@ -145,7 +160,7 @@ const STATUS: Record<string, { label: string; tone: 'green' | 'amber' | 'red' | 
 }
 
 export function Gstr2a() {
-  const [month, setMonth] = useState(lastMonth())
+  const [month, setMonth] = useGstMonth()
   const qc = useQueryClient()
   const { data, error: loadError } = useQuery({ queryKey: ['gstr2a', month], queryFn: () => api('/reports/gstr2a', { query: { period: month } }) })
   const [error, setError] = useState<unknown>(null)
@@ -258,7 +273,7 @@ export function Gstr2a() {
 }
 
 export function RcmSummary() {
-  const [month, setMonth] = useState(lastMonth())
+  const [month, setMonth] = useGstMonth()
   const { from, to } = monthRange(month)
   const { data, error } = useQuery({ queryKey: ['rcm', from, to], queryFn: () => api('/reports/rcm', { query: { from, to } }) })
   const rows = (data?.rows ?? []) as any[]
@@ -271,7 +286,8 @@ export function RcmSummary() {
       <ErrorBox error={error} />
       {!data ? <Spinner /> : (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600"><SourceTag>Calculated from your books</SourceTag><span>Only lines marked "RCM applies" are counted.</span></div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600"><SourceTag>Calculated from your books</SourceTag><span>Only purchase bill lines marked "RCM applies" are counted.</span></div>
+          <RcmOutside rows={data.rcm_outside} />
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <Card className="p-3"><p className="text-xs uppercase text-slate-500">Lines</p><p className="font-semibold num">{rows.length}</p></Card>
             <Card className="p-3"><p className="text-xs uppercase text-slate-500">Taxable value</p><p className="font-semibold num">₹{money(data.total.txval)}</p></Card>
