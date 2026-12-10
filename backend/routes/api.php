@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\AdminController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BankController;
 use App\Http\Controllers\Api\CompanyController;
@@ -33,6 +34,8 @@ Route::prefix('v1')->group(function () {
         Route::post('auth/logout', [AuthController::class, 'logout']);
         Route::get('companies', [CompanyController::class, 'index']);
         Route::post('companies', [CompanyController::class, 'store']);
+        Route::get('admin/overview', [AdminController::class, 'overview']);
+        Route::put('admin/tenants/{tenant}', [AdminController::class, 'updateTenant']);
 
         // everything below works inside the company given in the X-Company-Id header
         Route::middleware('company')->group(function () {

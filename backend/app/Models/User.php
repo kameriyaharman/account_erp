@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Database\Factories\UserFactory;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -19,13 +20,20 @@ class User extends Authenticatable
 
     protected $hidden = ['password', 'remember_token'];
 
+    protected $appends = ['is_super_admin'];
+
     protected function casts(): array
     {
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
-            'is_super_admin' => 'boolean',
         ];
+    }
+
+    /** Master admin: flag in the table, or email listed in SUPER_ADMIN_EMAILS. */
+    protected function isSuperAdmin(): Attribute
+    {
+        return Attribute::get(fn ($v) => (bool) $v || in_array(strtolower((string) $this->email), config('app.super_admins', []), true));
     }
 
     public function tenant(): BelongsTo

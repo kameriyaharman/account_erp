@@ -13,6 +13,8 @@ import { PartyForm, PartyList } from './pages/Parties'
 import { ItemForm, ItemList } from './pages/Items'
 import Accounts from './pages/Accounts'
 import { Gstr1 } from './pages/Gstr1'
+import { Landing } from './pages/Landing'
+import { Admin } from './pages/Admin'
 import { BalanceSheet, CashBankBook, DayBook, Gst, LedgerReport, Outstanding, ProfitLoss, Register, ReportsHome, StockReport, StockItemReport, TrialBalance, GroupSummary, Depreciation } from './pages/Reports'
 import { NewCompany, Settings } from './pages/Settings'
 import Bank from './pages/Bank'
@@ -41,6 +43,7 @@ export default function App() {
   if (!user) {
     return (
       <Routes>
+        <Route path="/" element={<Landing />} />
         <Route path="/signup" element={<Signup />} />
         <Route path="*" element={<Login />} />
       </Routes>
@@ -96,6 +99,7 @@ export default function App() {
         <Route path="tally" element={<DataTools />} />
         <Route path="settings" element={<Settings />} />
         <Route path="settings/new-company" element={<NewCompany />} />
+        <Route path="admin" element={<Admin />} />
         <Route path="*" element={<Navigate to="/" />} />
       </Route>
     </Routes>

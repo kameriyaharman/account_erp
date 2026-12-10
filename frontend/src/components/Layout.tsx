@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { ErrorBoundary } from './ErrorBoundary'
-import { ArrowLeftRight, BarChart3, BookOpen, Building2, Landmark, ChevronDown, FileText, Home, LogOut, Menu, Package, PanelLeftClose, PanelLeftOpen, Plus, Receipt, Search, Settings, ShoppingCart, Users, Wallet, X, ClipboardList, Keyboard } from 'lucide-react'
+import { ArrowLeftRight, BarChart3, BookOpen, Building2, Landmark, ChevronDown, FileText, Home, LogOut, Menu, Package, PanelLeftClose, PanelLeftOpen, Plus, Receipt, Search, Settings, ShoppingCart, Users, Wallet, X, ClipboardList, Keyboard, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { Wordmark } from './Logo'
 import { cx, Modal } from './ui'
@@ -115,7 +115,7 @@ export default function Layout() {
         </details>
       )}
       <div className={cx('flex-1 overflow-y-auto pb-3', small ? 'px-2' : 'px-3')}>
-        {SECTIONS.map((sec) => (
+        {(user?.is_super_admin ? [...SECTIONS, { title: 'Owner', items: [{ to: '/admin', label: 'Master admin', icon: ShieldCheck, end: false }] }] : SECTIONS).map((sec) => (
           <div key={sec.title} className="mb-2">
             {small ? <div className="mx-3 my-2 h-px bg-white/10" /> : <p className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[.14em] text-white/45">{sec.title}</p>}
             {sec.items.map(({ to, label, icon: Icon, end }) => (

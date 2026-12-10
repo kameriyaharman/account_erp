@@ -21,7 +21,7 @@ function Shell({ title, sub, children }: { title: string; sub: string; children:
       <div className="relative hidden overflow-hidden hero-radiant p-12 text-white lg:flex lg:flex-col">
         <div className="pointer-events-none absolute -right-24 -top-24 size-96 rounded-full bg-mint/20 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-32 -left-16 size-96 rounded-full bg-sky-400/10 blur-3xl" />
-        <div className="relative flex items-center gap-2.5"><img src="/icon.svg" className="size-10 rounded-xl bg-white p-1" alt="" /><Wordmark dark className="text-2xl" /></div>
+        <Link to="/" className="relative flex items-center gap-2.5"><img src="/icon.svg" className="size-10 rounded-xl bg-white p-1" alt="" /><Wordmark dark className="text-2xl" /></Link>
         <div className="relative my-auto max-w-md">
           <h2 className="text-[40px] font-extrabold leading-[1.1]">Accounting so simple, <span className="text-radiant-light">anyone</span> can do it.</h2>
           <p className="mt-4 text-lg text-white/70">Billing, GST, stock and bank, all in one place for Indian businesses.</p>
@@ -33,7 +33,7 @@ function Shell({ title, sub, children }: { title: string; sub: string; children:
       </div>
       <div className="flex items-center justify-center px-4 py-10">
         <div className="w-full max-w-md animate-rise">
-          <div className="mb-6 flex items-center justify-center gap-2.5 lg:hidden"><img src="/icon.svg" className="size-10" alt="" /><Wordmark className="text-2xl" /></div>
+          <Link to="/" className="mb-6 flex items-center justify-center gap-2.5 lg:hidden"><img src="/icon.svg" className="size-10" alt="" /><Wordmark className="text-2xl" /></Link>
           <div className="rounded-3xl border border-slate-200/70 bg-white p-6 shadow-lift md:p-8">
             <h1 className="text-2xl font-bold text-slate-900">{title}</h1>
             <p className="mb-6 mt-1 text-sm text-slate-500">{sub}</p>

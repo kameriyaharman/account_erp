@@ -147,3 +147,8 @@ Create a free Brevo account, verify a sender email, make an API key, then set th
 - `MAIL_FROM_NAME`: optional, e.g. ClearTally
 
 Without them, the GSTR-1 page offers download + "Open my email app" instead.
+
+## Master admin
+
+Set `SUPER_ADMIN_EMAILS` (comma separated logins) on the app service, or run `php artisan admin:grant you@example.com`.
+Those logins see "Master admin" in the sidebar (/admin): every account, its companies, users and usage.

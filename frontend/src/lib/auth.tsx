@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { api, post, session } from './api'
 
 export type Company = { id: number; name: string; gstin: string | null; state_code: string; state_name?: string; address?: string; city?: string; pincode?: string; phone?: string; email?: string; pan?: string; books_begin: string; gst_type: string; settings?: Record<string, any> | null }
-export type User = { id: number; name: string; email: string }
+export type User = { id: number; name: string; email: string; is_super_admin?: boolean }
 
 type AuthState = {
   user: User | null
