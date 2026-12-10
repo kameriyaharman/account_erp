@@ -276,7 +276,7 @@ export function RcmSummary() {
             <Card className="p-3"><p className="text-xs uppercase text-slate-500">Lines</p><p className="font-semibold num">{rows.length}</p></Card>
             <Card className="p-3"><p className="text-xs uppercase text-slate-500">Taxable value</p><p className="font-semibold num">₹{money(data.total.txval)}</p></Card>
             <Card className="bg-amber-50 p-3"><p className="text-xs uppercase text-slate-500">RCM tax to pay</p><p className="font-semibold num">₹{money(data.total.igst + data.total.cgst + data.total.sgst + data.total.cess)}</p></Card>
-            <Card className="p-3"><p className="text-xs uppercase text-slate-500">Credit you can claim</p><p className="font-semibold num">₹{money(data.total.igst + data.total.cgst + data.total.sgst + data.total.cess)}</p></Card>
+            <Card className="p-3"><p className="text-xs uppercase text-slate-500">Input credit (if eligible)</p><p className="font-semibold num">₹{money(data.total.igst + data.total.cgst + data.total.sgst + data.total.cess)}</p></Card>
           </div>
           <Card className="overflow-x-auto">
             <table className="w-full min-w-[820px] text-[13px]">
