@@ -85,7 +85,7 @@ function usePeriod(single = false) {
   return { from, to, bar }
 }
 
-function exportCsv(name: string, rows: (string | number)[][]) {
+export function exportCsv(name: string, rows: (string | number)[][]) {
   const csv = rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n')
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
@@ -509,6 +509,36 @@ export function StockReport() {
 }
 
 /** Stock ledger of one item: every bill and stock journal that moved it, with running quantity (Tally: Stock Item Vouchers). */
+/** Batch / lot wise stock left, for items that track batches (point 81). */
+function BatchBalances({ id }: { id: string }) {
+  const { data } = useQuery({ queryKey: ['batches', id], queryFn: () => api(`/reports/batches/${id}`) })
+  if (!data || !(data.item.batch_fields ?? []).length) return null
+  const f = data.item.batch_fields as string[]
+  const u = data.item.unit ? ' ' + data.item.unit : ''
+  return (
+    <Card className="no-print mb-4 overflow-x-auto">
+      <div className="border-b border-slate-100 px-4 py-2.5"><p className="font-semibold text-slate-900">Batch-wise stock (as of today)</p></div>
+      <table className="w-full min-w-[560px] text-[13px]">
+        <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-700"><tr>
+          {f.includes('batch') && <th className="px-4 py-2 text-left">Batch no.</th>}{f.includes('lot') && <th className="px-4 py-2 text-left">Lot no.</th>}
+          {f.includes('mfg') && <th className="px-2 text-left">Mfg date</th>}{f.includes('expiry') && <th className="px-2 text-left">Expiry</th>}
+          <th className="px-2 text-right">In</th><th className="px-2 text-right">Out</th><th className="px-4 text-right">Balance</th></tr></thead>
+        <tbody>
+          {data.rows.map((r: any, i: number) => (
+            <tr key={i} className="border-t border-slate-100">
+              {f.includes('batch') && <td className="px-4 py-2">{r.batch_no ?? <span className="text-slate-400">No batch</span>}</td>}{f.includes('lot') && <td className="px-4 py-2">{r.lot_no ?? '—'}</td>}
+              {f.includes('mfg') && <td className="px-2">{date(r.mfg_date)}</td>}{f.includes('expiry') && <td className={`px-2 ${r.expired ? 'font-medium text-red-600' : ''}`}>{date(r.exp_date)}{r.expired && ' (expired)'}</td>}
+              <td className="px-2 text-right num">{Number(r.qty_in)}{u}</td><td className="px-2 text-right num">{Number(r.qty_out)}{u}</td><td className="px-4 text-right num font-semibold">{Number(Number(r.balance).toFixed(3))}{u}</td>
+            </tr>
+          ))}
+          {data.rows.length === 0 && <tr><td colSpan={7} className="px-4 py-4 text-center text-slate-500">No stock yet</td></tr>}
+        </tbody>
+        <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 font-semibold"><td className="px-4 py-2" colSpan={f.length + 2}>Total</td><td className="px-4 text-right num">{Number(Number(data.balance).toFixed(3))}{u}</td></tr></tfoot>
+      </table>
+    </Card>
+  )
+}
+
 export function StockItemReport() {
   const { id } = useParams()
   const { from, to, bar } = usePeriod()
@@ -528,6 +558,7 @@ export function StockItemReport() {
             <Card className="p-3"><p className="text-xs text-slate-500">Out</p><p className="font-semibold num">{qty(data.total_out)}</p></Card>
             <Card className="p-3"><p className="text-xs text-slate-500">Closing</p><p className="font-semibold num">{qty(data.closing_qty)} <span className="text-xs font-normal text-slate-500">· {money(data.closing_value)}</span></p></Card>
           </div>
+          <BatchBalances id={id!} />
           <Card className="print-area print-black overflow-x-auto">
             <div className="border-b border-slate-100 px-4 pb-4 pt-5 text-center">
               <p className="font-display text-lg font-extrabold uppercase text-slate-900">{company?.name}</p>
@@ -648,7 +679,7 @@ export function Gst() {
   )
   return (
     <div>
-      <PageHeader title="GST summary" subtitle="Working for GSTR-1 and GSTR-3B. Review before filing." actions={<><Link to="/gst/gstr1"><Button><FileJson className="size-4" /> GSTR-1 file</Button></Link><Actions /></>} />
+      <PageHeader title="GST summary" subtitle="Working for GSTR-1 and GSTR-3B. Review before filing." actions={<><Link to="/gst/gstr1"><Button><FileJson className="size-4" /> GSTR-1 file</Button></Link><Link to="/gst/gstr3b"><Button variant="secondary">GSTR-3B</Button></Link><Link to="/gst/gstr2a"><Button variant="secondary">GSTR-2A / 2B</Button></Link><Link to="/gst/rcm"><Button variant="secondary">RCM</Button></Link><Actions /></>} />
       {bar}
       {!data ? <Spinner /> : (
         <div className="space-y-4">
@@ -658,6 +689,13 @@ export function Gst() {
           </div>
           <div><p className="mb-2 font-semibold">Outward supplies (sales minus returns)</p>{side('GST rate', data.outward)}</div>
           <div><p className="mb-2 font-semibold">Inward supplies / ITC (purchases minus returns)</p>{side('GST rate', data.inward)}</div>
+          {data.rcm && (data.rcm.taxable !== 0 || data.rcm.igst + data.rcm.cgst + data.rcm.sgst !== 0) && (
+            <div>
+              <p className="mb-2 font-semibold">Reverse charge (RCM): tax you pay for the supplier <Link to="/gst/rcm" className="ml-1 text-sm font-normal text-brand-700">See details</Link></p>
+              {side('Purchases on RCM', [{ tax_category: 'RCM lines', ...data.rcm }])}
+              <p className="mt-1 text-xs text-slate-500">This tax is added to "to pay" above and is also part of your input credit.</p>
+            </div>
+          )}
           <div>
             <p className="mb-2 font-semibold">HSN summary (sales)</p>
             <Table head={<tr><th className="px-4 py-2">HSN / SAC</th><th>Unit</th><th className="text-right">Qty</th><th className="text-right">Rate</th><th className="text-right">Taxable ₹</th><th className="px-4 text-right">Tax ₹</th></tr>}>

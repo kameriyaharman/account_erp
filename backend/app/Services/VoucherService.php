@@ -209,6 +209,10 @@ class VoucherService
                     'cess' => $line['cess'],
                     'total' => $line['total'],
                     'sort' => $i,
+                    'rcm' => ! empty($line['rcm']),
+                    'note' => $line['note'] ?? null,
+                    'batch_no' => $line['batch_no'] ?? null, 'lot_no' => $line['lot_no'] ?? null,
+                    'mfg_date' => $line['mfg_date'] ?? null, 'exp_date' => $line['exp_date'] ?? null,
                 ]);
             }
             if ($voucher->isDocument()) {
@@ -244,12 +248,28 @@ class VoucherService
         $isSalesSide = in_array($type, self::SALES_SIDE, true);
         $defaultLedger = Ledger::where('system_code', $isSalesSide ? 'sales' : 'purchase')->value('id');
 
+        // RCM: set per line (purchase side); a ledger marked "RCM applies" turns it on by default, the bill-level switch for all lines
+        $rcmLedgers = $isSalesSide ? [] : Ledger::whereIn('id', array_filter(array_column($data['items'], 'ledger_id')))->where('rcm', true)->pluck('id')->all();
         $lines = [];
-        foreach ($data['items'] as $row) {
+        foreach ($data['items'] as $n => $row) {
             $item = isset($row['item_id']) ? Item::find($row['item_id']) : null;
+            $ledgerId = $row['ledger_id'] ?? $defaultLedger;
+            $fields = $item?->batch_fields ?? [];
+            $batch = [
+                'batch_no' => in_array('batch', $fields, true) ? (trim((string) ($row['batch_no'] ?? '')) ?: null) : null,
+                'lot_no' => in_array('lot', $fields, true) ? (trim((string) ($row['lot_no'] ?? '')) ?: null) : null,
+                'mfg_date' => in_array('mfg', $fields, true) ? ($row['mfg_date'] ?? null) ?: null : null,
+                'exp_date' => in_array('expiry', $fields, true) ? ($row['exp_date'] ?? null) ?: null : null,
+            ];
+            if ($batch['mfg_date'] && $batch['exp_date'] && $batch['mfg_date'] > $batch['exp_date']) {
+                throw ValidationException::withMessages(["items.{$n}.exp_date" => 'Expiry date cannot be before the manufacturing date ('.($item?->name ?? 'item').').']);
+            }
             $lines[] = [
+                ...$batch,
+                'note' => trim((string) ($row['note'] ?? '')) ?: null,
+                'rcm' => ! $isSalesSide && (! empty($data['reverse_charge']) || (array_key_exists('rcm', $row) && $row['rcm'] !== null ? (bool) $row['rcm'] : in_array($ledgerId, $rcmLedgers))),
                 'item_id' => $item?->id,
-                'ledger_id' => $row['ledger_id'] ?? $defaultLedger,
+                'ledger_id' => $ledgerId,
                 'description' => $row['description'] ?? $item?->name ?? 'Item',
                 'hsn_sac' => $row['hsn_sac'] ?? $item?->hsn_sac,
                 'unit' => $row['unit'] ?? $item?->unit?->name,
@@ -280,6 +300,7 @@ class VoucherService
                 'hsn_sac' => $c['hsn_sac'] ?? null, 'unit' => null, 'qty' => 1, 'rate' => $amount, 'discount_percent' => 0,
                 'gst_rate' => $hasGst ? (float) $c['gst_rate'] : 0, 'cess_rate' => 0,
                 'tax_category' => $hasGst ? 'taxable' : 'non_gst', 'price_includes_tax' => false, 'track_stock' => false,
+                'rcm' => ! $isSalesSide && ! empty($data['reverse_charge']), 'note' => null,
             ];
         }
 
@@ -287,9 +308,12 @@ class VoucherService
         // and a composition or unregistered supplier does not charge GST either
         $noGst = $isSalesSide
             ? in_array($company->gst_type, ['composition', 'unregistered'], true)
-            : in_array($party->gst_type, ['composition', 'unregistered', 'consumer'], true) && empty($data['reverse_charge']);
+            : in_array($party->gst_type, ['composition', 'unregistered', 'consumer'], true);
         if ($noGst) {
             foreach ($lines as &$l) {
+                if (! empty($l['rcm'])) {
+                    continue; // under reverse charge we pay the GST ourselves, even to an unregistered supplier
+                }
                 $l['gst_rate'] = 0;
                 $l['cess_rate'] = 0;
                 if ($l['tax_category'] === 'taxable') {
@@ -333,7 +357,7 @@ class VoucherService
             'party_gstin' => $data['party_gstin'] ?? $party->gstin,
             'place_of_supply' => $placeOfSupply,
             'is_inter_state' => $interState,
-            'reverse_charge' => (bool) ($data['reverse_charge'] ?? false),
+            'reverse_charge' => $isSalesSide ? (bool) ($data['reverse_charge'] ?? false) : collect($calc['lines'])->contains(fn ($l) => ! empty($l['rcm']) && $l['taxable_value'] > 0),
             'reference_no' => $data['reference_no'] ?? null,
             'reference_date' => $data['reference_date'] ?? null,
             'due_date' => $data['due_date'] ?? ($party->credit_days ? Carbon::parse($data['date'])->addDays($party->credit_days)->toDateString() : null),
@@ -368,7 +392,11 @@ class VoucherService
         $salesSide = in_array($type, ['sales', 'credit_note'], true);
         $flip = in_array($type, ['credit_note', 'debit_note'], true);
         $side = $salesSide ? 'output' : 'input';
-        $rcm = ! $salesSide && $header['reverse_charge'];
+        // reverse charge, line by line: we owe that tax to government, not to the supplier
+        $rcmTax = [];
+        foreach (['cgst', 'sgst', 'igst', 'cess'] as $head) {
+            $rcmTax[$head] = $salesSide ? 0 : round(array_sum(array_map(fn ($l) => ! empty($l['rcm']) ? (float) $l[$head] : 0, $lines)), 2);
+        }
 
         // "income" side is credited for sales, debited for purchase
         $incomeSide = $salesSide ? 'credit' : 'debit';
@@ -386,16 +414,18 @@ class VoucherService
         $taxTotal = 0;
         $noCredit = ! $salesSide && in_array($this->current->require()->gst_type, ['composition', 'unregistered'], true);
         foreach (['cgst', 'sgst', 'igst', 'cess'] as $head) {
-            if ($header[$head] > 0 && $noCredit && ! $rcm) {
+            $normal = round($header[$head] - $rcmTax[$head], 2);
+            if ($normal > 0 && $noCredit) {
                 // no input tax credit: the tax is added to the purchase cost
-                $entries[] = [$lines[0]['ledger_id'], $incomeSide, $header[$head]];
-            } elseif ($header[$head] > 0) {
-                $entries[] = [$this->systemLedger("{$side}_{$head}"), $incomeSide, $header[$head]];
-                $taxTotal += $header[$head];
-                if ($rcm) {
-                    // reverse charge: we owe the tax to government, not to the supplier
-                    $entries[] = [$this->systemLedger("output_{$head}"), 'credit', $header[$head]];
-                }
+                $entries[] = [$lines[0]['ledger_id'], $incomeSide, $normal];
+            } elseif ($normal > 0) {
+                $entries[] = [$this->systemLedger("{$side}_{$head}"), $incomeSide, $normal];
+            }
+            if ($rcmTax[$head] > 0) {
+                // reverse charge: tax paid by us; credit allowed unless we cannot take credit
+                $entries[] = $noCredit ? [$lines[0]['ledger_id'], $incomeSide, $rcmTax[$head]] : [$this->systemLedger("{$side}_{$head}"), $incomeSide, $rcmTax[$head]];
+                $entries[] = [$this->systemLedger("output_{$head}"), 'credit', $rcmTax[$head]];
+                $taxTotal += $rcmTax[$head];
             }
         }
 
@@ -404,7 +434,7 @@ class VoucherService
             $entries[] = [$this->systemLedger('round_off'), $roundSide, abs($header['round_off'])];
         }
 
-        $partyAmount = $rcm ? $header['total'] - $taxTotal : $header['total'];
+        $partyAmount = $header['total'] - $taxTotal;
         // TDS on a bill: on purchase we deduct it from what we owe; on sales the customer deducts it
         $tds = round((float) ($header['meta']['tds']['amount'] ?? 0), 2);
         if ($tds > 0 && in_array($type, ['sales', 'purchase'], true)) {
@@ -516,6 +546,8 @@ class VoucherService
                 'qty_out' => $inward ? 0 : $qty,
                 'rate' => $qty > 0 ? round($line['taxable_value'] / $qty, 2) : 0,
                 'value' => $line['taxable_value'],
+                'batch_no' => $line['batch_no'] ?? null, 'lot_no' => $line['lot_no'] ?? null,
+                'mfg_date' => $line['mfg_date'] ?? null, 'exp_date' => $line['exp_date'] ?? null,
             ]);
         }
     }
@@ -562,17 +594,27 @@ class VoucherService
 
         foreach ($rows as $i => $r) {
             $item = $items[$r['item_id']];
+            $f = $item->batch_fields ?? [];
+            $b = [
+                'batch_no' => in_array('batch', $f, true) ? (trim((string) ($r['batch_no'] ?? '')) ?: null) : null,
+                'lot_no' => in_array('lot', $f, true) ? (trim((string) ($r['lot_no'] ?? '')) ?: null) : null,
+                'mfg_date' => in_array('mfg', $f, true) ? (($r['mfg_date'] ?? null) ?: null) : null,
+                'exp_date' => in_array('expiry', $f, true) ? (($r['exp_date'] ?? null) ?: null) : null,
+            ];
+            if ($b['mfg_date'] && $b['exp_date'] && $b['mfg_date'] > $b['exp_date']) {
+                throw ValidationException::withMessages(['stock_lines' => "Expiry date cannot be before the manufacturing date ({$item->name})."]);
+            }
             $voucher->items()->create([
                 'line_kind' => $r['direction'], 'item_id' => $item->id, 'description' => $item->name, 'hsn_sac' => $item->hsn_sac,
                 'qty' => $r['qty'], 'unit' => $item->unit?->name, 'unit_factor' => 1, 'rate' => $r['rate'],
                 'discount_percent' => 0, 'discount_amount' => 0, 'taxable_value' => $r['value'], 'tax_category' => 'non_gst',
-                'gst_rate' => 0, 'cgst' => 0, 'sgst' => 0, 'igst' => 0, 'cess' => 0, 'total' => $r['value'], 'sort' => $i,
+                'gst_rate' => 0, 'cgst' => 0, 'sgst' => 0, 'igst' => 0, 'cess' => 0, 'total' => $r['value'], 'sort' => $i, ...$b,
             ]);
             if ($item->type === 'goods' && $item->track_stock) {
                 StockMovement::create([
                     'voucher_id' => $voucher->id, 'item_id' => $item->id, 'date' => $voucher->date,
                     'qty_in' => $r['direction'] === 'in' ? $r['qty'] : 0, 'qty_out' => $r['direction'] === 'out' ? $r['qty'] : 0,
-                    'rate' => $r['rate'], 'value' => $r['value'],
+                    'rate' => $r['rate'], 'value' => $r['value'], ...$b,
                 ]);
             }
         }
@@ -686,6 +728,7 @@ class VoucherService
 
     private function snapshot(Voucher $voucher): array
     {
-        return $voucher->only(['number', 'date', 'party_ledger_id', 'taxable_amount', 'cgst', 'sgst', 'igst', 'total', 'status']);
+        return [...$voucher->only(['number', 'date', 'party_ledger_id', 'taxable_amount', 'cgst', 'sgst', 'igst', 'total', 'status', 'reverse_charge']),
+            'rcm_lines' => $voucher->items()->where('rcm', true)->get(['description', 'taxable_value', 'cgst', 'sgst', 'igst'])->toArray()];
     }
 }

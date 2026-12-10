@@ -327,12 +327,48 @@ class ReportService
 
         $outward = $side('sales', 'credit_note');
         $inward = $side('purchase', 'debit_note');
+        // reverse charge: tax we pay ourselves on those purchases (it is also in the input credit above)
+        $rcm = DB::table('voucher_items as i')->join('vouchers as v', 'v.id', '=', 'i.voucher_id')
+            ->where('v.company_id', $this->companyId())->where('v.status', 'posted')->where('i.rcm', true)
+            ->whereIn('v.type', ['purchase', 'debit_note'])->whereBetween('v.date', [$from, $to])
+            ->selectRaw("SUM(CASE WHEN v.type = 'debit_note' THEN -i.taxable_value ELSE i.taxable_value END) as taxable, SUM(CASE WHEN v.type = 'debit_note' THEN -i.cgst ELSE i.cgst END) as cgst, SUM(CASE WHEN v.type = 'debit_note' THEN -i.sgst ELSE i.sgst END) as sgst, SUM(CASE WHEN v.type = 'debit_note' THEN -i.igst ELSE i.igst END) as igst, SUM(CASE WHEN v.type = 'debit_note' THEN -i.cess ELSE i.cess END) as cess")
+            ->first();
+        $rcmRow = ['taxable' => round((float) ($rcm->taxable ?? 0), 2)];
         $net = [];
         foreach (['cgst', 'sgst', 'igst', 'cess'] as $h) {
-            $net[$h] = round($outward->sum($h) - $inward->sum($h), 2);
+            $rcmRow[$h] = round((float) ($rcm->{$h} ?? 0), 2);
+            $net[$h] = round($outward->sum($h) + $rcmRow[$h] - $inward->sum($h), 2);
         }
 
-        return ['from' => $from, 'to' => $to, 'outward' => $outward, 'inward' => $inward, 'net_payable' => $net];
+        return ['from' => $from, 'to' => $to, 'outward' => $outward, 'inward' => $inward, 'rcm' => $rcmRow, 'net_payable' => $net];
+    }
+
+    /** Batch / lot-wise stock of one item: in, out and balance, with mfg and expiry dates. */
+    public function batches(Item $item): array
+    {
+        $rows = DB::table('stock_movements')->where('company_id', $this->companyId())->where('item_id', $item->id)
+            ->groupBy('batch_no', 'lot_no')
+            ->selectRaw('batch_no, lot_no, MAX(mfg_date) as mfg_date, MAX(exp_date) as exp_date, SUM(qty_in) as qty_in, SUM(qty_out) as qty_out, MIN(date) as first_date')
+            ->get()->map(fn ($r) => [
+                'batch_no' => $r->batch_no, 'lot_no' => $r->lot_no, 'mfg_date' => $r->mfg_date ? substr($r->mfg_date, 0, 10) : null, 'exp_date' => $r->exp_date ? substr($r->exp_date, 0, 10) : null,
+                'qty_in' => round((float) $r->qty_in, 3), 'qty_out' => round((float) $r->qty_out, 3), 'balance' => round((float) $r->qty_in - (float) $r->qty_out, 3),
+                'expired' => $r->exp_date && substr($r->exp_date, 0, 10) < now()->toDateString(),
+            ]);
+        $opening = (float) $item->opening_qty;
+        if ($opening != 0.0) {
+            $none = $rows->search(fn ($r) => ! $r['batch_no'] && ! $r['lot_no']);
+            if ($none === false) {
+                $rows->push(['batch_no' => null, 'lot_no' => null, 'mfg_date' => null, 'exp_date' => null, 'qty_in' => $opening, 'qty_out' => 0.0, 'balance' => $opening, 'expired' => false]);
+            } else {
+                $r = $rows[$none];
+                $r['qty_in'] += $opening;
+                $r['balance'] += $opening;
+                $rows[$none] = $r;
+            }
+        }
+
+        return ['item' => ['id' => $item->id, 'name' => $item->name, 'unit' => $item->unit?->name, 'batch_fields' => $item->batch_fields ?? []],
+            'rows' => $rows->sortBy([['exp_date', 'asc'], ['batch_no', 'asc']])->values(), 'balance' => round($rows->sum('balance'), 3)];
     }
 
     public function hsnSummary(string $from, string $to, string $side = 'sales'): Collection

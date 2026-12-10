@@ -11,7 +11,7 @@ const MAP: [string, LucideIcon][] = [
   ['/sales-returns', RotateCcw], ['/purchase-returns', RotateCcw], ['/sales', FileText], ['/purchases', ShoppingCart],
   ['/quotations', ClipboardList], ['/proforma-invoices', ClipboardList], ['/sales-orders', ClipboardList], ['/purchase-orders', ClipboardList],
   ['/delivery-challans', Truck], ['/money', Wallet], ['/journal', NotebookPen], ['/stock-journal', Boxes], ['/bank', Landmark],
-  ['/parties', Users], ['/items', Package], ['/accounts', BookOpen], ['/gst/gstr1', FileJson], ['/gst', Receipt], ['/tally', ArrowLeftRight],
+  ['/parties', Users], ['/items', Package], ['/accounts', BookOpen], ['/gst/gstr1', FileJson], ['/gst/gstr3b', FileSpreadsheet], ['/gst/gstr2a', ArrowLeftRight], ['/gst/rcm', RotateCcw], ['/gst', Receipt], ['/tally', ArrowLeftRight],
   ['/admin', ShieldCheck], ['/settings/new-company', Building2], ['/settings', Settings], ['/', Home],
 ]
 

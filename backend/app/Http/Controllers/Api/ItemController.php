@@ -103,6 +103,8 @@ class ItemController extends Controller
             'reorder_level' => 'nullable|numeric|min:0',
             'barcode' => 'nullable|string|max:50',
             'track_stock' => 'nullable|boolean',
+            'batch_fields' => 'nullable|array',
+            'batch_fields.*' => 'in:batch,lot,mfg,expiry',
             'is_active' => 'nullable|boolean',
         ]);
     }

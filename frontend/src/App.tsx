@@ -13,6 +13,7 @@ import { PartyForm, PartyList } from './pages/Parties'
 import { ItemForm, ItemList } from './pages/Items'
 import Accounts from './pages/Accounts'
 import { Gstr1 } from './pages/Gstr1'
+import { Gstr2a, Gstr3b, RcmSummary } from './pages/GstReturns'
 import { Landing } from './pages/Landing'
 import { Admin } from './pages/Admin'
 import AdminLayout from './components/AdminLayout'
@@ -108,6 +109,9 @@ export default function App() {
         <Route path="reports/register/:type" element={<Register />} />
         <Route path="gst" element={<Gst />} />
         <Route path="gst/gstr1" element={<Gstr1 />} />
+        <Route path="gst/gstr3b" element={<Gstr3b />} />
+        <Route path="gst/gstr2a" element={<Gstr2a />} />
+        <Route path="gst/rcm" element={<RcmSummary />} />
         <Route path="bank" element={<Bank />} />
         <Route path="tally" element={<DataTools />} />
         <Route path="settings" element={<Settings />} />

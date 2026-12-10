@@ -44,14 +44,14 @@ export function ItemForm() {
   const qc = useQueryClient()
   const { data: units = [] } = useUnits()
   const existing = useQuery({ queryKey: ['item', id], queryFn: () => api<Item>(`/items/${id}`), enabled: !!id })
-  const [f, setF] = useState({ name: '', type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', sale_price: '', purchase_price: '', price_includes_tax: false, alt_on: false, alt_unit: '', alt_factor: '', opening_qty: '', opening_value: '', reorder_level: '', sku: '', barcode: '' })
+  const [f, setF] = useState({ name: '', type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', sale_price: '', purchase_price: '', price_includes_tax: false, alt_on: false, alt_unit: '', alt_factor: '', opening_qty: '', opening_value: '', reorder_level: '', sku: '', barcode: '', batch_fields: [] as string[] })
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((p) => ({ ...p, [k]: e.target.value }))
 
   useEffect(() => {
     const i = existing.data
-    if (i) setF({ name: i.name, type: i.type, hsn_sac: i.hsn_sac ?? '', unit_id: i.unit_id ? String(i.unit_id) : '', gst_rate: String(Number(i.gst_rate)), sale_price: String(Number(i.sale_price) || ''), purchase_price: String(Number(i.purchase_price) || ''), price_includes_tax: i.price_includes_tax, alt_on: !!i.alt_unit, alt_unit: i.alt_unit ?? '', alt_factor: i.alt_factor ? String(Number(i.alt_factor)) : '', opening_qty: String(Number(i.opening_qty) || ''), opening_value: String(Number(i.opening_value) || ''), reorder_level: i.reorder_level ? String(Number(i.reorder_level)) : '', sku: i.sku ?? '', barcode: i.barcode ?? '' })
+    if (i) setF({ name: i.name, type: i.type, hsn_sac: i.hsn_sac ?? '', unit_id: i.unit_id ? String(i.unit_id) : '', gst_rate: String(Number(i.gst_rate)), sale_price: String(Number(i.sale_price) || ''), purchase_price: String(Number(i.purchase_price) || ''), price_includes_tax: i.price_includes_tax, alt_on: !!i.alt_unit, alt_unit: i.alt_unit ?? '', alt_factor: i.alt_factor ? String(Number(i.alt_factor)) : '', opening_qty: String(Number(i.opening_qty) || ''), opening_value: String(Number(i.opening_value) || ''), reorder_level: i.reorder_level ? String(Number(i.reorder_level)) : '', sku: i.sku ?? '', barcode: i.barcode ?? '', batch_fields: i.batch_fields ?? [] })
   }, [existing.data])
 
   const submit = async (e: React.FormEvent) => {
@@ -100,6 +100,15 @@ export function ItemForm() {
             <Field label="Alert me below (qty)"><Input value={f.reorder_level} onChange={set('reorder_level')} inputMode="decimal" /></Field>
             <Field label="Item code / SKU"><Input value={f.sku} onChange={set('sku')} /></Field>
             <Field label="Barcode"><Input value={f.barcode} onChange={set('barcode')} /></Field>
+            <div className="rounded-xl border border-slate-200 p-3 md:col-span-3">
+              <p className="text-sm font-medium text-slate-700">Track this item by</p>
+              <p className="mb-2 text-xs text-slate-500">Tick only what you need. Ticked boxes show on bills, stock journal and the printed invoice; the rest stay hidden.</p>
+              <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+                {BATCH_FIELDS.map(([k, label]) => (
+                  <label key={k} className="flex items-center gap-2"><input type="checkbox" checked={f.batch_fields.includes(k)} onChange={(e) => setF({ ...f, batch_fields: e.target.checked ? [...f.batch_fields, k] : f.batch_fields.filter((x) => x !== k) })} className="size-4 accent-brand-700" /> {label}</label>
+                ))}
+              </div>
+            </div>
           </>
         )}
       </Card>
@@ -107,6 +116,8 @@ export function ItemForm() {
     </form>
   )
 }
+
+export const BATCH_FIELDS = [['batch', 'Batch no.'], ['lot', 'Lot no.'], ['mfg', 'Manufacturing date'], ['expiry', 'Expiry date']] as const
 
 /** "Add new item" popup used on invoice lines. Saves to Items & Stock and fills the line. */
 export function QuickItem({ open, name, priceLabel, onClose, onCreated, onUseText }: { open: boolean; name: string; priceLabel: 'sale' | 'purchase'; onClose: () => void; onCreated: (i: Item) => void; onUseText: (t: string) => void }) {

@@ -82,6 +82,12 @@ Route::prefix('v1')->group(function () {
                 Route::get('register/{type}', [ReportController::class, 'register']);
                 Route::get('depreciation', [ReportController::class, 'depreciation']);
                 Route::get('gstr1', [ReportController::class, 'gstr1']);
+                Route::get('gstr3b', [ReportController::class, 'gstr3b']);
+                Route::get('rcm', [ReportController::class, 'rcm']);
+                Route::get('gstr2a', [ReportController::class, 'gstr2a']);
+                Route::post('gstr2a', [ReportController::class, 'gstr2aUpload']);
+                Route::delete('gstr2a', [ReportController::class, 'gstr2aDelete']);
+                Route::get('batches/{item}', [ReportController::class, 'batches']);
                 Route::get('gstr1/{format}', [ReportController::class, 'gstr1File']);
                 Route::post('gstr1/email', [ReportController::class, 'gstr1Email']);
                 Route::post('depreciation/post', [ReportController::class, 'postDepreciation']);

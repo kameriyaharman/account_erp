@@ -1,0 +1,303 @@
+import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { AlertTriangle, BookOpen, CloudDownload, Download, Trash2, Upload } from 'lucide-react'
+import { api, del, upload } from '../lib/api'
+import { date, money, voucherPath } from '../lib/format'
+import { Badge, Button, Card, ErrorBox, Input, PageHeader, SearchInput, Spinner } from '../components/ui'
+import { lastMonth, monthRange } from './Gstr1'
+import { exportCsv } from './Reports'
+
+const HEADS = ['igst', 'cgst', 'sgst', 'cess'] as const
+type Tax = { txval?: number; igst: number; cgst: number; sgst: number; cess: number }
+
+const when = (iso?: string | null) => {
+  if (!iso) return ''
+  const d = new Date(iso)
+  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()} ${d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`
+}
+
+/** Small label saying where the numbers come from: the user's books or the GST portal. */
+export function SourceTag({ portal, children }: { portal?: boolean; children: ReactNode }) {
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-semibold ${portal ? 'bg-sky-50 text-sky-800 ring-1 ring-sky-200' : 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200'}`}>
+      {portal ? <CloudDownload className="size-3.5" /> : <BookOpen className="size-3.5" />}{children}
+    </span>
+  )
+}
+
+function MonthBar({ month, setMonth, actions }: { month: string; setMonth: (m: string) => void; actions?: ReactNode }) {
+  return (
+    <div className="no-print mb-4 flex flex-wrap items-end gap-2">
+      <label className="flex flex-col gap-1 text-xs text-slate-500">Tax period (month)<Input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="!h-9 !w-44" /></label>
+      <div className="ml-auto flex flex-wrap gap-2">{actions}</div>
+    </div>
+  )
+}
+
+function TaxTable({ title, note, rows, total, cols = HEADS }: { title: string; note?: string; rows: [string, string, Tax][]; total?: [string, Tax]; cols?: readonly string[] }) {
+  const showTx = rows.some(([, , r]) => r.txval !== undefined)
+  return (
+    <Card className="overflow-x-auto">
+      <div className="border-b border-slate-100 px-4 py-2.5"><p className="font-semibold text-slate-900">{title}</p>{note && <p className="text-xs text-slate-500">{note}</p>}</div>
+      <table className="w-full min-w-[640px] text-[13px]">
+        <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-700">
+          <tr><th className="w-12 px-4 py-2 text-left">No.</th><th className="text-left">Details</th>{showTx && <th className="px-2 text-right">Taxable ₹</th>}{cols.map((h) => <th key={h} className="px-2 text-right last:pr-4">{h.toUpperCase()}</th>)}</tr>
+        </thead>
+        <tbody>
+          {rows.map(([no, label, r]) => (
+            <tr key={no + label} className="border-t border-slate-100"><td className="px-4 py-2 text-slate-500">{no}</td><td>{label}</td>{showTx && <td className="px-2 text-right num">{money(r.txval)}</td>}{cols.map((h) => <td key={h} className="px-2 text-right num last:pr-4">{money((r as any)[h])}</td>)}</tr>
+          ))}
+          {total && <tr className="border-t-2 border-slate-200 bg-slate-50 font-semibold"><td className="px-4 py-2" /><td>{total[0]}</td>{showTx && <td className="px-2 text-right num">{total[1].txval !== undefined ? money(total[1].txval) : ''}</td>}{cols.map((h) => <td key={h} className="px-2 text-right num last:pr-4">{money((total[1] as any)[h])}</td>)}</tr>}
+        </tbody>
+      </table>
+    </Card>
+  )
+}
+
+export function Gstr3b() {
+  const [month, setMonth] = useState(lastMonth())
+  const { from, to } = monthRange(month)
+  const { data, error } = useQuery({ queryKey: ['gstr3b', from, to], queryFn: () => api('/reports/gstr3b', { query: { from, to } }) })
+  const twoA = useQuery({ queryKey: ['gstr2a', month], queryFn: () => api('/reports/gstr2a', { query: { period: month } }) })
+  const s = data?.s3_1
+  const pay = data?.payment
+  const cash = pay ? HEADS.reduce((t, h) => t + pay[h].total_cash, 0) : 0
+  const csv = () => {
+    if (!data) return
+    const r = (no: string, l: string, x: Tax) => [no, l, x.txval ?? '', x.igst, x.cgst, x.sgst, x.cess]
+    exportCsv(`GSTR-3B-${month}`, [['Table', 'Details', 'Taxable', 'IGST', 'CGST', 'SGST', 'Cess'],
+      r('3.1(a)', 'Outward taxable supplies', s.a), r('3.1(b)', 'Zero rated (export, SEZ)', s.b), r('3.1(c)', 'Nil rated / exempt', s.c), r('3.1(d)', 'Inward supplies on reverse charge', s.d), r('3.1(e)', 'Non-GST outward', s.e),
+      ...data.s3_2.map((x: any) => ['3.2', `Unregistered: ${x.state}`, x.txval, x.igst, '', '', '']),
+      r('4A(1)', 'Import of goods', data.itc.import_goods), r('4A(2)', 'Import of services', data.itc.import_services), r('4A(3)', 'Reverse charge (RCM)', data.itc.rcm), r('4A(5)', 'All other ITC', data.itc.other),
+      r('4B', 'ITC reversed', data.itc_reversed), r('4C', 'Net ITC available', data.itc_net),
+      ['6.1', 'Tax payable', '', ...HEADS.map((h) => pay[h].liability)], ['6.1', 'Paid through ITC', '', ...HEADS.map((h) => pay[h].paid_by_itc)], ['6.1', 'Paid in cash (incl. RCM)', '', ...HEADS.map((h) => pay[h].total_cash)]])
+  }
+  return (
+    <div>
+      <PageHeader title="GSTR-3B" subtitle="Monthly summary return: tax on sales, input credit and what you pay" back="/gst" />
+      <MonthBar month={month} setMonth={setMonth} actions={<><Link to="/gst/gstr2a"><Button variant="secondary">GSTR-2A / 2B match</Button></Link><Button variant="secondary" disabled={!data} onClick={csv}><Download className="size-4" /> Excel (CSV)</Button><Button variant="secondary" onClick={() => window.print()}>Print / PDF</Button></>} />
+      <ErrorBox error={error} />
+      {!data ? <Spinner /> : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+            <SourceTag>Calculated from your books</SourceTag>
+            {twoA.data?.source
+              ? <SourceTag portal>GSTR-{twoA.data.source.kind} uploaded {when(twoA.data.source.uploaded_at)}</SourceTag>
+              : <span>Portal data (2A/2B) not uploaded for this month. <Link to="/gst/gstr2a" className="text-brand-700 underline">Upload it</Link> to check your input credit.</span>}
+          </div>
+          {data.no_credit && <Card className="border-amber-200 bg-amber-50/60 p-3 text-sm text-amber-900">Your business is not a regular GST dealer (composition or unregistered), so input credit is not claimed.</Card>}
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <Card className="p-3"><p className="text-xs uppercase text-slate-500">Tax on sales</p><p className="font-semibold num">₹{money(HEADS.reduce((t, h) => t + pay[h].liability, 0))}</p></Card>
+            <Card className="p-3"><p className="text-xs uppercase text-slate-500">Input credit (ITC)</p><p className="font-semibold num">₹{money(HEADS.reduce((t, h) => t + data.itc_net[h], 0))}</p></Card>
+            <Card className="p-3"><p className="text-xs uppercase text-slate-500">Reverse charge (cash)</p><p className="font-semibold num">₹{money(HEADS.reduce((t, h) => t + pay[h].rcm_cash, 0))}</p></Card>
+            <Card className={`p-3 ${cash > 0 ? 'bg-amber-50' : 'bg-emerald-50'}`}><p className="text-xs uppercase text-slate-500">Net payable in cash</p><p className="font-semibold num">₹{money(cash)}</p></Card>
+          </div>
+          <TaxTable title="3.1 Outward supplies and inward supplies on reverse charge" rows={[
+            ['(a)', 'Outward taxable supplies (other than zero rated, nil and exempt)', s.a], ['(b)', 'Outward zero rated supplies (export, SEZ)', s.b], ['(c)', 'Other outward supplies (nil rated, exempt)', s.c],
+            ['(d)', 'Inward supplies liable to reverse charge (RCM)', s.d], ['(e)', 'Non-GST outward supplies', s.e]]} />
+          <Card className="overflow-x-auto">
+            <div className="border-b border-slate-100 px-4 py-2.5"><p className="font-semibold text-slate-900">3.2 Inter-state supplies to unregistered persons</p><p className="text-xs text-slate-500">Place of supply (state) wise, part of 3.1 (a)</p></div>
+            <table className="w-full min-w-[480px] text-[13px]">
+              <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-700"><tr><th className="px-4 py-2 text-left">Place of supply</th><th className="px-2 text-right">Taxable ₹</th><th className="px-4 text-right">IGST</th></tr></thead>
+              <tbody>
+                {data.s3_2.map((x: any) => <tr key={x.pos} className="border-t border-slate-100"><td className="px-4 py-2">{x.pos} - {x.state}</td><td className="px-2 text-right num">{money(x.txval)}</td><td className="px-4 text-right num">{money(x.igst)}</td></tr>)}
+                {data.s3_2.length === 0 && <tr><td colSpan={3} className="px-4 py-4 text-center text-slate-500">None this month</td></tr>}
+              </tbody>
+            </table>
+          </Card>
+          <TaxTable title="4. Eligible input tax credit (ITC)" note="From purchase bills in your books. Compare with GSTR-2B before claiming." rows={[
+            ['A(1)', 'Import of goods', data.itc.import_goods], ['A(2)', 'Import of services', data.itc.import_services], ['A(3)', 'Inward supplies on reverse charge (RCM)', data.itc.rcm],
+            ['A(4)', 'From ISD', data.itc.isd], ['A(5)', 'All other ITC', data.itc.other], ['B', 'ITC reversed (enter on the portal if any)', data.itc_reversed]]}
+            total={['C. Net ITC available (A − B)', data.itc_net]} />
+          <Card className="overflow-x-auto">
+            <div className="border-b border-slate-100 px-4 py-2.5"><p className="font-semibold text-slate-900">5. Exempt, nil rated and non-GST inward supplies</p></div>
+            <table className="w-full min-w-[420px] text-[13px]">
+              <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-700"><tr><th className="px-4 py-2 text-left">Nature</th><th className="px-2 text-right">Inter-state ₹</th><th className="px-4 text-right">Intra-state ₹</th></tr></thead>
+              <tbody>
+                <tr className="border-t border-slate-100"><td className="px-4 py-2">Composition, exempt, nil rated</td><td className="px-2 text-right num">{money(data.s5.nil_exempt.inter)}</td><td className="px-4 text-right num">{money(data.s5.nil_exempt.intra)}</td></tr>
+                <tr className="border-t border-slate-100"><td className="px-4 py-2">Non-GST supply</td><td className="px-2 text-right num">{money(data.s5.non_gst.inter)}</td><td className="px-4 text-right num">{money(data.s5.non_gst.intra)}</td></tr>
+              </tbody>
+            </table>
+          </Card>
+          <Card className="overflow-x-auto">
+            <div className="border-b border-slate-100 px-4 py-2.5"><p className="font-semibold text-slate-900">6.1 Payment of tax</p><p className="text-xs text-slate-500">Credit is used in the legal order (IGST first). Reverse charge tax is always paid in cash.</p></div>
+            <table className="w-full min-w-[640px] text-[13px]">
+              <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-700"><tr><th className="px-4 py-2 text-left">Tax</th><th className="px-2 text-right">Payable</th><th className="px-2 text-right">Paid by ITC</th><th className="px-2 text-right">Cash (own)</th><th className="px-2 text-right">Cash (RCM)</th><th className="px-2 text-right">Total cash</th><th className="px-4 text-right">Credit left</th></tr></thead>
+              <tbody>
+                {HEADS.map((h) => <tr key={h} className="border-t border-slate-100"><td className="px-4 py-2 font-medium uppercase">{h}</td><td className="px-2 text-right num">{money(pay[h].liability)}</td><td className="px-2 text-right num">{money(pay[h].paid_by_itc)}</td><td className="px-2 text-right num">{money(pay[h].cash)}</td><td className="px-2 text-right num">{money(pay[h].rcm_cash)}</td><td className="px-2 text-right num font-semibold">{money(pay[h].total_cash)}</td><td className="px-4 text-right num">{money(pay[h].credit_left)}</td></tr>)}
+              </tbody>
+            </table>
+          </Card>
+          <p className="text-xs text-slate-500">These figures are worked out from the entries in ClearTally. The GST portal is not contacted. Check with your CA before filing.</p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+const STATUS: Record<string, { label: string; tone: 'green' | 'amber' | 'red' | 'blue' | 'slate'; help: string }> = {
+  matched: { label: 'Matched', tone: 'green', help: 'Same bill on the portal and in your books' },
+  different: { label: 'Amount differs', tone: 'amber', help: 'Bill found in both, but the amount or tax is different' },
+  not_in_books: { label: 'Not in books', tone: 'red', help: 'Supplier reported it, you have not entered it' },
+  other_month: { label: 'In another month', tone: 'blue', help: 'You entered it in a different month' },
+  not_in_portal: { label: 'Not on portal', tone: 'red', help: 'In your books, but the supplier has not reported it' },
+}
+
+export function Gstr2a() {
+  const [month, setMonth] = useState(lastMonth())
+  const qc = useQueryClient()
+  const { data, error: loadError } = useQuery({ queryKey: ['gstr2a', month], queryFn: () => api('/reports/gstr2a', { query: { period: month } }) })
+  const [error, setError] = useState<unknown>(null)
+  const [warning, setWarning] = useState('')
+  const [busy, setBusy] = useState('')
+  const [filter, setFilter] = useState('all')
+  const [q, setQ] = useState('')
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  const send = async (f?: File | null) => {
+    if (!f) return
+    setBusy('up'); setError(null); setWarning('')
+    const form = new FormData()
+    form.append('period', month); form.append('file', f)
+    try {
+      const res = await upload('/reports/gstr2a', form)
+      setWarning(res.warning ?? '')
+      qc.setQueryData(['gstr2a', month], res); qc.invalidateQueries({ queryKey: ['gstr3b'] })
+    } catch (e) { setError(e) } finally { setBusy(''); if (fileRef.current) fileRef.current.value = '' }
+  }
+  const remove = async () => {
+    setBusy('del'); setError(null)
+    try { await del(`/reports/gstr2a?period=${month}`); qc.invalidateQueries({ queryKey: ['gstr2a', month] }) } catch (e) { setError(e) } finally { setBusy('') }
+  }
+
+  const rows = useMemo(() => {
+    const all = (data?.rows ?? []) as any[]
+    const s = q.trim().toLowerCase()
+    return all.filter((r) => (filter === 'all' || r.status === filter) && (!s || [r.portal?.gstin, r.portal?.name, r.portal?.number, r.books?.supplier, r.books?.gstin, r.books?.number, r.books?.ref].some((x) => x && String(x).toLowerCase().includes(s))))
+  }, [data, filter, q])
+
+  const csv = () => exportCsv(`GSTR-2A-match-${month}`, [['Status', 'Supplier GSTIN', 'Supplier', 'Portal bill no.', 'Portal date', 'Portal taxable', 'Portal tax', 'Books no.', 'Books date', 'Books taxable', 'Books tax'],
+    ...rows.map((r) => [STATUS[r.status]?.label ?? r.status, r.portal?.gstin ?? r.books?.gstin ?? '', r.portal?.name ?? r.books?.supplier ?? '', r.portal?.number ?? '', r.portal?.date ? date(r.portal.date) : '', r.portal?.txval ?? '', r.portal?.tax ?? '', r.books ? (r.books.ref || r.books.number) : '', r.books ? date(r.books.date) : '', r.books?.txval ?? '', r.books?.tax ?? ''])])
+
+  const counts = data?.counts ?? {}
+  return (
+    <div>
+      <PageHeader title="GSTR-2A / 2B match" subtitle="Compare what your suppliers reported on the GST portal with your purchase entries" back="/gst" />
+      <MonthBar month={month} setMonth={(m) => { setMonth(m); setWarning(''); setError(null) }} actions={<>
+        <input ref={fileRef} type="file" accept=".json,.zip,application/json,application/zip" className="hidden" onChange={(e) => send(e.target.files?.[0])} />
+        <Button loading={busy === 'up'} onClick={() => fileRef.current?.click()}><Upload className="size-4" /> {data?.source ? 'Upload again' : 'Upload portal file'}</Button>
+        {data?.source && <Button variant="secondary" loading={busy === 'del'} onClick={remove}><Trash2 className="size-4" /> Remove</Button>}
+        <Button variant="secondary" disabled={!rows.length} onClick={csv}><Download className="size-4" /> Excel (CSV)</Button>
+        <Button variant="secondary" onClick={() => window.print()}>Print / PDF</Button>
+      </>} />
+      {error ? (
+        <Card className="mb-4 border-red-200 bg-red-50/70 p-3 text-sm text-red-800"><p className="flex items-center gap-2 font-semibold"><AlertTriangle className="size-4" /> Could not read the portal file</p><ErrorBox error={error} /></Card>
+      ) : null}
+      <ErrorBox error={loadError} />
+      {warning && <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">{warning}</div>}
+      {!data ? <Spinner /> : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+            {data.source ? <SourceTag portal>From GST portal: GSTR-{data.source.kind} · {data.source.file} · uploaded {when(data.source.uploaded_at)}</SourceTag> : <SourceTag portal>Portal data: not uploaded</SourceTag>}
+            <SourceTag>Your books: {data.books_count} purchase entries</SourceTag>
+          </div>
+          {!data.source && (
+            <Card className="p-4 text-sm text-slate-700">
+              <p className="mb-2 font-semibold text-slate-900">How to get the file (free, from the GST portal)</p>
+              <ol className="list-decimal space-y-1 pl-5">
+                <li>Log in at gst.gov.in and open <b>Services &gt; Returns &gt; Returns Dashboard</b>.</li>
+                <li>Pick the financial year and the month, then click <b>Search</b>.</li>
+                <li>Under <b>GSTR-2B</b> (or GSTR-2A) click <b>Download</b>, then <b>Generate JSON</b> and save the file.</li>
+                <li>Upload that JSON (or the ZIP) here. ClearTally matches each supplier bill with your purchase entries.</li>
+              </ol>
+            </Card>
+          )}
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <Card className="p-3"><p className="text-xs uppercase text-slate-500">ITC as per portal</p><p className="font-semibold num">₹{money(data.portal_tax)}</p></Card>
+            <Card className="p-3"><p className="text-xs uppercase text-slate-500">ITC as per books</p><p className="font-semibold num">₹{money(data.books_tax)}</p></Card>
+            <Card className={`p-3 ${Math.abs(data.portal_tax - data.books_tax) > 1 ? 'bg-amber-50' : 'bg-emerald-50'}`}><p className="text-xs uppercase text-slate-500">Difference</p><p className="font-semibold num">{data.books_tax - data.portal_tax < 0 ? "−" : ""}₹{money(Math.abs(data.books_tax - data.portal_tax))}</p></Card>
+            <Card className="p-3"><p className="text-xs uppercase text-slate-500">Bills matched</p><p className="font-semibold num">{counts.matched ?? 0} / {(data.rows ?? []).length}</p></Card>
+          </div>
+          <div className="no-print flex flex-wrap items-center gap-2">
+            {[['all', 'All', (data.rows ?? []).length], ...Object.entries(STATUS).map(([k, v]) => [k, v.label, counts[k] ?? 0])].map(([k, label, n]) => (
+              <button key={k as string} type="button" onClick={() => setFilter(k as string)} className={`rounded-full px-3 py-1 text-[12.5px] font-medium ring-1 ${filter === k ? 'bg-brand-800 text-white ring-brand-800' : 'bg-white text-slate-700 ring-slate-200 hover:bg-slate-50'}`}>{label} ({n})</button>
+            ))}
+            <SearchInput className="ml-auto w-full sm:w-64" placeholder="Search GSTIN, supplier, bill no." value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <Card className="overflow-x-auto">
+            <table className="w-full min-w-[860px] text-[13px]">
+              <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-700">
+                <tr><th className="px-4 py-2 text-left">Supplier</th><th className="border-l border-slate-200 bg-sky-50/60 px-2 text-left text-sky-900" colSpan={3}>As per GST portal</th><th className="border-l border-slate-200 bg-emerald-50/60 px-2 text-left text-emerald-900" colSpan={3}>As per your books</th><th className="px-4 text-left">Status</th></tr>
+                <tr className="text-[10.5px] text-slate-500"><th className="px-4 pb-2 text-left">GSTIN / name</th><th className="border-l border-slate-200 px-2 text-left">Bill no. · date</th><th className="px-2 text-right">Taxable</th><th className="px-2 text-right">Tax</th><th className="border-l border-slate-200 px-2 text-left">Entry · date</th><th className="px-2 text-right">Taxable</th><th className="px-2 text-right">Tax</th><th /></tr>
+              </thead>
+              <tbody>
+                {rows.map((r, i) => {
+                  const p = r.portal, b = r.books, st = STATUS[r.status]
+                  return (
+                    <tr key={i} className="border-t border-slate-100 align-top">
+                      <td className="px-4 py-2"><p className="font-medium text-slate-800">{p?.name ?? b?.supplier ?? '—'}</p><p className="font-mono text-[11px] text-slate-500">{p?.gstin ?? b?.gstin ?? ''}</p></td>
+                      <td className="border-l border-slate-100 px-2 py-2">{p ? <>{p.number}{p.type !== 'INV' && <span className="ml-1 text-[11px] text-slate-500">({p.type === 'CRN' ? 'credit note' : 'debit note'})</span>}<p className="text-[11px] text-slate-500">{date(p.date)}{p.rcm && ' · RCM'}{p.filed === false && ' · not filed yet'}</p></> : <span className="text-slate-400">—</span>}</td>
+                      <td className="px-2 py-2 text-right num">{p ? money(p.txval) : ''}</td>
+                      <td className="px-2 py-2 text-right num">{p ? money(p.tax) : ''}</td>
+                      <td className="border-l border-slate-100 px-2 py-2">{b ? <><Link to={`/${voucherPath(b.type)}/${b.id}`} className="text-brand-700">{b.ref || b.number}</Link><p className="text-[11px] text-slate-500">{date(b.date)}</p></> : r.other ? <><span>{r.other.number}</span><p className="text-[11px] text-slate-500">entered on {date(r.other.date)}</p></> : <span className="text-slate-400">—</span>}</td>
+                      <td className="px-2 py-2 text-right num">{b ? money(b.txval) : ''}</td>
+                      <td className="px-2 py-2 text-right num">{b ? money(b.tax) : ''}</td>
+                      <td className="px-4 py-2" title={st?.help}><Badge tone={st?.tone ?? 'slate'}>{st?.label ?? r.status}</Badge></td>
+                    </tr>
+                  )
+                })}
+                {rows.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-500">{data.source || data.books_count ? 'No bills for this filter.' : 'No purchase entries and no portal file for this month.'}</td></tr>}
+              </tbody>
+            </table>
+          </Card>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function RcmSummary() {
+  const [month, setMonth] = useState(lastMonth())
+  const { from, to } = monthRange(month)
+  const { data, error } = useQuery({ queryKey: ['rcm', from, to], queryFn: () => api('/reports/rcm', { query: { from, to } }) })
+  const rows = (data?.rows ?? []) as any[]
+  const csv = () => exportCsv(`RCM-${month}`, [['Date', 'Entry', 'Supplier', 'GSTIN', 'Bill no.', 'Details', 'Rate', 'Taxable', 'IGST', 'CGST', 'SGST', 'Cess'],
+    ...rows.map((r) => [date(r.date), r.number, r.supplier ?? '', r.gstin ?? '', r.ref ?? '', r.description, r.rate, r.txval, r.igst, r.cgst, r.sgst, r.cess])])
+  return (
+    <div>
+      <PageHeader title="Reverse charge (RCM) summary" subtitle="Purchase lines where you pay the GST instead of the supplier" back="/gst" />
+      <MonthBar month={month} setMonth={setMonth} actions={<><Button variant="secondary" disabled={!rows.length} onClick={csv}><Download className="size-4" /> Excel (CSV)</Button><Button variant="secondary" onClick={() => window.print()}>Print / PDF</Button></>} />
+      <ErrorBox error={error} />
+      {!data ? <Spinner /> : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600"><SourceTag>Calculated from your books</SourceTag><span>Only lines marked "RCM applies" are counted.</span></div>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <Card className="p-3"><p className="text-xs uppercase text-slate-500">Lines</p><p className="font-semibold num">{rows.length}</p></Card>
+            <Card className="p-3"><p className="text-xs uppercase text-slate-500">Taxable value</p><p className="font-semibold num">₹{money(data.total.txval)}</p></Card>
+            <Card className="bg-amber-50 p-3"><p className="text-xs uppercase text-slate-500">RCM tax to pay</p><p className="font-semibold num">₹{money(data.total.igst + data.total.cgst + data.total.sgst + data.total.cess)}</p></Card>
+            <Card className="p-3"><p className="text-xs uppercase text-slate-500">Credit you can claim</p><p className="font-semibold num">₹{money(data.total.igst + data.total.cgst + data.total.sgst + data.total.cess)}</p></Card>
+          </div>
+          <Card className="overflow-x-auto">
+            <table className="w-full min-w-[820px] text-[13px]">
+              <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-700"><tr><th className="px-4 py-2 text-left">Date</th><th className="text-left">Supplier</th><th className="text-left">Details</th><th className="px-2 text-right">Rate</th><th className="px-2 text-right">Taxable ₹</th><th className="px-2 text-right">IGST</th><th className="px-2 text-right">CGST</th><th className="px-2 text-right">SGST</th><th className="px-4 text-right">Cess</th></tr></thead>
+              <tbody>
+                {rows.map((r, i) => (
+                  <tr key={i} className="border-t border-slate-100 align-top">
+                    <td className="px-4 py-2 whitespace-nowrap">{date(r.date)}<p><Link to={`/${voucherPath(r.type)}/${r.voucher_id}`} className="text-[11px] text-brand-700">{r.number}</Link></p></td>
+                    <td className="py-2"><p className="font-medium text-slate-800">{r.supplier ?? '—'}</p><p className="font-mono text-[11px] text-slate-500">{r.gstin ?? 'Unregistered'}{r.ref ? ` · bill ${r.ref}` : ''}</p></td>
+                    <td className="py-2">{r.description}</td>
+                    <td className="px-2 py-2 text-right">{r.rate}%</td>
+                    <td className="px-2 py-2 text-right num">{money(r.txval)}</td><td className="px-2 py-2 text-right num">{money(r.igst)}</td><td className="px-2 py-2 text-right num">{money(r.cgst)}</td><td className="px-2 py-2 text-right num">{money(r.sgst)}</td><td className="px-4 py-2 text-right num">{money(r.cess)}</td>
+                  </tr>
+                ))}
+                {rows.length === 0 && <tr><td colSpan={9} className="px-4 py-8 text-center text-slate-500">No reverse charge lines this month. Tick "RCM applies" on a purchase line, or turn on RCM for an expense account.</td></tr>}
+                {rows.length > 0 && <tr className="border-t-2 border-slate-200 bg-slate-50 font-semibold"><td className="px-4 py-2" colSpan={4}>Total</td><td className="px-2 text-right num">{money(data.total.txval)}</td><td className="px-2 text-right num">{money(data.total.igst)}</td><td className="px-2 text-right num">{money(data.total.cgst)}</td><td className="px-2 text-right num">{money(data.total.sgst)}</td><td className="px-4 text-right num">{money(data.total.cess)}</td></tr>}
+              </tbody>
+            </table>
+          </Card>
+        </div>
+      )}
+    </div>
+  )
+}

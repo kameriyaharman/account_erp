@@ -4,17 +4,18 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Globe2, MapPin, Minus, Plus, Trash2, Truck } from 'lucide-react'
 import { ApiError, api, post, put } from '../lib/api'
 import { useAuth } from '../lib/auth'
-import { useItems, useLedgers, useStates, type Item } from '../lib/hooks'
+import { useItems, useLedgers, useStates, type Item, type Ledger } from '../lib/hooks'
 import { money, rupees, today, VOUCHER_LABEL } from '../lib/format'
 import { Button, Card, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner } from '../components/ui'
 import { Picker } from '../components/Picker'
 import { QuickParty } from './Parties'
 import { QuickItem, rateOptions } from './Items'
 import { TDS_SECTIONS, tdsRate } from '../lib/tds'
-import { useSaveKeys } from '../lib/shortcuts'
+import { enterNav, useSaveKeys } from '../lib/shortcuts'
 import { CURRENCIES } from '../lib/countries'
 
-type Line = { key: number; item_id: number | null; description: string; hsn_sac: string; qty: string; unit: string; rate: string; discount_percent: string; gst_rate: string; incl: boolean }
+type Line = { key: number; item_id: number | null; description: string; hsn_sac: string; qty: string; unit: string; rate: string; discount_percent: string; gst_rate: string; incl: boolean
+  note: string; noteOn: boolean; ledger_id: number | null; rcm: boolean; batch_no: string; lot_no: string; mfg_date: string; exp_date: string }
 
 const CONFIG: Record<string, { title: string; party: string; partyKind: 'customer' | 'supplier'; base: string; priceField: 'sale_price' | 'purchase_price' }> = {
   sales: { title: 'Sale invoice', party: 'Customer', partyKind: 'customer', base: '/sales', priceField: 'sale_price' },
@@ -37,7 +38,7 @@ const noNulls = (o: Record<string, any>) => Object.fromEntries(Object.entries(o)
 const CHARGE_NAMES = ['Freight', 'Packing', 'Loading', 'Insurance', 'Transport', 'Other charges']
 
 let seq = 1
-const blank = (): Line => ({ key: seq++, item_id: null, description: '', hsn_sac: '', qty: '1', unit: '', rate: '', discount_percent: '', gst_rate: '18', incl: false })
+const blank = (): Line => ({ key: seq++, item_id: null, description: '', hsn_sac: '', qty: '1', unit: '', rate: '', discount_percent: '', gst_rate: '18', incl: false, note: '', noteOn: false, ledger_id: null, rcm: false, batch_no: '', lot_no: '', mfg_date: '', exp_date: '' })
 const r2 = (n: number) => Math.round(n * 100) / 100
 
 export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
@@ -108,7 +109,8 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     const fcr: (number | null)[] = m.currency?.fc_rates ?? []
     const nGoods = v.items.filter((i: any) => i.line_kind !== 'charge').length
     if (m.currency) setCharges((cs) => cs.map((c, k) => (fcr[nGoods + k] != null ? { ...c, amount: String(Math.abs(Number(fcr[nGoods + k]))) } : c)))
-    setLines(v.items.filter((i: any) => i.line_kind !== 'charge').map((i: any, k: number) => ({ key: seq++, item_id: i.item_id, description: i.description, hsn_sac: i.hsn_sac ?? '', qty: String(Number(i.qty)), unit: i.unit ?? '', rate: String(fcr[k] != null ? Number(fcr[k]) : Number(i.rate)), discount_percent: Number(i.discount_percent) ? String(Number(i.discount_percent)) : '', gst_rate: String(Number(i.gst_rate)), incl: !!i.price_includes_tax })))
+    setLines(v.items.filter((i: any) => i.line_kind !== 'charge').map((i: any, k: number) => ({ key: seq++, item_id: i.item_id, description: i.description, hsn_sac: i.hsn_sac ?? '', qty: String(Number(i.qty)), unit: i.unit ?? '', rate: String(fcr[k] != null ? Number(fcr[k]) : Number(i.rate)), discount_percent: Number(i.discount_percent) ? String(Number(i.discount_percent)) : '', gst_rate: String(Number(i.gst_rate)), incl: !!i.price_includes_tax,
+      note: i.note ?? '', noteOn: !!i.note, ledger_id: i.ledger_id ?? null, rcm: !!i.rcm, batch_no: i.batch_no ?? '', lot_no: i.lot_no ?? '', mfg_date: i.mfg_date ?? '', exp_date: i.exp_date ?? '' })))
   }, [existing.data, source.data])
 
   const party = parties.find((p) => p.id === partyId)
@@ -131,6 +133,10 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const placeOfSupply = pos || party?.state_code || company?.state_code || ''
   const inter = placeOfSupply !== company?.state_code
   const salesSide = type === 'sales' || type === 'credit_note'
+  const purchaseSide = type === 'purchase' || type === 'debit_note'
+  // accounts a purchase line can be booked under (purchase, expenses, fixed assets); one marked RCM turns RCM on
+  const { data: allLedgers = [] } = useLedgers()
+  const bookUnder = purchaseSide ? allLedgers.filter((l) => l.type !== 'party' && /purchase|expense|fixed asset/i.test(l.group?.name ?? '')) : []
   const pg = (party as any)?.gst_type as string | undefined
   // composition / unregistered business does not charge GST; nor does such a supplier
   const noGst = salesSide ? company?.gst_type === 'composition' || company?.gst_type === 'unregistered' : pg === 'composition' || pg === 'unregistered' || pg === 'consumer'
@@ -152,14 +158,15 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
 
   // live totals, same maths as the server (server is the source of truth on save)
   const totals = useMemo(() => {
-    let taxable = 0, tax = 0
+    let taxable = 0, tax = 0, rcmTax = 0
     const rows = lines.map((l) => {
       const gross = r2(Number(l.qty || 0) * Number(l.rate || 0))
-      const rate = noGst || lut ? 0 : Number(l.gst_rate)
+      const rate = (noGst && !l.rcm) || lut ? 0 : Number(l.gst_rate)
       const net = r2(gross - r2((gross * Number(l.discount_percent || 0)) / 100))
       const value = l.incl && rate > 0 ? r2(net / (1 + rate / 100)) : net
       const t = inter ? r2((value * rate) / 100) : 2 * r2((value * rate) / 200)
       taxable += value; tax += t
+      if (l.rcm) rcmTax += t
       return { value, tax: t }
     })
     let after = 0
@@ -171,8 +178,8 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       } else after += amt
     }
     const exact = r2(taxable + tax + after)
-    if (fxOn) return { rows, taxable: r2(taxable), tax: r2(tax), after: r2(after), round: 0, total: exact }
-    return { rows, taxable: r2(taxable), tax: r2(tax), after: r2(after), round: r2(Math.round(exact) - exact), total: Math.round(exact) }
+    if (fxOn) return { rows, taxable: r2(taxable), tax: r2(tax), rcmTax: r2(rcmTax), after: r2(after), round: 0, total: exact }
+    return { rows, taxable: r2(taxable), tax: r2(tax), rcmTax: r2(rcmTax), after: r2(after), round: r2(Math.round(exact) - exact), total: Math.round(exact) }
   }, [lines, charges, inter, noGst, lut, fxOn])
   const inrTotal = fxOn && fxRate > 0 ? r2(totals.total * fxRate) : 0
   const cur = fxOn ? fxCode : '₹'
@@ -185,7 +192,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const pickItem = (key: number, itemId: number | null, created?: Item) => {
     const it = created ?? items.find((i) => i.id === itemId)
     if (!it) return setLine(key, { item_id: null })
-    setLine(key, { item_id: it.id, description: it.name, hsn_sac: it.hsn_sac ?? '', unit: it.unit?.name ?? '', rate: String(Number(it[cfg.priceField]) || ''), gst_rate: String(Number(it.gst_rate)), incl: !!it.price_includes_tax })
+    setLine(key, { item_id: it.id, description: it.name, hsn_sac: it.hsn_sac ?? '', unit: it.unit?.name ?? '', rate: String(Number(it[cfg.priceField]) || ''), gst_rate: String(Number(it.gst_rate)), incl: !!it.price_includes_tax, batch_no: '', lot_no: '', mfg_date: '', exp_date: '' })
     if (lines[lines.length - 1].key === key) setLines((ls) => [...ls, { ...blank(), incl: ls.every((x) => x.incl) }])
   }
 
@@ -208,6 +215,8 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       items: lines.filter((l) => l.description || l.item_id).map((l) => ({
         item_id: l.item_id, description: l.description, hsn_sac: l.hsn_sac || null, qty: Number(l.qty), unit: l.unit || null,
         rate: Number(l.rate || 0), discount_percent: Number(l.discount_percent || 0), gst_rate: Number(l.gst_rate), price_includes_tax: l.incl,
+        note: l.note.trim() || null, ...(purchaseSide ? { ledger_id: l.ledger_id, rcm: l.rcm } : {}),
+        batch_no: l.batch_no || null, lot_no: l.lot_no || null, mfg_date: l.mfg_date || null, exp_date: l.exp_date || null,
       })),
     }
     // "Send on WhatsApp after saving" (Settings): open the window now, while the click still counts, and fill it after saving
@@ -238,8 +247,19 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   if ((id && existing.isLoading) || (fromId && source.isLoading)) return <Spinner />
   const itemOptions = items.map((i) => ({ id: i.id, label: i.name, sub: [i.hsn_sac && `HSN ${i.hsn_sac}`, `GST ${Number(i.gst_rate)}%`, `₹${money(i[cfg.priceField])}`].filter(Boolean).join(' · ') }))
 
+  // Enter moves field to field (Tally style); Enter on the empty last line ends the items and goes to the note
+  const onEnter = (e: React.KeyboardEvent) => {
+    const t = e.target as HTMLElement
+    if (e.key === 'Enter' && !e.defaultPrevented && t.tagName === 'INPUT' && !(t as HTMLInputElement).value && t.closest('[data-line-empty="true"]') && t.closest('.col-span-6')) {
+      e.preventDefault()
+      document.querySelector<HTMLElement>('[data-after-lines]')?.focus()
+      return
+    }
+    enterNav(e)
+  }
+
   return (
-    <div>
+    <div data-enter-nav="" onKeyDown={onEnter}>
       <PageHeader title={(id ? 'Edit ' : 'New ') + cfg.title.toLowerCase()} subtitle={id ? existing.data?.number : `No. ${number || nextNo.data?.number || '…'}${source.data ? ` · from ${VOUCHER_LABEL[source.data.type].toLowerCase()} ${source.data.number}` : ''}`} back={cfg.base} />
       {noGst && (
         <div className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
@@ -363,11 +383,12 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
           <span>Item / service</span><span>HSN</span><span className="text-right">Qty</span><span className="text-right">Rate {cur}</span><span className="text-right">Disc %</span><span className="text-right">GST %</span><span className="text-right">Amount {cur}</span><span />
         </div>
         {lines.map((l, i) => (
-          <div key={l.key} className="grid grid-cols-6 gap-2 border-b border-slate-100 p-3 xl:grid-cols-[minmax(0,1fr)_84px_72px_110px_72px_92px_110px_36px] xl:items-center xl:px-4 xl:py-2">
+          <div key={l.key} data-line-empty={!l.item_id && !l.description && i === lines.length - 1 ? 'true' : undefined} className="grid grid-cols-6 gap-2 border-b border-slate-100 p-3 xl:grid-cols-[minmax(0,1fr)_84px_72px_110px_72px_92px_110px_36px] xl:items-center xl:px-4 xl:py-2">
             <div className="col-span-6 xl:col-span-1">
               <Picker value={l.item_id} onChange={(v) => pickItem(l.key, v)} options={itemOptions} placeholder="Search item or type description" freeText={l.item_id ? undefined : l.description}
                 onCreate={(t) => setNewItem({ key: l.key, name: t })} createLabel="Create new item" onUseText={(t) => writeText(l.key, t)} />
-              <LineExtras l={l} item={items.find((x) => x.id === l.item_id)} priceField={cfg.priceField} noGst={noGst} onChange={(patch) => setLine(l.key, patch)} />
+              <LineExtras l={l} item={items.find((x) => x.id === l.item_id)} priceField={cfg.priceField} noGst={noGst} onChange={(patch) => setLine(l.key, patch)}
+                purchaseSide={purchaseSide} salesSide={salesSide || ['quotation', 'proforma', 'sales_order', 'delivery_challan'].includes(type)} bookUnder={bookUnder} />
             </div>
             <L label="HSN"><Input placeholder="HSN" value={l.hsn_sac} onChange={(e) => setLine(l.key, { hsn_sac: e.target.value })} /></L>
             <L label="Qty"><Input className="text-right" inputMode="decimal" placeholder="Qty" value={l.qty} onChange={(e) => setLine(l.key, { qty: e.target.value })} /></L>
@@ -435,7 +456,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-3">
-          <Field label="Note (optional)"><Input value={narration} onChange={(e) => setNarration(e.target.value)} placeholder="Shown on the invoice" /></Field>
+          <Field label="Note (optional)"><Input data-after-lines="" value={narration} onChange={(e) => setNarration(e.target.value)} placeholder="Shown on the invoice" /></Field>
           {(salesSide || ['quotation', 'proforma', 'sales_order'].includes(type)) && banks.length > 1 && (
             <Field label="Bank shown on this bill" hint="For customers who pay into a different bank">
               <Select value={meta.bank_ledger_id ?? ''} onChange={(e) => setMeta({ ...meta, bank_ledger_id: e.target.value ? Number(e.target.value) : null })}>
@@ -462,6 +483,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
           <Row label="Taxable value" value={totals.taxable} />
           {!noGst && (inter ? <Row label="IGST" value={totals.tax} /> : <><Row label="CGST" value={totals.tax / 2} /><Row label="SGST" value={totals.tax / 2} /></>)}
           {totals.after !== 0 && <Row label={totals.after > 0 ? 'Charges (no GST)' : 'Discount'} value={totals.after} />}
+          {totals.rcmTax > 0 && <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[12px] text-amber-900">Reverse charge (RCM): GST ₹{money(totals.rcmTax)} is paid by you to the government, not to the supplier. Supplier is owed ₹{money(totals.total - totals.rcmTax)}.</p>}
           {totals.round !== 0 && <Row label="Round off" value={totals.round} />}
           {fxOn ? <>
             <div className="flex justify-between border-t border-slate-100 pt-2 text-lg font-semibold"><span>Total</span><span className="num">{fxCode} {money(totals.total)}</span></div>
@@ -476,6 +498,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
 
       <div className="sticky bottom-20 z-10 mt-5 flex gap-2 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-lg backdrop-blur md:bottom-4">
         <Button size="lg" className="flex-1 md:flex-none" loading={busy} onClick={() => save()}>Save <kbd className="hidden rounded bg-white/20 px-1 text-xs md:inline">Ctrl+A</kbd></Button>
+        <span className="hidden items-center text-xs text-slate-500 lg:flex">Enter moves to the next box. Save with Ctrl+A.</span>
         {!id && <Button size="lg" variant="secondary" onClick={() => save(true)} disabled={busy}>Save & new</Button>}
       </div>
 
@@ -500,31 +523,78 @@ function Row({ label, value }: { label: string; value: number }) {
   return <div className="flex justify-between text-slate-600"><span>{label}</span><span className="num">{money(value)}</span></div>
 }
 
-/** Under an item line: pick the second unit (e.g. BOX of 12 PCS) and say whether this rate has GST inside. */
-function LineExtras({ l, item, priceField, noGst, onChange }: { l: Line; item?: Item; priceField: 'sale_price' | 'purchase_price'; noGst: boolean; onChange: (p: Partial<Line>) => void }) {
+/** Under an item line: second unit, GST-inside, description, RCM / account (purchase) and batch / expiry fields. */
+function LineExtras({ l, item, priceField, noGst, onChange, purchaseSide, salesSide, bookUnder }: { l: Line; item?: Item; priceField: 'sale_price' | 'purchase_price'; noGst: boolean; onChange: (p: Partial<Line>) => void; purchaseSide: boolean; salesSide: boolean; bookUnder: Ledger[] }) {
   if (!l.item_id && !l.description) return null
   const base = item?.unit?.name ?? ''
   const alt = item?.alt_unit && Number(item.alt_factor) > 0 ? item.alt_unit : null
-  if (!alt && (noGst || !Number(l.gst_rate))) return l.incl && !noGst ? <p className="mt-1 text-[11px] text-slate-500">Rate includes GST</p> : null
   const factor = Number(item?.alt_factor || 1)
   const basePrice = Number(item?.[priceField] || 0)
+  const bf = item?.batch_fields ?? []
+  const small = '!h-8 !rounded-lg !px-2 text-[12px]'
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-3 text-[11.5px] text-slate-500">
-      {alt && (
-        <span className="flex items-center gap-1">Unit
-          <Select value={l.unit || base} onChange={(e) => {
-            const u = e.target.value
-            const r = Number(l.rate || 0)
-            // switch the rate with the unit: 1 BOX = factor × base units
-            const rate = u === alt && (l.unit || base) !== alt ? (r || basePrice) * factor : u !== alt && (l.unit || base) === alt ? r / factor : r
-            onChange({ unit: u, rate: rate ? String(Math.round(rate * 100) / 100) : l.rate })
-          }} className="!h-7 !w-auto min-w-28 !rounded-md !pl-2 !pr-7 text-[11.5px]">
-            <option value={base}>{base || 'Base'}</option>
-            <option value={alt}>{alt} (= {factor} {base})</option>
-          </Select>
-        </span>
+    <div className="mt-1 space-y-1.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-slate-500">
+        {alt && (
+          <span className="flex items-center gap-1">Unit
+            <Select value={l.unit || base} onChange={(e) => {
+              const u = e.target.value
+              const r = Number(l.rate || 0)
+              // switch the rate with the unit: 1 BOX = factor × base units
+              const rate = u === alt && (l.unit || base) !== alt ? (r || basePrice) * factor : u !== alt && (l.unit || base) === alt ? r / factor : r
+              onChange({ unit: u, rate: rate ? String(Math.round(rate * 100) / 100) : l.rate })
+            }} className="!h-7 !w-auto min-w-28 !rounded-md !pl-2 !pr-7 text-[11.5px]">
+              <option value={base}>{base || 'Base'}</option>
+              <option value={alt}>{alt} (= {factor} {base})</option>
+            </Select>
+          </span>
+        )}
+        {!noGst && Number(l.gst_rate) > 0 && <label className="flex items-center gap-1"><input type="checkbox" checked={l.incl} onChange={(e) => onChange({ incl: e.target.checked })} className="size-3.5 accent-brand-700" /> Rate includes GST</label>}
+        {purchaseSide && bookUnder.length > 0 && (
+          <span className="flex items-center gap-1">Account
+            <Select value={l.ledger_id ? String(l.ledger_id) : ''} onChange={(e) => {
+              const id = e.target.value ? Number(e.target.value) : null
+              onChange({ ledger_id: id, rcm: !!bookUnder.find((x) => x.id === id)?.rcm })
+            }} className="!h-7 !w-auto min-w-36 !rounded-md !pl-2 !pr-7 text-[11.5px]">
+              <option value="">Purchase (default)</option>
+              {bookUnder.map((x) => <option key={x.id} value={x.id}>{x.name}{x.rcm ? ' · RCM' : ''}</option>)}
+            </Select>
+          </span>
+        )}
+        {purchaseSide && <label className="flex items-center gap-1" title="Reverse charge: you pay this GST to the government, not the supplier. Check the GST law for this expense."><input type="checkbox" checked={l.rcm} onChange={(e) => onChange({ rcm: e.target.checked })} className="size-3.5 accent-brand-700" /> RCM applies</label>}
+        {!l.noteOn && <button type="button" onClick={() => onChange({ noteOn: true })} className="font-medium text-brand-700 hover:underline">+ Description</button>}
+      </div>
+      {l.noteOn && (
+        <textarea rows={2} value={l.note} autoFocus={!l.note} onChange={(e) => onChange({ note: e.target.value })} onBlur={() => { if (!l.note.trim()) onChange({ noteOn: false, note: '' }) }}
+          placeholder="Description for this item (prints under it)" maxLength={1000}
+          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[12.5px] outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-100" />
       )}
-      {!noGst && Number(l.gst_rate) > 0 && <label className="flex items-center gap-1"><input type="checkbox" checked={l.incl} onChange={(e) => onChange({ incl: e.target.checked })} className="size-3.5 accent-brand-700" /> Rate includes GST</label>}
+      {bf.length > 0 && <BatchFields l={l} item={item!} fields={bf} pickFromStock={salesSide} onChange={onChange} small={small} />}
     </div>
   )
 }
+
+/** Batch / lot / mfg / expiry, only the ones switched on for the item. On sales, existing batches are offered with their stock. */
+function BatchFields({ l, item, fields, pickFromStock, onChange, small }: { l: Line; item: Item; fields: string[]; pickFromStock: boolean; onChange: (p: Partial<Line>) => void; small: string }) {
+  const { data } = useQuery({ queryKey: ['batches', item.id], queryFn: () => api<{ rows: Batch[] }>(`/reports/batches/${item.id}`), enabled: pickFromStock && (fields.includes('batch') || fields.includes('lot')), staleTime: 30_000 })
+  const stock = (data?.rows ?? []).filter((b) => b.balance > 0 && (b.batch_no || b.lot_no))
+  const listId = `batches-${l.key}`
+  const choose = (v: string, key: 'batch_no' | 'lot_no') => {
+    const b = stock.find((x) => x[key] === v)
+    onChange({ [key]: v, ...(b ? { batch_no: b.batch_no ?? l.batch_no, lot_no: b.lot_no ?? l.lot_no, mfg_date: b.mfg_date ?? l.mfg_date, exp_date: b.exp_date ?? l.exp_date } : {}) })
+  }
+  const bad = l.mfg_date && l.exp_date && l.mfg_date > l.exp_date
+  return (
+    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-[repeat(auto-fit,minmax(140px,1fr))]">
+      {fields.includes('batch') && <label className="text-[11px] text-slate-500">Batch no.<Input list={listId + 'b'} className={small} value={l.batch_no} onChange={(e) => choose(e.target.value, 'batch_no')} maxLength={40} /></label>}
+      {fields.includes('lot') && <label className="text-[11px] text-slate-500">Lot no.<Input list={listId + 'l'} className={small} value={l.lot_no} onChange={(e) => choose(e.target.value, 'lot_no')} maxLength={40} /></label>}
+      {fields.includes('mfg') && <label className="text-[11px] text-slate-500">Mfg date<Input type="date" className={small} value={l.mfg_date} onChange={(e) => onChange({ mfg_date: e.target.value })} /></label>}
+      {fields.includes('expiry') && <label className="text-[11px] text-slate-500">Expiry date<Input type="date" className={small} value={l.exp_date} onChange={(e) => onChange({ exp_date: e.target.value })} /></label>}
+      {bad && <p className="col-span-full text-[11px] text-red-600">Expiry date is before the mfg date.</p>}
+      <datalist id={listId + 'b'}>{stock.filter((b) => b.batch_no).map((b) => <option key={b.batch_no! + b.lot_no} value={b.batch_no!}>{`${b.balance} in stock${b.exp_date ? ` · exp ${b.exp_date.split('-').reverse().join('-')}` : ''}`}</option>)}</datalist>
+      <datalist id={listId + 'l'}>{stock.filter((b) => b.lot_no).map((b) => <option key={b.lot_no! + b.batch_no} value={b.lot_no!}>{`${b.balance} in stock`}</option>)}</datalist>
+    </div>
+  )
+}
+
+export type Batch = { batch_no: string | null; lot_no: string | null; mfg_date: string | null; exp_date: string | null; qty_in: number; qty_out: number; balance: number; expired: boolean }

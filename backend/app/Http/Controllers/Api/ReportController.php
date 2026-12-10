@@ -5,16 +5,19 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AccountGroup;
 use App\Models\Company;
+use App\Models\Gstr2aImport;
 use App\Models\Item;
 use App\Models\Ledger;
 use App\Services\DepreciationService;
 use App\Services\Gstr1Service;
+use App\Services\GstReturnsService;
 use App\Services\MailService;
 use App\Services\ReportService;
 use App\Services\StatementLayout;
 use App\Support\CurrentCompany;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Validation\ValidationException;
 
 class ReportController extends Controller
 {
@@ -184,6 +187,66 @@ class ReportController extends Controller
         [$from, $to] = $this->period($request);
 
         return $this->reports->gstSummary($from, $to);
+    }
+
+    public function gstr3b(Request $request)
+    {
+        [$from, $to] = $this->period($request);
+
+        return app(GstReturnsService::class)->gstr3b($from, $to);
+    }
+
+    public function rcm(Request $request)
+    {
+        [$from, $to] = $this->period($request);
+
+        return app(GstReturnsService::class)->rcm($from, $to);
+    }
+
+    public function gstr2a(Request $request)
+    {
+        $this->ensureCan($request, 'reports.view');
+        $period = $request->validate(['period' => ['required', 'regex:/^\d{4}-\d{2}$/']])['period'];
+
+        return app(GstReturnsService::class)->gstr2a($period);
+    }
+
+    /** Upload the GSTR-2A / 2B JSON (or ZIP) downloaded from the GST portal for one month. */
+    public function gstr2aUpload(Request $request)
+    {
+        $this->ensureCan($request, 'reports.view');
+        $data = $request->validate(['period' => ['required', 'regex:/^\d{4}-\d{2}$/'], 'file' => 'required|file|max:20480']);
+        $file = $request->file('file');
+        $svc = app(GstReturnsService::class);
+        $parsed = $svc->parse($file->getRealPath(), $file->getClientOriginalName());
+        $company = app(CurrentCompany::class)->require();
+        $warning = null;
+        if ($parsed['gstin'] && $company->gstin && $parsed['gstin'] !== strtoupper($company->gstin)) {
+            throw ValidationException::withMessages(['file' => "This file is for GSTIN {$parsed['gstin']}, not your GSTIN {$company->gstin}."]);
+        }
+        if (preg_match('/^(\d{2})(\d{4})$/', $parsed['fp'], $m) && "{$m[2]}-{$m[1]}" !== $data['period']) {
+            $warning = "This file is for {$m[1]}-{$m[2]}; it was saved under {$data['period']} as you chose.";
+        }
+        Gstr2aImport::updateOrCreate(['company_id' => $company->id, 'period' => $data['period']],
+            ['kind' => $parsed['kind'], 'file_name' => $file->getClientOriginalName(), 'invoices' => $parsed['docs'], 'uploaded_by' => $request->user()->id]);
+
+        return [...$svc->gstr2a($data['period']), 'warning' => $warning];
+    }
+
+    public function gstr2aDelete(Request $request)
+    {
+        $this->ensureCan($request, 'reports.view');
+        $period = $request->validate(['period' => ['required', 'regex:/^\d{4}-\d{2}$/']])['period'];
+        Gstr2aImport::where('period', $period)->delete();
+
+        return response()->noContent();
+    }
+
+    public function batches(Request $request, Item $item)
+    {
+        $this->ensureCan($request, 'reports.view');
+
+        return $this->reports->batches($item);
     }
 
     public function hsn(Request $request)

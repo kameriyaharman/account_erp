@@ -141,6 +141,7 @@ class LedgerController extends Controller
             'gst_type' => 'nullable|in:regular,composition,unregistered,consumer,sez,overseas',
             'state_code' => ['nullable', Rule::in(array_keys(IndianStates::STATES))],
             'country' => 'nullable|string|max:60',
+            'rcm' => 'nullable|boolean',
             'currency' => 'nullable|string|size:3',
             'pan' => 'nullable|string|max:10',
             'tan' => 'nullable|string|max:10',

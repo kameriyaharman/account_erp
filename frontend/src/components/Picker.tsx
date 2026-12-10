@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, PenLine, Plus } from 'lucide-react'
 import { cx } from './ui'
+import { focusNext } from '../lib/shortcuts'
 
 export type Option = { id: number; label: string; sub?: string | null }
 
@@ -38,12 +39,18 @@ export function Picker({ options, value, onChange, placeholder = 'Search…', on
     return () => document.removeEventListener('mousedown', close)
   }, [])
 
-  const pick = (o: Option) => { onChange(o.id, o); setText(''); setOpen(false) }
+  const input = useRef<HTMLInputElement>(null)
+  const pick = (o: Option, viaEnter = false) => {
+    onChange(o.id, o); setText(''); setOpen(false)
+    // in a form with Enter navigation (invoice), go on to the next field (qty) after a choice
+    if (viaEnter && input.current?.closest('[data-enter-nav]')) setTimeout(() => focusNext(input.current), 30)
+  }
 
   return (
     <div className="relative" ref={box}>
       <div className="relative">
         <input
+          ref={input}
           autoFocus={autoFocus}
           className="w-full h-11 md:h-10 rounded-xl border border-slate-200 bg-white pl-3.5 pr-8 text-slate-800 shadow-[0_1px_2px_rgb(15_23_42/.04)] outline-none transition hover:border-slate-300 focus:border-brand-500 focus:ring-4 focus:ring-brand-100 placeholder:text-slate-400"
           placeholder={selected ? selected.label : freeText || placeholder}
@@ -56,7 +63,7 @@ export function Picker({ options, value, onChange, placeholder = 'Search…', on
             if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)) }
             if (e.key === 'Enter' && open) {
               e.preventDefault()
-              if (filtered[active]) pick(filtered[active])
+              if (filtered[active]) pick(filtered[active], true)
               else if (onCreate && text.trim()) { onCreate(text.trim()); setOpen(false) }
             }
             if (e.key === 'Escape') setOpen(false)

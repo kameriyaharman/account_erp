@@ -14,12 +14,13 @@ class Item extends Model
     protected $fillable = [
         'company_id', 'name', 'sku', 'type', 'hsn_sac', 'unit_id', 'gst_rate', 'cess_rate', 'tax_category',
         'alt_unit', 'alt_factor', 'sale_price', 'purchase_price', 'price_includes_tax', 'opening_qty', 'opening_value', 'reorder_level',
-        'barcode', 'track_stock', 'is_active',
+        'barcode', 'track_stock', 'is_active', 'batch_fields',
     ];
 
     protected function casts(): array
     {
         return [
+            'batch_fields' => 'array',
             'gst_rate' => 'decimal:2',
             'cess_rate' => 'decimal:2',
             'sale_price' => 'decimal:2',

@@ -240,6 +240,12 @@ class VoucherController extends Controller
             'items.*.tax_category' => 'nullable|in:taxable,exempt,nil,non_gst',
             'items.*.price_includes_tax' => 'nullable|boolean',
             'items.*.unit_factor' => 'nullable|numeric|gt:0',
+            'items.*.rcm' => 'nullable|boolean',
+            'items.*.note' => 'nullable|string|max:1000',
+            'items.*.batch_no' => 'nullable|string|max:40',
+            'items.*.lot_no' => 'nullable|string|max:40',
+            'items.*.mfg_date' => 'nullable|date',
+            'items.*.exp_date' => 'nullable|date',
 
             'entries' => 'nullable|array|min:2',
             'entries.*.ledger_id' => ['required_with:entries', 'integer', $ledgerExists],
@@ -255,6 +261,10 @@ class VoucherController extends Controller
             'stock_lines.*.direction' => 'required_with:stock_lines|in:in,out',
             'stock_lines.*.qty' => 'required_with:stock_lines|numeric|gt:0',
             'stock_lines.*.rate' => 'nullable|numeric|min:0',
+            'stock_lines.*.batch_no' => 'nullable|string|max:40',
+            'stock_lines.*.lot_no' => 'nullable|string|max:40',
+            'stock_lines.*.mfg_date' => 'nullable|date',
+            'stock_lines.*.exp_date' => 'nullable|date',
         ]);
     }
 }

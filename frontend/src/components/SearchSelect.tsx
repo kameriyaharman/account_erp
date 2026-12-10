@@ -1,5 +1,6 @@
 import { Children, Fragment, isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SelectHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
+import { focusNext } from '../lib/shortcuts'
 import { Check, ChevronDown, Search } from 'lucide-react'
 
 type Opt = { value: string; label: string; group?: string; disabled?: boolean }
@@ -76,16 +77,18 @@ export function SearchSelect({ className, children, value, onChange, disabled, r
     setActive(text ? 0 : Math.max(i, 0))
     setOpen(true)
   }
-  const pick = (o: Opt) => {
+  const pick = (o: Opt, viaEnter = false) => {
     if (o.disabled) return
     setOpen(false)
     btn.current?.focus()
+    // inside a form with Enter navigation (invoice), Enter on a choice also moves to the next field
+    if (viaEnter && btn.current?.closest('[data-enter-nav]')) setTimeout(() => focusNext(btn.current), 0)
     if (o.value !== current) onChange?.({ target: { value: o.value, name }, currentTarget: { value: o.value, name } } as never)
   }
   const key = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, filtered.length - 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)) }
-    else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (filtered[active]) pick(filtered[active]) }
+    else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (filtered[active]) pick(filtered[active], true) }
     else if (e.key === 'Escape' || e.key === 'Tab') { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation() } setOpen(false); btn.current?.focus() }
   }
 

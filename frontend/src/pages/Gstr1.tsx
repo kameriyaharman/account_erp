@@ -6,13 +6,13 @@ import { money } from '../lib/format'
 import { Button, Card, ErrorBox, Field, Input, Modal, PageHeader, Spinner } from '../components/ui'
 
 /** First and last day of a YYYY-MM month. */
-function monthRange(m: string) {
+export function monthRange(m: string) {
   const [y, mo] = m.split('-').map(Number)
   const last = new Date(y, mo, 0).getDate()
   return { from: `${m}-01`, to: `${m}-${String(last).padStart(2, '0')}` }
 }
 
-function lastMonth() {
+export function lastMonth() {
   const d = new Date()
   d.setDate(1)
   d.setMonth(d.getMonth() - 1)

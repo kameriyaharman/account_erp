@@ -168,7 +168,10 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
               {goods.map((i: any, k: number) => (
                 <tr key={i.id} className="border-t border-slate-100 odd:bg-white even:bg-slate-50/60">
                   <td className="px-3 py-2.5 text-slate-400">{k + 1}</td>
-                  <td className="px-3 py-2.5 font-semibold text-slate-900">{i.description}{n(i.discount_amount) > 0 && <span className="block text-[11px] font-normal text-slate-500">Discount {n(i.discount_percent) ? `${n(i.discount_percent)}%` : ''} {fx ? fx.code : '₹'}{fm(i.discount_amount)}</span>}</td>
+                  <td className="px-3 py-2.5 font-semibold text-slate-900">{i.description}
+                    {i.note && <span className="block whitespace-pre-line text-[11.5px] font-normal text-slate-600">{i.note}</span>}
+                    {batchText(i) && <span className="block text-[11px] font-normal text-slate-500">{batchText(i)}</span>}
+                    {n(i.discount_amount) > 0 && <span className="block text-[11px] font-normal text-slate-500">Discount {n(i.discount_percent) ? `${n(i.discount_percent)}%` : ''} {fx ? fx.code : '₹'}{fm(i.discount_amount)}</span>}</td>
                   <td className="px-3 py-2.5 font-mono text-slate-500">{i.hsn_sac}</td>
                   <td className="px-3 py-2.5 text-right num">{n(i.qty)} <span className="text-slate-400">{i.unit}</span></td>
                   <td className="px-3 py-2.5 text-right num">{fx ? money(fx.fc_rates?.[k] ?? cv(i.rate)) : money(i.rate)}</td>
@@ -335,3 +338,7 @@ export function VoucherDocument({ v, company: own }: { v: any; company: Company 
     </div>
   )
 }
+
+const dmy = (d?: string | null) => (d ? d.slice(0, 10).split('-').reverse().join('-') : '')
+/** "Batch B1 · Lot L9 · Mfg 01-01-2026 · Exp 31-12-2027", only what was entered. */
+export const batchText = (i: any) => [i.batch_no && `Batch ${i.batch_no}`, i.lot_no && `Lot ${i.lot_no}`, i.mfg_date && `Mfg ${dmy(i.mfg_date)}`, i.exp_date && `Exp ${dmy(i.exp_date)}`].filter(Boolean).join(' · ')

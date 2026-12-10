@@ -105,6 +105,16 @@ export function DepFields({ d, set }: { d: Dep; set: (d: Dep) => void }) {
   )
 }
 
+/** RCM default for an expense account: bills booked to it start with "RCM applies" ticked (can be changed on each bill). */
+function RcmToggle({ on, set }: { on: boolean; set: (v: boolean) => void }) {
+  return (
+    <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm">
+      <input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} className="mt-0.5 size-4 accent-brand-700" />
+      <span><b className="text-slate-900">RCM applies (reverse charge)</b><br /><span className="text-slate-500">Bills booked to this account start with RCM ticked: you pay the GST to the government. Not all freight or rent is under RCM; check the GST law and change it on a bill when needed.</span></span>
+    </label>
+  )
+}
+
 /** Rename an account or set its opening balance (e.g. owner's / each partner's capital on the books start date). */
 export function EditAccount({ ledger, onClose }: { ledger: Ledger; onClose: () => void }) {
   const qc = useQueryClient()
@@ -115,6 +125,8 @@ export function EditAccount({ ledger, onClose }: { ledger: Ledger; onClose: () =
   const L = ledger as Ledger & Partial<Record<keyof Dep, any>>
   const isAsset = ledger.group?.name === 'Fixed Assets' || !!L.dep_method
   const [dep, setDep] = useState<Dep>({ asset_category: L.asset_category ?? '', dep_method: L.dep_method ?? 'wdv', dep_rate: L.dep_rate ? String(Number(L.dep_rate)) : '', dep_from: L.dep_from ? String(L.dep_from).slice(0, 10) : '', residual_value: L.residual_value ? String(Number(L.residual_value)) : '' })
+  const isExpense = /expense/i.test(ledger.group?.name ?? '')
+  const [rcm, setRcm] = useState(!!ledger.rcm)
   const [confirmDel, setConfirmDel] = useState(false)
   const [blocked, setBlocked] = useState('')
   const [error, setError] = useState<ApiError | null>(null)
@@ -129,7 +141,7 @@ export function EditAccount({ ledger, onClose }: { ledger: Ledger; onClose: () =
     setError(null)
     try {
       await put(`/ledgers/${ledger.id}`, { name: f.name, type: ledger.type, group_id: ledger.group_id, opening_balance: f.opening_balance || 0, opening_side: f.opening_side,
-        ...(isAsset ? depPayload(dep) : {}),
+        ...(isAsset ? depPayload(dep) : {}), ...(isExpense ? { rcm } : {}),
         ...(isBank ? { bank_account_no: f.bank_account_no.trim() || null, bank_ifsc: f.bank_ifsc.trim().toUpperCase() || null, bank_name: f.bank_name.trim() || null, bank_branch: f.bank_branch.trim() || null } : {}) })
       qc.invalidateQueries(); onClose()
     } catch (e) { setError(e as ApiError) }
@@ -156,6 +168,7 @@ export function EditAccount({ ledger, onClose }: { ledger: Ledger; onClose: () =
         )}
         {ledger.group?.name === 'Capital Account' && <p className="text-xs text-slate-500">Partnership or company? Add one capital account per partner / director (Add account → Capital) and give each its own opening balance.</p>}
         {isAsset && <DepFields d={dep} set={setDep} />}
+        {isExpense && <RcmToggle on={rcm} set={setRcm} />}
         <Button className="w-full" onClick={save}>Save</Button>
         {!ledger.system_code && (
           <div className="border-t border-slate-100 pt-3">
@@ -183,6 +196,7 @@ export function AddAccount({ open, onClose, kind = 'bank' }: { open: boolean; on
   const qc = useQueryClient()
   const groups = useQuery({ queryKey: ['groups'], queryFn: () => api<{ id: number; name: string }[]>('/groups') })
   const [f, setF] = useState({ name: '', kind, opening_balance: '', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '' })
+  const [rcm, setRcm] = useState(false)
   const [dep, setDep] = useState<Dep>(emptyDep)
   const [error, setError] = useState<ApiError | null>(null)
 
@@ -192,8 +206,8 @@ export function AddAccount({ open, onClose, kind = 'bank' }: { open: boolean; on
     const group_id = kind.group ? groups.data?.find((g) => g.name === kind.group)?.id : undefined
     const credit = kind.credit
     try {
-      await post('/ledgers', { name: f.name, type: f.kind === 'bank' ? 'bank' : 'general', group_id, opening_balance: f.opening_balance || 0, opening_side: credit ? 'cr' : 'dr', bank_account_no: f.bank_account_no || null, bank_ifsc: f.bank_ifsc || null, bank_name: f.bank_name || null, bank_branch: f.bank_branch || null, ...(f.kind === 'fixed_asset' ? depPayload(dep) : {}) })
-      qc.invalidateQueries({ queryKey: ['ledgers'] }); setDep(emptyDep)
+      await post('/ledgers', { name: f.name, type: f.kind === 'bank' ? 'bank' : 'general', group_id, opening_balance: f.opening_balance || 0, opening_side: credit ? 'cr' : 'dr', bank_account_no: f.bank_account_no || null, bank_ifsc: f.bank_ifsc || null, bank_name: f.bank_name || null, bank_branch: f.bank_branch || null, ...(f.kind === 'fixed_asset' ? depPayload(dep) : {}), ...(f.kind.endsWith('_expense') ? { rcm } : {}) })
+      qc.invalidateQueries({ queryKey: ['ledgers'] }); setDep(emptyDep); setRcm(false)
       setF({ name: '', kind: 'bank', opening_balance: '', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '' })
       onClose()
     } catch (e) { setError(e as ApiError) }
@@ -210,6 +224,7 @@ export function AddAccount({ open, onClose, kind = 'bank' }: { open: boolean; on
         {f.kind === 'bank' && <div className="grid grid-cols-2 gap-3"><Field label="Account no."><Input value={f.bank_account_no} onChange={(e) => setF({ ...f, bank_account_no: e.target.value })} /></Field><IfscField value={f.bank_ifsc} onChange={(v) => setF((p) => ({ ...p, bank_ifsc: v }))} onResult={(r) => setF((p) => ({ ...p, bank_name: r.bank ?? '', bank_branch: r.branch ?? '' }))} /></div>}
         {!KINDS.find((k) => k.value === f.kind)?.noOpening && <Field label="Opening balance ₹"><Input inputMode="decimal" value={f.opening_balance} onChange={(e) => setF({ ...f, opening_balance: e.target.value })} /></Field>}
         {f.kind === 'fixed_asset' && <DepFields d={dep} set={setDep} />}
+        {f.kind.endsWith('_expense') && <RcmToggle on={rcm} set={setRcm} />}
         <Button className="w-full" onClick={save}>Save account</Button>
       </div>
     </Modal>
