@@ -166,3 +166,12 @@ Each company enters its own API login in **Settings → E-way bill API**. Nothin
 ## Master admin "Open books"
 
 The master admin can open any user's books from /admin (button **Open books**). It gives a 2-hour login as that user, marked `admin-view:<admin id>` and written to the log. It cannot change that user's password or open another master admin. **Back to admin** (yellow bar) ends it.
+
+## BigRock (cleartally.in), automatic
+
+Push to `main` → GitHub Action `hosting-build.yml` builds the app into the `hosting-build` branch → a cron job on the server runs `~/cleartally-deploy.sh` (copy of `deploy/bigrock-deploy.sh`), which copies the build to `~/cleartally-app`, runs migrations and refreshes the config. The domain's document root is `~/cleartally-app/public`.
+
+- `~/cleartally-app/.env` and `storage/` live only on the server and are never overwritten.
+- Deploy right now: run `~/cleartally-deploy.sh force` in cPanel → Terminal. Log: `~/cleartally-deploy.log`.
+- The server reads the repo over public HTTPS. If the repo is made private, add a read-only deploy key first, or updates stop.
+- The server has no `qpdf` or `msoffcrypto-tool`, so password-protected bank statements must be unlocked before upload.

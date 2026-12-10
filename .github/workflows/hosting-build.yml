@@ -1,0 +1,51 @@
+# Builds ClearTally for the BigRock (cPanel) server and puts the result on the `hosting-build` branch.
+# A cron job on the server (deploy/bigrock-deploy.sh) picks that branch up. No server password is stored here.
+name: Hosting build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: hosting-build
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, zip, gd, intl, bcmath
+          tools: composer:v2
+      - name: Build web app
+        working-directory: frontend
+        run: npm ci && npx vite build
+      - name: Install API packages
+        working-directory: backend
+        run: composer install --no-dev --prefer-dist --optimize-autoloader --no-interaction --no-progress
+      - name: Assemble
+        run: |
+          mkdir out
+          rsync -a --exclude node_modules --exclude tests --exclude .github --exclude .env --exclude 'bootstrap/cache/*.php' backend/ out/
+          rsync -a frontend/dist/ out/public/
+          cat deploy/bigrock.htaccess backend/public/.htaccess > out/public/.htaccess
+          cp deploy/bigrock.user.ini out/public/.user.ini
+          cp deploy/bigrock-deploy.sh out/bigrock-deploy.sh
+          find out -mindepth 2 -name .git -prune -exec rm -rf {} +
+          find out -name .gitignore -path '*/vendor/*' -delete
+          rm -f out/.gitignore
+      - name: Publish to hosting-build branch
+        working-directory: out
+        run: |
+          git init -q -b hosting-build
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Build of ${GITHUB_SHA}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" hosting-build
