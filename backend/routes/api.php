@@ -4,7 +4,6 @@ use App\Http\Controllers\Api\AdminController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BankController;
 use App\Http\Controllers\Api\CompanyController;
-use App\Http\Controllers\Api\DataExportController;
 use App\Http\Controllers\Api\EwayController;
 use App\Http\Controllers\Api\ItemController;
 use App\Http\Controllers\Api\LedgerController;
@@ -38,7 +37,6 @@ Route::prefix('v1')->group(function () {
         Route::get('companies', [CompanyController::class, 'index']);
         Route::post('companies', [CompanyController::class, 'store']);
         Route::get('admin/overview', [AdminController::class, 'overview']);
-        Route::get('admin/data-export', DataExportController::class)->middleware('throttle:5,1'); // temporary, see the controller
         Route::put('admin/tenants/{tenant}', [AdminController::class, 'updateTenant']);
         Route::post('admin/users/{user}/impersonate', [AdminController::class, 'impersonate']);
 
