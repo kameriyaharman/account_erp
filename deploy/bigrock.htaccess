@@ -1,5 +1,5 @@
 <IfModule mime_module>
-    AddHandler application/x-httpd-ea-php83 .php
+    AddHandler application/x-httpd-ea-php83___lsphp .php .php8 .phtml
 </IfModule>
 <IfModule mod_headers.c>
     <FilesMatch "^(sw\.js|index\.html)$">
