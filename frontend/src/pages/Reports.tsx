@@ -16,8 +16,8 @@ const REPORTS = [
   { to: '/reports/day-book', label: 'Day book', text: 'Every entry, day by day', icon: Calendar },
   { to: '/reports/cash-book', label: 'Cash book', text: 'Cash in and out with running balance', icon: Wallet },
   { to: '/reports/bank-book', label: 'Bank book', text: 'Each bank account statement', icon: Landmark },
-  { to: '/reports/outstanding?kind=receivable', label: 'Who owes me', text: 'Customer dues with overdue days', icon: Users },
-  { to: '/reports/outstanding?kind=payable', label: 'Whom I owe', text: 'Supplier dues', icon: Users },
+  { to: '/reports/outstanding?kind=receivable', label: 'Sundry debtors', text: 'Who owes me: customer dues with overdue days', icon: Users },
+  { to: '/reports/outstanding?kind=payable', label: 'Sundry creditors', text: 'Whom I owe: supplier dues', icon: Users },
   { to: '/reports/stock', label: 'Stock summary', text: 'Quantity and value of each item', icon: Package },
   { to: '/gst', label: 'GST summary', text: 'Tax collected, paid and payable', icon: Landmark },
   { to: '/reports/register/sales', label: 'Sales register', text: 'Invoice-wise with tax breakup', icon: FileSpreadsheet },
@@ -452,7 +452,7 @@ export function Outstanding() {
   const { data } = useQuery({ queryKey: ['outstanding', kind, to], queryFn: () => api(`/reports/outstanding/${kind}`, { query: { to } }) })
   return (
     <div>
-      <PageHeader title={kind === 'receivable' ? 'Who owes me' : 'Whom I owe'} back="/reports" actions={<Actions />} />
+      <PageHeader title={kind === 'receivable' ? 'Sundry debtors (who owes me)' : 'Sundry creditors (whom I owe)'} back="/reports" actions={<Actions />} />
       {bar}
       {!data ? <Spinner /> : (
         <Table head={<tr><th className="px-4 py-2">Party</th><th>Phone</th><th>Overdue</th><th className="px-4 text-right">Amount ₹</th></tr>}

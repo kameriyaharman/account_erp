@@ -52,7 +52,7 @@ export const QUICK = [
 const JUMP = [...QUICK, ...NAV.map((n) => ({ to: n.to, label: `Go to ${n.label}`, key: '' })),
   { to: '/reports/trial-balance', label: 'Trial balance', key: '' }, { to: '/reports/profit-loss', label: 'Profit & loss', key: '' },
   { to: '/reports/balance-sheet', label: 'Balance sheet', key: '' }, { to: '/reports/day-book', label: 'Day book', key: '' },
-  { to: '/reports/stock', label: 'Stock summary', key: '' }, { to: '/reports/outstanding?kind=receivable', label: 'Who owes me (receivables)', key: '' }]
+  { to: '/reports/stock', label: 'Stock summary', key: '' }, { to: '/reports/outstanding?kind=receivable', label: 'Sundry debtors (who owes me)', key: '' }, { to: '/reports/outstanding?kind=payable', label: 'Sundry creditors (whom I owe)', key: '' }]
 
 export default function Layout() {
   const { user, company, companies, logout, switchCompany } = useAuth()
