@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { BookOpen, Calendar, Pencil, Download, FileJson, FileSpreadsheet, Landmark, Package, MessageCircle, Scale, Share2, TrendingDown, TrendingUp, Users, Wallet } from 'lucide-react'
 import { ApiError, api, post } from '../lib/api'
 import { date, drcr, fyStart, money, today, VOUCHER_LABEL, voucherPath } from '../lib/format'
-import { Badge, Button, Card, ErrorBox, Input, Modal, PageHeader, Select, Spinner } from '../components/ui'
+import { Badge, Button, Card, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner } from '../components/ui'
 
 const REPORTS = [
   { to: '/reports/profit-loss', label: 'Profit & loss', text: 'Did I make money this year?', icon: TrendingUp },
@@ -48,25 +48,36 @@ export function ReportsHome() {
 function usePeriod(single = false) {
   const [from, setFrom] = useState(fyStart())
   const [to, setTo] = useState(today())
-  // F2 (like Tally): ask for a date and show only that day
+  // F2 (like Tally): ask for the period, starting and ending date
   const [ask, setAsk] = useState(false)
-  const [day, setDay] = useState(today())
+  const [d1, setD1] = useState(fyStart())
+  const [d2, setD2] = useState(today())
+  const openAsk = () => { setD1(from); setD2(to); setAsk(true) }
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'F2') { e.preventDefault(); setDay(to); setAsk(true) } }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'F2') { e.preventDefault(); setD1(from); setD2(to); setAsk(true) } }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [to])
-  const applyDay = () => { if (!day) return; if (!single) setFrom(day); setTo(day); setAsk(false) }
+  }, [from, to])
+  const bad = !single && !!d1 && !!d2 && d1 > d2
+  const apply = () => { if (!d2 || (!single && !d1) || bad) return; if (!single) setFrom(d1); setTo(d2); setAsk(false) }
   const bar = (
     <div className="mb-4 flex flex-wrap items-end gap-2 no-print">
       {!single && <label className="text-xs text-slate-500">From<Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="!h-9 !w-40" /></label>}
       <label className="text-xs text-slate-500">{single ? 'As on' : 'To'}<Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="!h-9 !w-40" /></label>
-      <button type="button" onClick={() => { setDay(to); setAsk(true) }} className="flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50" title="Show one date (F2)"><Calendar className="size-3.5" /> One date <kbd className="rounded bg-slate-100 px-1 font-mono text-[10px]">F2</kbd></button>
+      <button type="button" onClick={openAsk} className="flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50" title="Change period (F2)"><Calendar className="size-3.5" /> {single ? 'Date' : 'Period'} <kbd className="rounded bg-slate-100 px-1 font-mono text-[10px]">F2</kbd></button>
       {!single && (from !== fyStart() || to !== today()) && <button type="button" onClick={() => { setFrom(fyStart()); setTo(today()) }} className="h-9 px-2 text-xs font-medium text-brand-700 hover:underline">Full year</button>}
-      <Modal open={ask} onClose={() => setAsk(false)} title={single ? 'Show as on date' : 'Show entries of one date'}>
-        <form onSubmit={(e) => { e.preventDefault(); applyDay() }} className="space-y-4">
-          <Input type="date" value={day} onChange={(e) => setDay(e.target.value)} autoFocus />
-          <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={() => setAsk(false)}>Cancel</Button><Button type="submit">Show</Button></div>
+      <Modal open={ask} onClose={() => setAsk(false)} title={single ? 'Show as on date' : 'Change period'}>
+        <form onSubmit={(e) => { e.preventDefault(); apply() }} className="space-y-4">
+          <div className={single ? '' : 'grid gap-3 sm:grid-cols-2'}>
+            {!single && <Field label="Starting date"><Input type="date" value={d1} onChange={(e) => { setD1(e.target.value); if (e.target.value > d2) setD2(e.target.value) }} autoFocus /></Field>}
+            <Field label={single ? 'As on date' : 'Ending date'} error={bad ? 'Ending date is before the starting date.' : undefined}><Input type="date" value={d2} onChange={(e) => setD2(e.target.value)} autoFocus={single} /></Field>
+          </div>
+          {!single && <div className="flex flex-wrap gap-2 text-xs">
+            <button type="button" onClick={() => { setD1(today()); setD2(today()) }} className="rounded-lg px-2.5 py-1 font-medium text-brand-700 ring-1 ring-slate-200 hover:bg-slate-50">Today only</button>
+            <button type="button" onClick={() => { const t = today(); setD1(t.slice(0, 8) + '01'); setD2(t) }} className="rounded-lg px-2.5 py-1 font-medium text-brand-700 ring-1 ring-slate-200 hover:bg-slate-50">This month</button>
+            <button type="button" onClick={() => { setD1(fyStart()); setD2(today()) }} className="rounded-lg px-2.5 py-1 font-medium text-brand-700 ring-1 ring-slate-200 hover:bg-slate-50">Full year</button>
+          </div>}
+          <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={() => setAsk(false)}>Cancel</Button><Button type="submit" disabled={bad}>Show</Button></div>
         </form>
       </Modal>
     </div>
