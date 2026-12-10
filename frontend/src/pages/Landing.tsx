@@ -173,7 +173,7 @@ export function Landing() {
 
       <footer className="border-t border-slate-200">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 md:px-8 py-6 text-sm text-slate-500">
-          <span className="flex items-center gap-2"><img src="/icon.svg" className="size-6" alt="" /> © {new Date().getFullYear()} ClearTally · Made for Bharat</span>
+          <span className="flex items-center gap-2"><img src="/icon.svg" className="size-6" alt="" /> © {new Date().getFullYear()} ClearTally · Powered by H.P. Associates</span>
           <span className="flex gap-4"><Link to="/login" className="hover:text-brand-800">Log in</Link><Link to="/signup" className="hover:text-brand-800">Sign up</Link></span>
         </div>
       </footer>

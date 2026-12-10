@@ -29,7 +29,7 @@ function Shell({ title, sub, children }: { title: string; sub: string; children:
             {POINTS.map((p) => <li key={p} className="flex items-center gap-3 text-white/90"><span className="flex size-6 items-center justify-center rounded-full bg-mint/20 text-mint"><Check className="size-3.5" strokeWidth={3} /></span>{p}</li>)}
           </ul>
         </div>
-        <p className="relative text-sm text-white/50">© ClearTally · Made for Bharat</p>
+        <p className="relative text-sm text-white/50">© ClearTally · Powered by H.P. Associates</p>
       </div>
       <div className="flex items-center justify-center px-4 py-10">
         <div className="w-full max-w-md animate-rise">
