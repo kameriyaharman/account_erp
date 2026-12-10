@@ -214,7 +214,7 @@ export function VoucherView({ base }: { base: string }) {
           <Button onClick={share}><Share2 className="size-4" /> Send on WhatsApp</Button>
         </div>
       )}
-      {v.meta?.source && <p className="mx-auto mb-3 max-w-[860px] text-sm text-slate-500 no-print">Made from {VOUCHER_LABEL[v.meta.source.type].toLowerCase()} <Link className="text-brand-700 underline" to={`/${voucherPath(v.meta.source.type)}/${v.meta.source.id}`}>{v.meta.source.number}</Link></p>}
+      {v.meta?.source?.type && VOUCHER_LABEL[v.meta.source.type] && <p className="mx-auto mb-3 max-w-[860px] text-sm text-slate-500 no-print">Made from {VOUCHER_LABEL[v.meta.source.type].toLowerCase()} <Link className="text-brand-700 underline" to={`/${voucherPath(v.meta.source.type)}/${v.meta.source.id}`}>{v.meta.source.number}</Link></p>}
       {v.status === 'cancelled' && <div className="mb-4 no-print rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">This entry is cancelled{v.meta?.cancel_reason ? `: ${v.meta.cancel_reason}` : ''}. It does not affect your books.</div>}
 
       {isInvoice && (

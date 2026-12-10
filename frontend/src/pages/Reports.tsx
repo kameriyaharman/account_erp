@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLedgers } from '../lib/hooks'
+import { useAuth } from '../lib/auth'
 import { useQuery } from '@tanstack/react-query'
 import { BookOpen, Calendar, Download, FileSpreadsheet, Landmark, Package, MessageCircle, Scale, Share2, TrendingUp, Users, Wallet } from 'lucide-react'
 import { api } from '../lib/api'
@@ -268,30 +269,54 @@ export function LedgerReport() {
   const { id } = useParams()
   const { from, to, bar } = usePeriod()
   const { data } = useQuery({ queryKey: ['ledger-report', id, from, to], queryFn: () => api(`/reports/ledger/${id}`, { query: { from, to } }) })
+  const { company } = useAuth()
   const inout = !!data && ['bank', 'cash'].includes(data.ledger.type)
   const csv = () => exportCsv(`ledger-${data.ledger.name}`, [['Date', 'Type', 'Number', 'Particulars', 'Debit', 'Credit', 'Balance'], ...data.rows.map((r: any) => [r.date, VOUCHER_LABEL[r.type], r.number, r.particulars, r.debit, r.credit, r.balance])])
   return (
     <div>
-      <PageHeader title={data?.ledger.name ?? 'Account statement'} subtitle={data ? `${date(from)} to ${date(to)}` : ''} back="/reports" actions={data && <>{data.share_path && <ShareLedger path={data.share_path} name={data.ledger.name} phone={data.ledger.phone} />}<Actions onCsv={csv} /></>} />
-      {bar}
-      {data && ['bank', 'cash'].includes(data.ledger.type) && <p className="mb-3 rounded-xl bg-sky-50 px-4 py-2.5 text-sm text-sky-900 ring-1 ring-sky-100">In your books (and in Tally), money coming into this {data.ledger.type === 'bank' ? 'bank' : 'cash'} account is <b>Debit</b> and money going out is <b>Credit</b>. {data.ledger.type === 'bank' ? 'The bank\'s own passbook shows it the other way round, because it is written from the bank\'s side.' : ''}</p>}
+      <div className="no-print"><PageHeader title={data?.ledger.name ?? 'Account statement'} subtitle={data ? `${date(from)} to ${date(to)}` : ''} back="/reports" actions={data && <>{data.share_path && <ShareLedger path={data.share_path} name={data.ledger.name} phone={data.ledger.phone} />}<Actions onCsv={csv} /></>} /></div>
+      <div className="no-print">{bar}</div>
+      {data && ['bank', 'cash'].includes(data.ledger.type) && <p className="no-print mb-3 rounded-xl bg-sky-50 px-4 py-2.5 text-sm text-sky-900 ring-1 ring-sky-100">In your books (and in Tally), money coming into this {data.ledger.type === 'bank' ? 'bank' : 'cash'} account is <b>Debit</b> and money going out is <b>Credit</b>. {data.ledger.type === 'bank' ? 'The bank\'s own passbook shows it the other way round, because it is written from the bank\'s side.' : ''}</p>}
       {!data ? <Spinner /> : (
         <>
-          <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div className="no-print mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
             <Card className="p-3"><p className="text-xs text-slate-500">Opening</p><p className="font-semibold num">{drcr(data.opening)}</p></Card>
             <Card className="p-3"><p className="text-xs text-slate-500">Debit{inout ? ' (money in)' : ''}</p><p className="font-semibold num">{money(data.total_debit)}</p></Card>
             <Card className="p-3"><p className="text-xs text-slate-500">Credit{inout ? ' (money out)' : ''}</p><p className="font-semibold num">{money(data.total_credit)}</p></Card>
             <Card className="p-3"><p className="text-xs text-slate-500">Closing</p><p className="font-semibold num">{drcr(data.closing)}</p></Card>
           </div>
-          <Table head={<tr><th className="px-4 py-2">Date</th><th>Particulars</th><th>Vch type</th><th>Vch no.</th><th className="text-right">Debit{inout ? ' (in)' : ''}</th><th className="text-right">Credit{inout ? ' (out)' : ''}</th><th className="px-4 text-right">Balance</th></tr>}>
-            {data.rows.map((r: any, i: number) => (
-              <tr key={i} className="border-b border-slate-50 hover:bg-slate-50">
-                <td className="px-4 py-2">{date(r.date)}</td><td>{r.particulars}</td><td className="text-slate-600">{VCH_TYPE[r.type] ?? VOUCHER_LABEL[r.type]}</td>
-                <td><Link to={`/${voucherPath(r.type)}/${r.voucher_id}`} className="text-brand-700">{r.number}</Link></td>
-                <td className="text-right num">{r.debit ? money(r.debit) : ''}</td><td className="text-right num">{r.credit ? money(r.credit) : ''}</td><td className="px-4 text-right num">{drcr(r.balance)}</td>
-              </tr>
-            ))}
-          </Table>
+          <Card className="print-area overflow-x-auto">
+            <div className="border-b border-slate-100 px-4 pb-4 pt-5 text-center">
+              <p className="font-display text-lg font-extrabold uppercase text-slate-900">{company?.name}</p>
+              {[company?.address, [company?.city, company?.state_name].filter(Boolean).join(', ') + (company?.pincode ? ` - ${company.pincode}` : '')].filter(Boolean).map((t, i) => <p key={i} className="text-xs text-slate-600">{t}</p>)}
+              {(company?.phone || company?.gstin) && <p className="text-xs text-slate-600">{[company?.phone && `Contact: ${company.phone}`, company?.gstin && `GSTIN: ${company.gstin}`].filter(Boolean).join(' · ')}</p>}
+              <p className="mt-3 text-base font-bold text-slate-900">{data.ledger.name}</p>
+              <p className="text-xs text-slate-600">Ledger Account</p>
+              <p className="mt-1 text-xs text-slate-500">{date(from)} to {date(to)}</p>
+            </div>
+            <table className="w-full min-w-[640px] text-sm [&_td]:py-2">
+              <thead className="text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500"><tr className="border-b border-slate-200"><th className="px-4 py-2">Date</th><th>Particulars</th><th>Vch type</th><th>Vch no.</th><th className="text-right">Debit{inout ? ' (in)' : ''}</th><th className="text-right">Credit{inout ? ' (out)' : ''}</th><th className="px-4 text-right">Balance</th></tr></thead>
+              <tbody>
+                {Number(data.opening) !== 0 && (
+                  <tr className="border-b border-slate-50">
+                    <td className="px-4">{date(from)}</td><td><span className="inline-block w-7 text-slate-500">{data.opening > 0 ? 'To' : 'By'}</span><b>Opening Balance</b></td><td /><td />
+                    <td className="text-right num">{data.opening > 0 ? money(data.opening) : ''}</td><td className="text-right num">{data.opening < 0 ? money(-data.opening) : ''}</td><td className="px-4 text-right num">{drcr(data.opening)}</td>
+                  </tr>
+                )}
+                {data.rows.map((r: any, i: number) => (
+                  <tr key={i} className="border-b border-slate-50 hover:bg-slate-50">
+                    <td className="px-4">{date(r.date)}</td><td><span className="inline-block w-7 text-slate-500">{Number(r.debit) ? 'To' : 'By'}</span>{r.particulars}</td><td className="text-slate-600">{VCH_TYPE[r.type] ?? VOUCHER_LABEL[r.type]}</td>
+                    <td><Link to={`/${voucherPath(r.type)}/${r.voucher_id}`} className="text-brand-700">{r.number}</Link></td>
+                    <td className="text-right num">{r.debit ? money(r.debit) : ''}</td><td className="text-right num">{r.credit ? money(r.credit) : ''}</td><td className="px-4 text-right num">{drcr(r.balance)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="font-semibold text-slate-900">
+                <tr className="border-t-2 border-slate-300"><td className="px-4 py-2" colSpan={4}>Current total</td><td className="text-right num">{money(Number(data.total_debit) + Math.max(Number(data.opening), 0))}</td><td className="text-right num">{money(Number(data.total_credit) + Math.max(-Number(data.opening), 0))}</td><td /></tr>
+                <tr><td className="px-4 pb-3" colSpan={4}>Closing balance</td><td colSpan={3} className="px-4 pb-3 text-right num">{drcr(data.closing)}</td></tr>
+              </tfoot>
+            </table>
+          </Card>
         </>
       )}
     </div>

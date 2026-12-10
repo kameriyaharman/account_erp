@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { ErrorBoundary } from './ErrorBoundary'
 import { ArrowLeftRight, BarChart3, BookOpen, Building2, Landmark, ChevronDown, FileText, Home, LogOut, Menu, Package, Plus, Receipt, Search, Settings, ShoppingCart, Users, Wallet, X, ClipboardList, Keyboard } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { Wordmark } from './Logo'
@@ -60,6 +61,7 @@ export default function Layout() {
   const [palette, setPalette] = useState(false)
   const [keys, setKeys] = useState<'' | 'voucher' | 'help'>('')
   const navigate = useNavigate()
+  const location = useLocation()
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -175,7 +177,7 @@ export default function Layout() {
         {keys === 'voucher' && <p className="mt-3 text-xs text-slate-500">Press the key or click. Press ? for all shortcuts.</p>}
       </Modal>
 
-      <main className="mx-auto max-w-6xl px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-8"><Outlet /></main>
+      <main className="mx-auto max-w-6xl px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-8"><ErrorBoundary resetKey={location.pathname}><Outlet /></ErrorBoundary></main>
 
       {/* mobile bottom navigation */}
       <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-slate-200/70 bg-white/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden no-print">

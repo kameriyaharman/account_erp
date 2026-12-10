@@ -109,7 +109,7 @@ class VoucherService
             $voucher->items()->delete();
             DB::table('bank_statement_lines')->where('voucher_id', $voucher->id)->update(['status' => 'pending', 'voucher_id' => null]);
             // a quotation / order that this bill was made from becomes open again
-            if ($src = $voucher->meta['source']['id'] ?? null) {
+            if ($src = is_array($voucher->meta['source'] ?? null) ? ($voucher->meta['source']['id'] ?? null) : null) {
                 $s = Voucher::find($src);
                 if ($s && ($s->meta['converted_to']['id'] ?? null) === $voucher->id) {
                     $m = $s->meta;
