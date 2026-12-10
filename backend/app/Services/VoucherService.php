@@ -227,6 +227,7 @@ class VoucherService
                 'narration' => $data['narration'] ?? null,
                 'total' => round($total, 2),
                 'taxable_amount' => 0,
+                ...(array_key_exists('meta', $data) ? ['meta' => $data['meta']] : []),
             ])->save();
         }
 

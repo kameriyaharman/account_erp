@@ -7,9 +7,14 @@ use App\Models\AccountGroup;
 use App\Models\Company;
 use App\Models\Item;
 use App\Models\Ledger;
+use App\Services\DepreciationService;
+use App\Services\Gstr1Service;
+use App\Services\MailService;
 use App\Services\ReportService;
 use App\Services\StatementLayout;
+use App\Support\CurrentCompany;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 
 class ReportController extends Controller
 {
@@ -85,6 +90,86 @@ class ReportController extends Controller
         [, $to] = $this->period($request);
 
         return $this->reports->groupSummary($group, $to);
+    }
+
+    public function gstr1(Request $request)
+    {
+        [$from, $to] = $this->period($request);
+        $data = app(Gstr1Service::class)->build($from, $to);
+        $company = app(CurrentCompany::class)->require();
+
+        return [...$data, 'ca_email' => $company->settings['ca_email'] ?? null, 'mail_ready' => app(MailService::class)->configured(),
+            'log' => array_slice($company->settings['gstr1_log'] ?? [], 0, 10)];
+    }
+
+    public function gstr1File(Request $request, string $format)
+    {
+        abort_unless(in_array($format, ['json', 'excel'], true), 404);
+        [$from, $to] = $this->period($request);
+        $svc = app(Gstr1Service::class);
+        $data = $svc->build($from, $to);
+        $name = "GSTR1_{$data['gstin']}_{$data['fp']}";
+        $this->logGstr1('Downloaded '.strtoupper($format), $data['fp']);
+        if ($format === 'json') {
+            return response()->streamDownload(fn () => print (json_encode($svc->json($data), JSON_UNESCAPED_SLASHES)), "{$name}.json", ['Content-Type' => 'application/json']);
+        }
+
+        return response()->download($svc->excel($data), "{$name}.xlsx")->deleteFileAfterSend();
+    }
+
+    public function gstr1Email(Request $request)
+    {
+        [$from, $to] = $this->period($request);
+        $email = $request->validate(['email' => 'required|email'])['email'];
+        $mail = app(MailService::class);
+        abort_unless($mail->configured(), 409, 'Email is not set up on the server yet.');
+        $svc = app(Gstr1Service::class);
+        $data = $svc->build($from, $to);
+        $company = app(CurrentCompany::class)->require();
+        $name = "GSTR1_{$data['gstin']}_{$data['fp']}";
+        $json = tempnam(sys_get_temp_dir(), 'g1j');
+        file_put_contents($json, json_encode($svc->json($data), JSON_UNESCAPED_SLASHES));
+        $xlsx = $svc->excel($data);
+        try {
+            $period = Carbon::parse($from)->format('d-m-Y').' to '.Carbon::parse($to)->format('d-m-Y');
+            $mail->send($email, "GSTR-1 {$company->name} ({$company->gstin}) for {$period}",
+                '<p>Namaste,</p><p>Please find attached the GSTR-1 files of <b>'.e($company->name).'</b> (GSTIN '.e($company->gstin)."), period {$period}:</p><ul><li>{$name}.json (upload on the GST portal: Returns → GSTR-1 → Prepare offline)</li><li>{$name}.xlsx (for checking)</li></ul><p>Sent from ClearTally.</p>",
+                [['name' => "{$name}.json", 'path' => $json], ['name' => "{$name}.xlsx", 'path' => $xlsx]], $request->user()?->email);
+        } catch (\RuntimeException $e) {
+            abort(502, $e->getMessage());
+        } finally {
+            @unlink($json);
+            @unlink($xlsx);
+        }
+        $settings = $company->settings ?? [];
+        $settings['ca_email'] = $email;
+        $company->update(['settings' => $settings]);
+        $this->logGstr1("Emailed to {$email}", $data['fp']);
+
+        return ['sent' => true];
+    }
+
+    private function logGstr1(string $what, string $fp): void
+    {
+        $company = app(CurrentCompany::class)->require()->fresh();
+        $settings = $company->settings ?? [];
+        $settings['gstr1_log'] = array_slice([['at' => now()->toIso8601String(), 'what' => $what, 'fp' => $fp], ...($settings['gstr1_log'] ?? [])], 0, 30);
+        $company->update(['settings' => $settings]);
+    }
+
+    public function depreciation(Request $request)
+    {
+        [$from, $to] = $this->period($request);
+
+        return app(DepreciationService::class)->schedule($from, $to);
+    }
+
+    public function postDepreciation(Request $request)
+    {
+        [$from, $to] = $this->period($request);
+        $this->ensureCan($request, 'vouchers.create', 'vouchers.create:journal');
+
+        return response()->json(app(DepreciationService::class)->post($from, $to), 201);
     }
 
     public function stock(Request $request)

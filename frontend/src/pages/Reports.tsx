@@ -3,11 +3,11 @@ import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLedgers, type Ledger } from '../lib/hooks'
 import { EditAccount } from './Accounts'
 import { useAuth } from '../lib/auth'
-import { useQuery } from '@tanstack/react-query'
-import { BookOpen, Calendar, Pencil, Download, FileSpreadsheet, Landmark, Package, MessageCircle, Scale, Share2, TrendingUp, Users, Wallet } from 'lucide-react'
-import { api } from '../lib/api'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { BookOpen, Calendar, Pencil, Download, FileJson, FileSpreadsheet, Landmark, Package, MessageCircle, Scale, Share2, TrendingDown, TrendingUp, Users, Wallet } from 'lucide-react'
+import { ApiError, api, post } from '../lib/api'
 import { date, drcr, fyStart, money, today, VOUCHER_LABEL, voucherPath } from '../lib/format'
-import { Badge, Button, Card, Input, PageHeader, Spinner } from '../components/ui'
+import { Badge, Button, Card, ErrorBox, Input, PageHeader, Spinner } from '../components/ui'
 
 const REPORTS = [
   { to: '/reports/profit-loss', label: 'Profit & loss', text: 'Did I make money this year?', icon: TrendingUp },
@@ -18,8 +18,10 @@ const REPORTS = [
   { to: '/reports/bank-book', label: 'Bank book', text: 'Each bank account statement', icon: Landmark },
   { to: '/reports/outstanding?kind=receivable', label: 'Sundry debtors', text: 'Who owes me: customer dues with overdue days', icon: Users },
   { to: '/reports/outstanding?kind=payable', label: 'Sundry creditors', text: 'Whom I owe: supplier dues', icon: Users },
+  { to: '/reports/depreciation', label: 'Depreciation', text: 'Fixed assets: work out and post depreciation', icon: TrendingDown },
   { to: '/reports/stock', label: 'Stock summary', text: 'Quantity and value of each item', icon: Package },
   { to: '/gst', label: 'GST summary', text: 'Tax collected, paid and payable', icon: Landmark },
+  { to: '/gst/gstr1', label: 'GSTR-1', text: 'Monthly sales return: JSON, Excel, email to CA', icon: FileJson },
   { to: '/reports/register/sales', label: 'Sales register', text: 'Invoice-wise with tax breakup', icon: FileSpreadsheet },
   { to: '/reports/register/purchase', label: 'Purchase register', text: 'Bill-wise with tax breakup', icon: FileSpreadsheet },
   { to: '/reports/register/journal', label: 'Journal register', text: 'All journal entries with Dr / Cr', icon: BookOpen },
@@ -330,7 +332,19 @@ export function LedgerReport() {
   const [editing, setEditing] = useState<Ledger | null>(null)
   const edit = async () => setEditing(await api<Ledger>(`/ledgers/${id}`))
   const inout = !!data && ['bank', 'cash'].includes(data.ledger.type)
-  const csv = () => exportCsv(`ledger-${data.ledger.name}`, [['Date', 'Type', 'Number', 'Particulars', 'Debit', 'Credit', 'Balance'], ...data.rows.map((r: any) => [r.date, VOUCHER_LABEL[r.type], r.number, r.particulars, r.debit, r.credit, r.balance])])
+  const [flt, setFlt] = useState({ q: '', type: '', side: '', min: '', max: '' })
+  const filtering = Object.values(flt).some(Boolean)
+  const types: string[] = data ? [...new Set<string>(data.rows.map((r: any) => r.type))] : []
+  const rows: any[] = !data ? [] : data.rows.filter((r: any) => {
+    const amt = Number(r.debit) || Number(r.credit)
+    const q = flt.q.trim().toLowerCase()
+    return (!q || [r.particulars, r.number, r.narration, r.reference].some((t) => String(t ?? '').toLowerCase().includes(q)))
+      && (!flt.type || r.type === flt.type)
+      && (!flt.side || (flt.side === 'dr' ? Number(r.debit) > 0 : Number(r.credit) > 0))
+      && (!flt.min || amt >= Number(flt.min)) && (!flt.max || amt <= Number(flt.max))
+  })
+  const fDr = rows.reduce((t, r) => t + Number(r.debit), 0), fCr = rows.reduce((t, r) => t + Number(r.credit), 0)
+  const csv = () => exportCsv(`ledger-${data.ledger.name}`, [['Date', 'Type', 'Number', 'Particulars', 'Narration', 'Debit', 'Credit', 'Balance'], ...rows.map((r: any) => [r.date, VOUCHER_LABEL[r.type], r.number, r.particulars, r.narration ?? '', r.debit, r.credit, r.balance])])
   return (
     <div>
       <div className="no-print"><PageHeader title={data?.ledger.name ?? 'Account statement'} subtitle={data ? `${date(from)} to ${date(to)}` : ''} back="/reports" actions={data && <>{data.ledger.type === 'party' ? <Link to={`/parties/${id}/edit`}><Button variant="secondary"><Pencil className="size-4" /> Edit</Button></Link> : data.ledger.type !== 'tax' && <Button variant="secondary" onClick={edit}><Pencil className="size-4" /> Edit</Button>}{data.share_path && <ShareLedger path={data.share_path} name={data.ledger.name} phone={data.ledger.phone} />}<Actions onCsv={csv} /></>} /></div>
@@ -345,6 +359,17 @@ export function LedgerReport() {
             <Card className="p-3"><p className="text-xs text-slate-500">Credit{inout ? ' (money out)' : ''}</p><p className="font-semibold num">{money(data.total_credit)}</p></Card>
             <Card className="p-3"><p className="text-xs text-slate-500">Closing</p><p className="font-semibold num">{drcr(data.closing)}</p></Card>
           </div>
+          <Card className="no-print mb-3 p-3">
+            <div className="grid grid-cols-2 gap-2 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_110px_110px_auto] md:items-end">
+              <label className="col-span-2 text-xs text-slate-500 md:col-span-1">Search<Input value={flt.q} onChange={(e) => setFlt({ ...flt, q: e.target.value })} placeholder="Name, bill no., narration, ref…" className="!h-9" /></label>
+              <label className="text-xs text-slate-500">Vch type<select value={flt.type} onChange={(e) => setFlt({ ...flt, type: e.target.value })} className="mt-0 h-9 w-full rounded-xl border border-slate-200 bg-white px-2 text-sm"><option value="">All</option>{types.map((t) => <option key={t} value={t}>{VCH_TYPE[t] ?? VOUCHER_LABEL[t] ?? t}</option>)}</select></label>
+              <label className="text-xs text-slate-500">Side<select value={flt.side} onChange={(e) => setFlt({ ...flt, side: e.target.value })} className="h-9 w-full rounded-xl border border-slate-200 bg-white px-2 text-sm"><option value="">Debit + credit</option><option value="dr">Only debit{inout ? ' (in)' : ''}</option><option value="cr">Only credit{inout ? ' (out)' : ''}</option></select></label>
+              <label className="text-xs text-slate-500">Amount from<Input inputMode="decimal" value={flt.min} onChange={(e) => setFlt({ ...flt, min: e.target.value })} className="!h-9" /></label>
+              <label className="text-xs text-slate-500">Amount to<Input inputMode="decimal" value={flt.max} onChange={(e) => setFlt({ ...flt, max: e.target.value })} className="!h-9" /></label>
+              {filtering ? <Button variant="ghost" className="!h-9" onClick={() => setFlt({ q: '', type: '', side: '', min: '', max: '' })}>Clear</Button> : <span />}
+            </div>
+            {filtering && <p className="mt-2 text-xs text-slate-600">Showing {rows.length} of {data.rows.length} entries · Debit {money(fDr)} · Credit {money(fCr)}. Print and Excel use this filtered list.</p>}
+          </Card>
           <Card className="print-area print-black overflow-x-auto">
             <div className="border-b border-slate-100 px-4 pb-4 pt-5 text-center">
               <p className="font-display text-lg font-extrabold uppercase text-slate-900">{company?.name}</p>
@@ -357,23 +382,24 @@ export function LedgerReport() {
             <table className="w-full min-w-[660px] text-[13px] [&_td]:py-2 [&_td:not(:last-child)]:pr-2 [&_td:not(:nth-child(2)):not(:nth-child(3))]:whitespace-nowrap">
               <thead className="text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500"><tr className="border-b border-slate-200"><th className="px-4 py-2">Date</th><th>Particulars</th><th>Vch type</th><th>Vch no.</th><th className="text-right">Debit{inout ? ' (in)' : ''}</th><th className="text-right">Credit{inout ? ' (out)' : ''}</th><th className="px-4 text-right">Balance</th></tr></thead>
               <tbody>
-                {Number(data.opening) !== 0 && (
+                {Number(data.opening) !== 0 && !filtering && (
                   <tr className="border-b border-slate-50">
                     <td className="px-4">{date(from)}</td><td><span className="inline-block w-7 text-slate-500">{data.opening > 0 ? 'To' : 'By'}</span><b>Opening Balance</b></td><td /><td />
                     <td className="text-right num">{data.opening > 0 ? money(data.opening) : ''}</td><td className="text-right num">{data.opening < 0 ? money(-data.opening) : ''}</td><td className="px-4 text-right num">{drcr(data.opening)}</td>
                   </tr>
                 )}
-                {data.rows.map((r: any, i: number) => (
+                {rows.map((r: any, i: number) => (
                   <tr key={i} className="border-b border-slate-50 hover:bg-slate-50">
-                    <td className="px-4">{date(r.date)}</td><td><span className="inline-block w-7 text-slate-500">{Number(r.debit) ? 'To' : 'By'}</span>{r.particulars}</td><td className="text-slate-600">{VCH_TYPE[r.type] ?? VOUCHER_LABEL[r.type]}</td>
+                    <td className="px-4">{date(r.date)}</td><td><span className="inline-block w-7 text-slate-500">{Number(r.debit) ? 'To' : 'By'}</span>{r.particulars}{r.narration && flt.q && <span className="block pl-7 text-[11px] italic text-slate-500">{r.narration}</span>}</td><td className="text-slate-600">{VCH_TYPE[r.type] ?? VOUCHER_LABEL[r.type]}</td>
                     <td><Link to={`/${voucherPath(r.type)}/${r.voucher_id}`} className="text-brand-700">{r.number}</Link></td>
                     <td className="text-right num">{r.debit ? money(r.debit) : ''}</td><td className="text-right num">{r.credit ? money(r.credit) : ''}</td><td className="px-4 text-right num">{drcr(r.balance)}</td>
                   </tr>
                 ))}
               </tbody>
               <tfoot className="font-semibold text-slate-900">
+                {filtering ? <tr className="border-t-2 border-slate-300"><td className="px-4 py-2" colSpan={4}>Total of filtered entries</td><td className="text-right num">{money(fDr)}</td><td className="text-right num">{money(fCr)}</td><td /></tr> : <>
                 <tr className="border-t-2 border-slate-300"><td className="px-4 py-2" colSpan={4}>Current total</td><td className="text-right num">{money(Number(data.total_debit) + Math.max(Number(data.opening), 0))}</td><td className="text-right num">{money(Number(data.total_credit) + Math.max(-Number(data.opening), 0))}</td><td /></tr>
-                <tr><td className="px-4 pb-3" colSpan={4}>Closing balance</td><td colSpan={3} className="px-4 pb-3 text-right num">{drcr(data.closing)}</td></tr>
+                <tr><td className="px-4 pb-3" colSpan={4}>Closing balance</td><td colSpan={3} className="px-4 pb-3 text-right num">{drcr(data.closing)}</td></tr></>}
               </tfoot>
             </table>
           </Card>
@@ -594,7 +620,7 @@ export function Gst() {
   )
   return (
     <div>
-      <PageHeader title="GST summary" subtitle="Working for GSTR-1 and GSTR-3B. Review before filing." actions={<Actions />} />
+      <PageHeader title="GST summary" subtitle="Working for GSTR-1 and GSTR-3B. Review before filing." actions={<><Link to="/gst/gstr1"><Button><FileJson className="size-4" /> GSTR-1 file</Button></Link><Actions /></>} />
       {bar}
       {!data ? <Spinner /> : (
         <div className="space-y-4">
@@ -676,6 +702,60 @@ function StockJournalRegister({ data, bar }: { data: any; bar: ReactNode }) {
             </tr>
           )))}
         </Table>
+      )}
+    </div>
+  )
+}
+
+/** Depreciation schedule for fixed assets, with one-tap posting of what is still due. */
+export function Depreciation() {
+  const { from, to, bar } = usePeriod()
+  const qc = useQueryClient()
+  const { data } = useQuery({ queryKey: ['depreciation', from, to], queryFn: () => api('/reports/depreciation', { query: { from, to } }) })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<ApiError | null>(null)
+  const [done, setDone] = useState<any>(null)
+  const postIt = async () => {
+    setBusy(true); setError(null)
+    try { setDone(await post(`/reports/depreciation/post?from=${from}&to=${to}`, {})); qc.invalidateQueries() } catch (e) { setError(e as ApiError) } finally { setBusy(false) }
+  }
+  const csv = () => exportCsv('depreciation', [['Asset', 'Type', 'Method', 'Rate %', 'Opening', 'Added', 'Sold', 'Depreciation', 'Posted', 'Closing'],
+    ...data.rows.map((r: any) => [r.name, r.category ?? '', (r.method ?? '').toUpperCase(), r.rate, r.opening, r.additions, r.deletions, r.depreciation, r.posted, r.closing])])
+  const noRate = data?.rows.filter((r: any) => !r.rate).length ?? 0
+  return (
+    <div>
+      <PageHeader title="Depreciation" subtitle="Fixed assets: worked out for the days each asset was used" back="/reports" actions={data && <Actions onCsv={csv} />} />
+      {bar}
+      <ErrorBox error={error} />
+      {done && <div className="no-print mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">Posted as journal <Link to={`/money/${done.id}`} className="font-semibold underline">{done.number}</Link>. Asset values in the balance sheet are now reduced.</div>}
+      {noRate > 0 && <p className="no-print mb-3 text-xs text-amber-700">{noRate} asset{noRate > 1 ? 's have' : ' has'} no rate yet. Open Accounts → Edit on the asset to set it.</p>}
+      {!data ? <Spinner /> : (
+        <Card className="print-area print-black overflow-x-auto text-slate-900">
+          <PrintHead title="Depreciation schedule" sub={`${date(from)} to ${date(to)}`} />
+          <table className="w-full min-w-[820px] text-[13px]">
+            <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-700">
+              <tr><th className="px-4 py-2.5 text-left">Asset</th><th className="text-left">Method</th><th className="text-right">Opening</th><th className="text-right">Added</th><th className="text-right">Sold</th><th className="text-right">Depreciation</th><th className="text-right">Posted</th><th className="px-4 text-right">Closing</th></tr>
+            </thead>
+            <tbody>
+              {data.rows.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-500">No fixed assets yet. Add one from Accounts → Add account → Fixed asset.</td></tr>}
+              {data.rows.map((r: any) => (
+                <tr key={r.ledger_id} className="border-t border-slate-100">
+                  <td className="px-4 py-2"><Link to={`/reports/ledger/${r.ledger_id}`} className="hover:text-brand-700 hover:underline">{r.name}</Link>{r.category && <p className="text-[11px] text-slate-500">{r.category}</p>}</td>
+                  <td>{r.rate ? `${(r.method ?? '').toUpperCase()} ${r.rate}%` : <span className="text-amber-700">No rate</span>}</td>
+                  <td className="text-right num">{money(r.opening)}</td><td className="text-right num">{r.additions ? money(r.additions) : ''}</td><td className="text-right num">{r.deletions ? money(r.deletions) : ''}</td>
+                  <td className="text-right font-semibold num">{money(r.depreciation)}</td><td className="text-right num">{r.posted ? money(r.posted) : ''}</td><td className="px-4 text-right num">{money(r.closing)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot className="border-t-2 border-slate-800 bg-slate-50 font-bold"><tr><td className="px-4 py-2.5" colSpan={5}>Total</td><td className="text-right num">{money(data.total)}</td><td colSpan={2} /></tr></tfoot>
+          </table>
+        </Card>
+      )}
+      {data && data.to_post > 0 && (
+        <div className="no-print mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
+          <p className="text-sm">₹{money(data.to_post)} is not posted yet. Posting makes one journal on {date(to)}: Depreciation Dr, each asset Cr.</p>
+          <Button loading={busy} onClick={postIt}>Post depreciation</Button>
+        </div>
       )}
     </div>
   )

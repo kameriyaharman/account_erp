@@ -57,7 +57,7 @@ class ReportService
             ->where('e.ledger_id', $ledger->id)
             ->whereBetween('e.date', [$from, $to])
             ->orderBy('e.date')->orderBy('e.id')
-            ->get(['e.date', 'e.debit', 'e.credit', 'e.voucher_id', 'v.type', 'v.number', 'v.narration', 'v.party_name']);
+            ->get(['e.date', 'e.debit', 'e.credit', 'e.voucher_id', 'v.type', 'v.number', 'v.narration', 'v.party_name', 'v.reference_no']);
 
         // name of the other side of each voucher, for a readable "particulars" column
         $others = DB::table('ledger_entries as e')->join('ledgers as l', 'l.id', '=', 'e.ledger_id')
@@ -71,7 +71,7 @@ class ReportService
             return [
                 'date' => $r->date, 'voucher_id' => $r->voucher_id, 'type' => $r->type, 'number' => $r->number,
                 'particulars' => optional($others->get($r->voucher_id))->first()->name ?? $r->party_name,
-                'narration' => $r->narration, 'debit' => (float) $r->debit, 'credit' => (float) $r->credit,
+                'narration' => $r->narration, 'reference' => $r->reference_no, 'debit' => (float) $r->debit, 'credit' => (float) $r->credit,
                 'balance' => $running,
             ];
         });

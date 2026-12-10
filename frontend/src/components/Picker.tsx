@@ -60,6 +60,8 @@ export function Picker({ options, value, onChange, placeholder = 'Search…', on
               else if (onCreate && text.trim()) { onCreate(text.trim()); setOpen(false) }
             }
             if (e.key === 'Escape') setOpen(false)
+            // Tally: Alt+C in an account / party box creates a new one without leaving the entry
+            if (e.altKey && !e.ctrlKey && e.key.toLowerCase() === 'c' && onCreate) { e.preventDefault(); e.stopPropagation(); onCreate(text.trim()); setOpen(false) }
           }}
         />
         <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
@@ -83,7 +85,7 @@ export function Picker({ options, value, onChange, placeholder = 'Search…', on
               {onCreate && (
                 <button type="button" onMouseDown={(e) => { e.preventDefault(); onCreate(text.trim()); setOpen(false) }}
                   className={cx('flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-sm font-semibold text-brand-700 hover:bg-brand-50', filtered.length === 0 && 'bg-brand-50/60')}>
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-brand-100"><Plus className="size-4" /></span> {createLabel ?? 'Add new'}{text.trim() && <span className="truncate font-normal text-slate-600">"{text.trim()}"</span>}
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-brand-100"><Plus className="size-4" /></span> {createLabel ?? 'Add new'}{text.trim() && <span className="truncate font-normal text-slate-600">"{text.trim()}"</span>}<kbd className="ml-auto hidden shrink-0 rounded bg-white px-1.5 text-[10px] font-semibold text-slate-500 ring-1 ring-slate-200 md:inline">Alt+C</kbd>
                 </button>
               )}
               {onUseText && text.trim() && (

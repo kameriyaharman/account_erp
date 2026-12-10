@@ -2,9 +2,9 @@ import { IfscField } from '../components/IfscField'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Pencil, Plus } from 'lucide-react'
-import { ApiError, api, post, put } from '../lib/api'
-import { useLedgers, type Ledger } from '../lib/hooks'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { ApiError, api, del, post, put } from '../lib/api'
+import { type Ledger } from '../lib/hooks'
 import { money } from '../lib/format'
 import { Badge, Button, Card, ErrorBox, Field, Input, SearchInput, Modal, PageHeader, Select, Spinner } from '../components/ui'
 
@@ -46,7 +46,7 @@ export default function Accounts() {
   const [search, setSearch] = useState('')
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<Ledger | null>(null)
-  const { data = [], isLoading } = useLedgers(undefined, search)
+  const { data = [], isLoading } = useQuery({ queryKey: ['ledgers', 'all-with-inactive', search], queryFn: () => api<{ data: Ledger[] }>('/ledgers', { query: { search, per_page: 5000, with_inactive: 1 } }).then((r) => r.data) })
   const grouped = data.reduce<Record<string, typeof data>>((acc, l) => { (acc[l.group?.name ?? 'Other'] ??= []).push(l); return acc }, {})
   return (
     <div>
@@ -63,6 +63,7 @@ export default function Accounts() {
                   <span className="flex shrink-0 items-center gap-2">
                     {Number(l.opening_balance) !== 0 && <span className="text-xs text-slate-500 num">Opening {money(Math.abs(Number(l.opening_balance)))} {Number(l.opening_balance) < 0 ? 'Cr' : 'Dr'}</span>}
                     {l.system_code && <Badge>Built-in</Badge>}
+                    {l.is_active === false && <Badge tone="amber">Inactive</Badge>}
                     {l.type === 'party'
                       ? <Link to={`/parties/${l.id}/edit`} className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-brand-700 hover:bg-brand-50" aria-label={`Edit ${l.name}`}><Pencil className="size-3" /> Edit</Link>
                       : l.type !== 'tax' && <button type="button" onClick={() => setEditing(l)} className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-brand-700 hover:bg-brand-50" aria-label={`Edit ${l.name}`}><Pencil className="size-3" /> Edit</button>}
@@ -79,6 +80,31 @@ export default function Accounts() {
   )
 }
 
+/** Common rates (Income Tax Act, WDV). The user can change them. */
+const ASSET_CATS: [string, number][] = [['Computers & software', 40], ['Plant & machinery', 15], ['Furniture & fittings', 10], ['Vehicles (car, bike)', 15], ['Building', 10], ['Mobile & electronics', 15], ['Other', 15]]
+export type Dep = { asset_category: string; dep_method: string; dep_rate: string; dep_from: string; residual_value: string }
+export const emptyDep: Dep = { asset_category: '', dep_method: 'wdv', dep_rate: '', dep_from: '', residual_value: '' }
+export const depPayload = (d: Dep) => ({ asset_category: d.asset_category || null, dep_method: d.dep_rate ? d.dep_method : null, dep_rate: d.dep_rate || null, dep_from: d.dep_from || null, residual_value: d.residual_value || null })
+
+/** Depreciation settings for a fixed asset: category, WDV or SLM, rate, put-to-use date, scrap value. */
+export function DepFields({ d, set }: { d: Dep; set: (d: Dep) => void }) {
+  return (
+    <div className="space-y-3 rounded-xl border border-slate-200 p-3">
+      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Depreciation</p>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Asset type"><Select value={d.asset_category} onChange={(e) => { const c = ASSET_CATS.find(([n]) => n === e.target.value); set({ ...d, asset_category: e.target.value, dep_rate: d.dep_rate || (c ? String(c[1]) : '') }) }}>
+          <option value="">Choose…</option>{ASSET_CATS.map(([n, r]) => <option key={n} value={n}>{n} ({r}%)</option>)}
+        </Select></Field>
+        <Field label="Method"><Select value={d.dep_method} onChange={(e) => set({ ...d, dep_method: e.target.value })}><option value="wdv">WDV (on reducing value)</option><option value="slm">SLM (same amount every year)</option></Select></Field>
+        <Field label="Rate % per year"><Input inputMode="decimal" value={d.dep_rate} onChange={(e) => set({ ...d, dep_rate: e.target.value })} placeholder="e.g. 15" /></Field>
+        <Field label="Put to use on" hint="Leave blank for the purchase date"><Input type="date" value={d.dep_from} onChange={(e) => set({ ...d, dep_from: e.target.value })} /></Field>
+        <Field label="Scrap value ₹" hint="Value left at the end (optional)"><Input inputMode="decimal" value={d.residual_value} onChange={(e) => set({ ...d, residual_value: e.target.value })} /></Field>
+      </div>
+      <p className="text-xs text-slate-500">Depreciation is worked out for the days the asset was used. Review and post it from Reports → Depreciation.</p>
+    </div>
+  )
+}
+
 /** Rename an account or set its opening balance (e.g. owner's / each partner's capital on the books start date). */
 export function EditAccount({ ledger, onClose }: { ledger: Ledger; onClose: () => void }) {
   const qc = useQueryClient()
@@ -86,11 +112,24 @@ export function EditAccount({ ledger, onClose }: { ledger: Ledger; onClose: () =
   const capital = ledger.group?.name === 'Capital Account' || ledger.group?.name?.includes('Loan')
   const [f, setF] = useState({ name: ledger.name, opening_balance: ob ? String(Math.abs(ob)) : '', opening_side: ob < 0 || (!ob && capital) ? 'cr' : 'dr', bank_account_no: ledger.bank_account_no ?? '', bank_ifsc: ledger.bank_ifsc ?? '', bank_name: ledger.bank_name ?? '', bank_branch: ledger.bank_branch ?? '' })
   const isBank = ledger.type === 'bank'
+  const L = ledger as Ledger & Partial<Record<keyof Dep, any>>
+  const isAsset = ledger.group?.name === 'Fixed Assets' || !!L.dep_method
+  const [dep, setDep] = useState<Dep>({ asset_category: L.asset_category ?? '', dep_method: L.dep_method ?? 'wdv', dep_rate: L.dep_rate ? String(Number(L.dep_rate)) : '', dep_from: L.dep_from ? String(L.dep_from).slice(0, 10) : '', residual_value: L.residual_value ? String(Number(L.residual_value)) : '' })
+  const [confirmDel, setConfirmDel] = useState(false)
+  const [blocked, setBlocked] = useState('')
   const [error, setError] = useState<ApiError | null>(null)
+  const remove = async () => {
+    setError(null)
+    try { await del(`/ledgers/${ledger.id}`); qc.invalidateQueries(); onClose() } catch (e) { setConfirmDel(false); setBlocked((e as ApiError).message) }
+  }
+  const setActive = async (active: boolean) => {
+    try { await put(`/ledgers/${ledger.id}`, { name: ledger.name, type: ledger.type, group_id: ledger.group_id, is_active: active }); qc.invalidateQueries(); onClose() } catch (e) { setError(e as ApiError) }
+  }
   const save = async () => {
     setError(null)
     try {
       await put(`/ledgers/${ledger.id}`, { name: f.name, type: ledger.type, group_id: ledger.group_id, opening_balance: f.opening_balance || 0, opening_side: f.opening_side,
+        ...(isAsset ? depPayload(dep) : {}),
         ...(isBank ? { bank_account_no: f.bank_account_no.trim() || null, bank_ifsc: f.bank_ifsc.trim().toUpperCase() || null, bank_name: f.bank_name.trim() || null, bank_branch: f.bank_branch.trim() || null } : {}) })
       qc.invalidateQueries(); onClose()
     } catch (e) { setError(e as ApiError) }
@@ -116,7 +155,25 @@ export function EditAccount({ ledger, onClose }: { ledger: Ledger; onClose: () =
           </div>
         )}
         {ledger.group?.name === 'Capital Account' && <p className="text-xs text-slate-500">Partnership or company? Add one capital account per partner / director (Add account → Capital) and give each its own opening balance.</p>}
+        {isAsset && <DepFields d={dep} set={setDep} />}
         <Button className="w-full" onClick={save}>Save</Button>
+        {!ledger.system_code && (
+          <div className="border-t border-slate-100 pt-3">
+            {blocked ? (
+              <div className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+                <p>{blocked}</p>
+                <Button variant="secondary" className="mt-2" onClick={() => setActive(false)}>Mark inactive</Button>
+              </div>
+            ) : confirmDel ? (
+              <div className="flex flex-wrap items-center gap-2 text-sm"><span className="flex-1">Delete {ledger.name}? This cannot be undone.</span><Button variant="secondary" onClick={() => setConfirmDel(false)}>Keep it</Button><Button variant="danger" onClick={remove}>Yes, delete</Button></div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => setConfirmDel(true)} className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold text-red-600 hover:bg-red-50"><Trash2 className="size-4" /> Delete account</button>
+                {ledger.is_active === false && <Button variant="secondary" onClick={() => setActive(true)}>Make active again</Button>}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </Modal>
   )
@@ -126,6 +183,7 @@ export function AddAccount({ open, onClose, kind = 'bank' }: { open: boolean; on
   const qc = useQueryClient()
   const groups = useQuery({ queryKey: ['groups'], queryFn: () => api<{ id: number; name: string }[]>('/groups') })
   const [f, setF] = useState({ name: '', kind, opening_balance: '', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '' })
+  const [dep, setDep] = useState<Dep>(emptyDep)
   const [error, setError] = useState<ApiError | null>(null)
 
   const save = async () => {
@@ -134,8 +192,8 @@ export function AddAccount({ open, onClose, kind = 'bank' }: { open: boolean; on
     const group_id = kind.group ? groups.data?.find((g) => g.name === kind.group)?.id : undefined
     const credit = kind.credit
     try {
-      await post('/ledgers', { name: f.name, type: f.kind === 'bank' ? 'bank' : 'general', group_id, opening_balance: f.opening_balance || 0, opening_side: credit ? 'cr' : 'dr', bank_account_no: f.bank_account_no || null, bank_ifsc: f.bank_ifsc || null, bank_name: f.bank_name || null, bank_branch: f.bank_branch || null })
-      qc.invalidateQueries({ queryKey: ['ledgers'] })
+      await post('/ledgers', { name: f.name, type: f.kind === 'bank' ? 'bank' : 'general', group_id, opening_balance: f.opening_balance || 0, opening_side: credit ? 'cr' : 'dr', bank_account_no: f.bank_account_no || null, bank_ifsc: f.bank_ifsc || null, bank_name: f.bank_name || null, bank_branch: f.bank_branch || null, ...(f.kind === 'fixed_asset' ? depPayload(dep) : {}) })
+      qc.invalidateQueries({ queryKey: ['ledgers'] }); setDep(emptyDep)
       setF({ name: '', kind: 'bank', opening_balance: '', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '' })
       onClose()
     } catch (e) { setError(e as ApiError) }
@@ -151,6 +209,7 @@ export function AddAccount({ open, onClose, kind = 'bank' }: { open: boolean; on
         <Field label="Name" error={error?.field('name')}><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder={f.kind === 'bank' ? 'e.g. HDFC Current A/c' : 'e.g. Shop Rent'} /></Field>
         {f.kind === 'bank' && <div className="grid grid-cols-2 gap-3"><Field label="Account no."><Input value={f.bank_account_no} onChange={(e) => setF({ ...f, bank_account_no: e.target.value })} /></Field><IfscField value={f.bank_ifsc} onChange={(v) => setF((p) => ({ ...p, bank_ifsc: v }))} onResult={(r) => setF((p) => ({ ...p, bank_name: r.bank ?? '', bank_branch: r.branch ?? '' }))} /></div>}
         {!KINDS.find((k) => k.value === f.kind)?.noOpening && <Field label="Opening balance ₹"><Input inputMode="decimal" value={f.opening_balance} onChange={(e) => setF({ ...f, opening_balance: e.target.value })} /></Field>}
+        {f.kind === 'fixed_asset' && <DepFields d={dep} set={setDep} />}
         <Button className="w-full" onClick={save}>Save account</Button>
       </div>
     </Modal>

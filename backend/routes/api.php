@@ -68,6 +68,11 @@ Route::prefix('v1')->group(function () {
                 Route::get('gst-summary', [ReportController::class, 'gstSummary']);
                 Route::get('hsn', [ReportController::class, 'hsn']);
                 Route::get('register/{type}', [ReportController::class, 'register']);
+                Route::get('depreciation', [ReportController::class, 'depreciation']);
+                Route::get('gstr1', [ReportController::class, 'gstr1']);
+                Route::get('gstr1/{format}', [ReportController::class, 'gstr1File']);
+                Route::post('gstr1/email', [ReportController::class, 'gstr1Email']);
+                Route::post('depreciation/post', [ReportController::class, 'postDepreciation']);
                 Route::get('group/{group}', [ReportController::class, 'group'])->whereNumber('group');
                 Route::get('outstanding/{kind}', [ReportController::class, 'outstanding']);
             });
@@ -76,6 +81,8 @@ Route::prefix('v1')->group(function () {
             Route::get('bank/lines', [BankController::class, 'lines']);
             Route::post('bank/lines/post', [BankController::class, 'post']);
             Route::post('bank/lines/{line}/ignore', [BankController::class, 'ignore']);
+            Route::put('bank/lines/{line}', [BankController::class, 'update']);
+            Route::post('bank/lines/ignore', [BankController::class, 'ignoreMany']);
             Route::get('bank/reconciliation/{ledger}', [BankController::class, 'reconciliation']);
             Route::put('bank/entries/{entry}/clear', [BankController::class, 'clear']);
 

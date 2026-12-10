@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToCompany;
+use App\Models\Concerns\StoresPlainDates;
 use App\Support\IndianStates;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -10,7 +11,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Ledger extends Model
 {
-    use BelongsToCompany;
+    use BelongsToCompany, StoresPlainDates;
+
+    protected array $plainDates = ['dep_from'];
 
     public const TYPES = ['party', 'bank', 'cash', 'tax', 'sales', 'purchase', 'general'];
 
@@ -18,6 +21,7 @@ class Ledger extends Model
         'company_id', 'group_id', 'name', 'code', 'type', 'tax_head', 'tax_side', 'opening_balance', 'gstin',
         'gst_type', 'state_code', 'pan', 'tan', 'tds_section', 'bank_name', 'bank_branch', 'address', 'city', 'pincode', 'ship_to', 'phone', 'email', 'credit_days',
         'credit_limit', 'is_msme', 'bank_account_no', 'bank_ifsc', 'system_code', 'is_active',
+        'asset_category', 'dep_method', 'dep_rate', 'dep_from', 'residual_value',
     ];
 
     protected $appends = ['state_name'];
@@ -30,6 +34,8 @@ class Ledger extends Model
             'is_msme' => 'boolean',
             'ship_to' => 'array',
             'is_active' => 'boolean',
+            'dep_rate' => 'decimal:2',
+            'residual_value' => 'decimal:2',
         ];
     }
 

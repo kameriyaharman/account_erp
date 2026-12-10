@@ -5,12 +5,17 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AccountGroup;
 use App\Models\AuditLog;
+use App\Models\BankRule;
+use App\Models\BankStatementLine;
 use App\Models\Ledger;
 use App\Models\LedgerEntry;
+use App\Models\Voucher;
+use App\Models\VoucherItem;
 use App\Support\CurrentCompany;
 use App\Support\Gstin;
 use App\Support\IndianStates;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class LedgerController extends Controller
@@ -20,6 +25,7 @@ class LedgerController extends Controller
         $this->ensureCan($request, 'masters.view');
 
         return Ledger::with('group:id,name')
+            ->when(! $request->boolean('with_inactive'), fn ($q) => $q->where(fn ($q) => $q->where('is_active', true)->orWhereNull('is_active')))
             ->when($request->type, fn ($q, $t) => $q->whereIn('type', explode(',', $t)))
             ->when($request->search, fn ($q, $s) => $q->where(fn ($q) => $q->where('name', 'like', "%{$s}%")
                 ->orWhere('gstin', 'like', "%{$s}%")->orWhere('phone', 'like', "%{$s}%")))
@@ -59,13 +65,31 @@ class LedgerController extends Controller
         return $ledger->load('group');
     }
 
+    /**
+     * Delete an account only when nothing uses it, so old books never break.
+     * If it is used, say where, and offer to mark it inactive (hidden from lists, history kept).
+     */
     public function destroy(Request $request, Ledger $ledger)
     {
         $this->ensureCan($request, 'masters.delete');
-        abort_if($ledger->system_code !== null, 422, 'Built-in accounts cannot be deleted.');
-        abort_if(LedgerEntry::where('ledger_id', $ledger->id)->exists(), 422, 'This account has entries. Mark it inactive instead.');
-        AuditLog::record('deleted', $ledger, $ledger->toArray());
-        $ledger->delete();
+        abort_if($ledger->system_code !== null, 422, 'This is a built-in account, so it cannot be deleted. You can rename it.');
+        $uses = array_filter([
+            ($n = LedgerEntry::where('ledger_id', $ledger->id)->count()) ? "{$n} ledger entries" : null,
+            ($n = Voucher::where('party_ledger_id', $ledger->id)->count()) ? "{$n} bills or documents" : null,
+            ($n = VoucherItem::where('ledger_id', $ledger->id)->count()) ? "{$n} bill lines" : null,
+            ($n = BankStatementLine::where('bank_ledger_id', $ledger->id)->count()) ? "{$n} bank statement lines" : null,
+        ]);
+        if ($uses) {
+            return response()->json([
+                'message' => 'This account is used in '.implode(', ', $uses).', so deleting it would break your old books. Mark it inactive instead: it will be hidden from lists but its history stays.',
+                'can_deactivate' => true,
+            ], 422);
+        }
+        DB::transaction(function () use ($ledger) {
+            BankRule::where('ledger_id', $ledger->id)->delete();
+            AuditLog::record('deleted', $ledger, $ledger->toArray());
+            $ledger->delete();
+        });
 
         return response()->noContent();
     }
@@ -132,6 +156,11 @@ class LedgerController extends Controller
             'bank_account_no' => 'nullable|string|max:30',
             'bank_ifsc' => 'nullable|string|max:11',
             'is_active' => 'nullable|boolean',
+            'asset_category' => 'nullable|string|max:60',
+            'dep_method' => 'nullable|in:wdv,slm',
+            'dep_rate' => 'nullable|numeric|min:0|max:100',
+            'dep_from' => 'nullable|date',
+            'residual_value' => 'nullable|numeric|min:0',
         ]);
 
         if (! empty($data['gstin'])) {

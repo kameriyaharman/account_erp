@@ -8,9 +8,9 @@ export type State = { code: string; name: string }
 export const useStates = () => useQuery({ queryKey: ['states'], queryFn: () => api<State[]>('/states'), staleTime: Infinity })
 
 export const useLedgers = (type?: string, search?: string) =>
-  useQuery({ queryKey: ['ledgers', type, search], queryFn: () => api<{ data: Ledger[] }>('/ledgers', { query: { type, search, per_page: 200 } }).then((r) => r.data) })
+  useQuery({ queryKey: ['ledgers', type, search], queryFn: () => api<{ data: Ledger[] }>('/ledgers', { query: { type, search, per_page: 5000 } }).then((r) => r.data) })
 
 export const useItems = (search?: string) =>
-  useQuery({ queryKey: ['items', search], queryFn: () => api<{ data: Item[] }>('/items', { query: { search, per_page: 200 } }).then((r) => r.data) })
+  useQuery({ queryKey: ['items', search], queryFn: () => api<{ data: Item[] }>('/items', { query: { search, per_page: 5000 } }).then((r) => r.data) })
 
 export const useUnits = () => useQuery({ queryKey: ['units'], queryFn: () => api<{ id: number; name: string; label?: string }[]>('/units') })

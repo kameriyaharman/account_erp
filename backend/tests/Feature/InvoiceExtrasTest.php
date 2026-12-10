@@ -3,9 +3,11 @@
 namespace Tests\Feature;
 
 use App\Models\AccountGroup;
+use App\Models\Company;
 use App\Models\Ledger;
 use App\Support\Gstin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 class InvoiceExtrasTest extends TestCase
@@ -179,6 +181,59 @@ class InvoiceExtrasTest extends TestCase
         $ca = collect($bs)->firstWhere('label', 'Current Assets');
         $this->assertEquals(680, collect($ca['children'])->firstWhere('label', 'Sundry Debtors')['amount']);
         $this->assertEquals($group, collect($ca['children'])->firstWhere('label', 'Sundry Debtors')['group_id']);
+    }
+
+    public function test_depreciation_wdv_and_ledger_delete_rules(): void
+    {
+        $fa = AccountGroup::withoutGlobalScopes()->where('company_id', $this->companyId)->where('system_code', 'fixed_assets')->value('id');
+        $from = Company::fyStartFor(now())->toDateString();
+        $laptop = $this->api('POST', 'ledgers', ['name' => 'Laptop', 'type' => 'general', 'group_id' => $fa, 'opening_balance' => 100000, 'opening_side' => 'dr',
+            'dep_method' => 'wdv', 'dep_rate' => 40, 'asset_category' => 'Computers'])->assertCreated()->json('id');
+        $to = Carbon::parse($from)->addYear()->subDay()->toDateString();
+        $s = $this->api('GET', 'reports/depreciation', ['from' => $from, 'to' => $to])->assertOk()->json();
+        $this->assertEquals(40000, $s['rows'][0]['depreciation']);
+        $this->api('POST', "reports/depreciation/post?from={$from}&to={$to}")->assertCreated();
+        $s = $this->api('GET', 'reports/depreciation', ['from' => $from, 'to' => $to])->json();
+        $this->assertEquals(40000, $s['rows'][0]['posted']);
+        $this->assertEquals(0, $s['to_post']);
+        $this->api('POST', "reports/depreciation/post?from={$from}&to={$to}")->assertStatus(422);
+        $this->assertEquals(60000, $this->api('GET', "reports/ledger/{$laptop}", ['from' => $from, 'to' => $to])->json('closing'));
+
+        // used account cannot be deleted; an unused one can
+        $this->api('DELETE', "ledgers/{$laptop}")->assertStatus(422)->assertJsonPath('can_deactivate', true);
+        $spare = $this->api('POST', 'ledgers', ['name' => 'Spare capital', 'type' => 'general'])->assertCreated()->json('id');
+        $this->api('DELETE', "ledgers/{$spare}")->assertNoContent();
+        $this->api('PUT', "ledgers/{$laptop}", ['name' => 'Laptop', 'type' => 'general', 'is_active' => false])->assertOk();
+        $this->assertNotContains($laptop, collect($this->api('GET', 'ledgers')->json('data'))->pluck('id'));
+        $this->assertContains($laptop, collect($this->api('GET', 'ledgers?with_inactive=1')->json('data'))->pluck('id'));
+    }
+
+    public function test_gstr1_tables_json_and_excel(): void
+    {
+        $b2b = $this->party(); // registered, same state (27)
+        $this->sale($b2b)->assertCreated();
+        $retail = $this->api('POST', 'ledgers', ['name' => 'Walk-in', 'type' => 'party', 'party_kind' => 'customer', 'state_code' => '27'])->assertCreated()->json('id');
+        $this->api('POST', 'vouchers', ['type' => 'sales', 'date' => now()->toDateString(), 'party_ledger_id' => $retail,
+            'items' => [['description' => 'Cap', 'hsn_sac' => '6505', 'qty' => 1, 'rate' => 100, 'gst_rate' => 12]]])->assertCreated();
+        $far = $this->api('POST', 'ledgers', ['name' => 'Delhi Buyer', 'type' => 'party', 'party_kind' => 'customer', 'state_code' => '07'])->assertCreated()->json('id');
+        $this->api('POST', 'vouchers', ['type' => 'sales', 'date' => now()->toDateString(), 'party_ledger_id' => $far,
+            'items' => [['description' => 'Machine', 'hsn_sac' => '8479', 'qty' => 1, 'rate' => 200000, 'gst_rate' => 18]]])->assertCreated();
+
+        $g = $this->api('GET', 'reports/gstr1')->assertOk()->json();
+        $this->assertCount(1, $g['sections']['b2b']);
+        $this->assertSame('R', $g['sections']['b2b'][0]['inv'][0]['inv_typ']);
+        $this->assertCount(1, $g['sections']['b2cl']);
+        $this->assertSame('07', $g['sections']['b2cl'][0]['pos']);
+        $this->assertEquals(100, $g['sections']['b2cs'][0]['txval']);
+        $this->assertSame('INTRA', $g['sections']['b2cs'][0]['sply_ty']);
+        $this->assertNotEmpty($g['sections']['hsn']['hsn_b2c']);
+        $this->assertEquals(3, $g['sections']['doc_issue']['doc_det'][0]['docs'][0]['totnum']);
+        $this->assertNotEmpty($g['issues']); // the Bottle line has no HSN
+        $json = json_decode($this->api('GET', 'reports/gstr1/json')->assertOk()->streamedContent(), true);
+        $this->assertSame('hash', $json['hash']);
+        $this->assertArrayHasKey('b2cl', $json);
+        $this->api('GET', 'reports/gstr1/excel')->assertOk();
+        $this->api('POST', 'reports/gstr1/email', ['email' => 'ca@example.com'])->assertStatus(409);
     }
 
     public function test_quotation_and_orders_do_not_touch_books_and_convert_to_invoice(): void

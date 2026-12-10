@@ -136,3 +136,14 @@ sudo supervisorctl restart cleartally-queue
 ## Shared hosting (cPanel)
 
 Works too: point the domain's document root to `frontend/dist`, put `backend` outside `public_html`, and add an `api` folder that serves `backend/public/index.php` (or use a subdomain `api.` with `VITE_API_URL=https://api.yourdomain/api/v1` at build time). Queue can run with `QUEUE_CONNECTION=sync` if no Supervisor is available.
+
+## Email (GSTR-1 to CA)
+
+Railway's Hobby plan blocks SMTP, so ClearTally sends mail through Brevo's HTTPS API (free, 300 mails a day).
+Create a free Brevo account, verify a sender email, make an API key, then set these variables on the app service:
+
+- `BREVO_API_KEY`: the key from Brevo → SMTP & API → API keys
+- `MAIL_FROM_ADDRESS`: the verified sender email
+- `MAIL_FROM_NAME`: optional, e.g. ClearTally
+
+Without them, the GSTR-1 page offers download + "Open my email app" instead.

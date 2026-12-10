@@ -50,9 +50,43 @@ class BankController extends Controller
             'lines.*.ledger_id' => ['required', 'integer', Rule::exists('ledgers', 'id')->where('company_id', $companyId)],
         ]);
 
-        $posted = $this->service->post(collect($data['lines'])->pluck('ledger_id', 'id')->all());
+        $choices = collect($data['lines'])->pluck('ledger_id', 'id')->all();
+        // lines already posted (e.g. a second click or another tab) are skipped, never posted twice
+        $pending = BankStatementLine::whereIn('id', array_keys($choices))->where('status', 'pending')->pluck('id')->all();
+        $posted = $this->service->post(array_intersect_key($choices, array_flip($pending)));
 
-        return ['posted' => $posted->count()];
+        return ['posted' => $posted->count(), 'skipped' => count($choices) - $posted->count()];
+    }
+
+    /** Correct a line that was read wrongly from the PDF, before posting it. */
+    public function update(Request $request, BankStatementLine $line)
+    {
+        $this->ensureCan($request, 'bank.import');
+        abort_if(in_array($line->status, ['posted', 'matched'], true), 422, 'This line is already in your books. Edit the entry instead.');
+        $data = $request->validate([
+            'date' => 'required|date',
+            'description' => 'required|string|max:1000',
+            'reference' => 'nullable|string|max:100',
+            'withdrawal' => 'nullable|numeric|min:0',
+            'deposit' => 'nullable|numeric|min:0',
+        ]);
+        $w = round((float) ($data['withdrawal'] ?? 0), 2);
+        $d = round((float) ($data['deposit'] ?? 0), 2);
+        abort_unless(($w > 0) xor ($d > 0), 422, 'Enter either money out or money in, not both.');
+        $line->update([...$data, 'withdrawal' => $w, 'deposit' => $d]);
+
+        return $line->fresh(['suggestedLedger:id,name,type']);
+    }
+
+    /** Ignore or restore many lines at once. */
+    public function ignoreMany(Request $request)
+    {
+        $this->ensureCan($request, 'bank.import');
+        $data = $request->validate(['ids' => 'required|array|min:1', 'ids.*' => 'integer', 'ignore' => 'required|boolean']);
+        $n = BankStatementLine::whereIn('id', $data['ids'])->where('status', $data['ignore'] ? 'pending' : 'ignored')
+            ->update(['status' => $data['ignore'] ? 'ignored' : 'pending']);
+
+        return ['changed' => $n];
     }
 
     public function ignore(Request $request, BankStatementLine $line)
