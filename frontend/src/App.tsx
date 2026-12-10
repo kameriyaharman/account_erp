@@ -12,7 +12,7 @@ import { StockJournalForm } from './pages/StockJournal'
 import { PartyForm, PartyList } from './pages/Parties'
 import { ItemForm, ItemList } from './pages/Items'
 import Accounts from './pages/Accounts'
-import { BalanceSheet, CashBankBook, DayBook, Gst, LedgerReport, Outstanding, ProfitLoss, Register, ReportsHome, StockReport, TrialBalance } from './pages/Reports'
+import { BalanceSheet, CashBankBook, DayBook, Gst, LedgerReport, Outstanding, ProfitLoss, Register, ReportsHome, StockReport, StockItemReport, TrialBalance } from './pages/Reports'
 import { NewCompany, Settings } from './pages/Settings'
 import Bank from './pages/Bank'
 import DataTools from './pages/DataTools'
@@ -84,6 +84,7 @@ export default function App() {
         <Route path="reports/cash-book" element={<CashBankBook kind="cash" />} />
         <Route path="reports/bank-book" element={<CashBankBook kind="bank" />} />
         <Route path="reports/stock" element={<StockReport />} />
+        <Route path="reports/stock/:id" element={<StockItemReport />} />
         <Route path="reports/outstanding" element={<Outstanding />} />
         <Route path="reports/register/:type" element={<Register />} />
         <Route path="gst" element={<Gst />} />

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Company;
+use App\Models\Item;
 use App\Models\Ledger;
 use App\Services\ReportService;
 use App\Services\StatementLayout;
@@ -69,6 +70,13 @@ class ReportController extends Controller
         [, $to] = $this->period($request);
 
         return [...$this->reports->balanceSheet($to), 'layout' => app(StatementLayout::class)->balanceSheet($to)];
+    }
+
+    public function stockItem(Request $request, Item $item)
+    {
+        [$from, $to] = $this->period($request);
+
+        return $this->reports->stockItem($item->load('unit'), $from, $to);
     }
 
     public function stock(Request $request)

@@ -64,6 +64,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('profit-loss', [ReportController::class, 'profitAndLoss']);
                 Route::get('balance-sheet', [ReportController::class, 'balanceSheet']);
                 Route::get('stock', [ReportController::class, 'stock']);
+                Route::get('stock/{item}', [ReportController::class, 'stockItem'])->whereNumber('item');
                 Route::get('gst-summary', [ReportController::class, 'gstSummary']);
                 Route::get('hsn', [ReportController::class, 'hsn']);
                 Route::get('register/{type}', [ReportController::class, 'register']);

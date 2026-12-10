@@ -34,6 +34,14 @@ const KINDS: { value: string; label: string; group?: string; credit: boolean; no
   { value: 'reserves', label: 'Reserves & surplus', group: 'Reserves & Surplus', credit: true },
 ]
 
+const KIND_GROUPS: [string, string[]][] = [
+  ['Bank', ['bank', 'bank_od']],
+  ['Expenses and income (Profit & Loss)', ['indirect_expense', 'direct_expense', 'indirect_income', 'direct_income', 'income_tax_company']],
+  ['Capital (owner / partners / directors)', ['capital', 'drawings', 'income_tax_owner', 'reserves']],
+  ['Assets (what you own)', ['fixed_asset', 'investment', 'loans_advances', 'deposit', 'current_asset']],
+  ['Loans and liabilities (what you owe)', ['secured_loan', 'unsecured_loan', 'advance_customer', 'current_liability', 'provision', 'tax_provision']],
+]
+
 export default function Accounts() {
   const [search, setSearch] = useState('')
   const [open, setOpen] = useState(false)
@@ -42,7 +50,7 @@ export default function Accounts() {
   const grouped = data.reduce<Record<string, typeof data>>((acc, l) => { (acc[l.group?.name ?? 'Other'] ??= []).push(l); return acc }, {})
   return (
     <div>
-      <PageHeader title="Accounts" subtitle="Your chart of accounts. Common ones are already set up." actions={<Button onClick={() => setOpen(true)}><Plus className="size-4" /> Add account</Button>} />
+      <PageHeader title="Accounts" subtitle="Your chart of accounts. Tap Edit to change a name, opening balance or bank details. Tap a name to see its ledger." actions={<Button onClick={() => setOpen(true)}><Plus className="size-4" /> Add account</Button>} />
       <SearchInput placeholder="Search accounts" value={search} onChange={(e) => setSearch(e.target.value)} className="mb-4" />
       {isLoading ? <Spinner /> : (
         <div className="grid gap-4 md:grid-cols-2">
@@ -55,7 +63,9 @@ export default function Accounts() {
                   <span className="flex shrink-0 items-center gap-2">
                     {Number(l.opening_balance) !== 0 && <span className="text-xs text-slate-500 num">Opening {money(Math.abs(Number(l.opening_balance)))} {Number(l.opening_balance) < 0 ? 'Cr' : 'Dr'}</span>}
                     {l.system_code && <Badge>Built-in</Badge>}
-                    {l.type !== 'party' && l.type !== 'tax' && <button type="button" onClick={() => setEditing(l)} className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-brand-700" aria-label={`Edit ${l.name}`}><Pencil className="size-3.5" /></button>}
+                    {l.type === 'party'
+                      ? <Link to={`/parties/${l.id}/edit`} className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-brand-700 hover:bg-brand-50" aria-label={`Edit ${l.name}`}><Pencil className="size-3" /> Edit</Link>
+                      : l.type !== 'tax' && <button type="button" onClick={() => setEditing(l)} className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-brand-700 hover:bg-brand-50" aria-label={`Edit ${l.name}`}><Pencil className="size-3" /> Edit</button>}
                   </span>
                 </div>
               ))}
@@ -70,7 +80,7 @@ export default function Accounts() {
 }
 
 /** Rename an account or set its opening balance (e.g. owner's / each partner's capital on the books start date). */
-function EditAccount({ ledger, onClose }: { ledger: Ledger; onClose: () => void }) {
+export function EditAccount({ ledger, onClose }: { ledger: Ledger; onClose: () => void }) {
   const qc = useQueryClient()
   const ob = Number(ledger.opening_balance)
   const capital = ledger.group?.name === 'Capital Account' || ledger.group?.name?.includes('Loan')
@@ -112,10 +122,10 @@ function EditAccount({ ledger, onClose }: { ledger: Ledger; onClose: () => void 
   )
 }
 
-function AddAccount({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function AddAccount({ open, onClose, kind = 'bank' }: { open: boolean; onClose: () => void; kind?: string }) {
   const qc = useQueryClient()
   const groups = useQuery({ queryKey: ['groups'], queryFn: () => api<{ id: number; name: string }[]>('/groups') })
-  const [f, setF] = useState({ name: '', kind: 'bank', opening_balance: '', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '' })
+  const [f, setF] = useState({ name: '', kind, opening_balance: '', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '' })
   const [error, setError] = useState<ApiError | null>(null)
 
   const save = async () => {
@@ -135,7 +145,9 @@ function AddAccount({ open, onClose }: { open: boolean; onClose: () => void }) {
     <Modal open={open} onClose={onClose} title="Add account">
       <ErrorBox error={error} />
       <div className="space-y-4">
-        <Field label="What kind of account?"><Select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}</Select></Field>
+        <Field label="What kind of account?"><Select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>
+          {KIND_GROUPS.map(([title, values]) => <optgroup key={title} label={title}>{KINDS.filter((k) => values.includes(k.value)).map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}</optgroup>)}
+        </Select></Field>
         <Field label="Name" error={error?.field('name')}><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder={f.kind === 'bank' ? 'e.g. HDFC Current A/c' : 'e.g. Shop Rent'} /></Field>
         {f.kind === 'bank' && <div className="grid grid-cols-2 gap-3"><Field label="Account no."><Input value={f.bank_account_no} onChange={(e) => setF({ ...f, bank_account_no: e.target.value })} /></Field><IfscField value={f.bank_ifsc} onChange={(v) => setF((p) => ({ ...p, bank_ifsc: v }))} onResult={(r) => setF((p) => ({ ...p, bank_name: r.bank ?? '', bank_branch: r.branch ?? '' }))} /></div>}
         {!KINDS.find((k) => k.value === f.kind)?.noOpening && <Field label="Opening balance ₹"><Input inputMode="decimal" value={f.opening_balance} onChange={(e) => setF({ ...f, opening_balance: e.target.value })} /></Field>}

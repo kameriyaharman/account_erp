@@ -16,6 +16,8 @@ export function PartyList() {
   const [search, setSearch] = useState('')
   const [tab, setTab] = useState<'all' | 'customer' | 'supplier'>('all')
   const { data = [], isLoading } = useLedgers('party', search)
+  // partners' capital, loans, banks etc. are not parties, but people search for them here too
+  const others = useLedgers('general,bank,cash', search.trim().length >= 2 ? search : '__none__').data ?? []
   const rows = data.filter((p) => tab === 'all' || (tab === 'supplier') === isSupplier(p))
   const count = (t: 'customer' | 'supplier') => data.filter((p) => (t === 'supplier') === isSupplier(p)).length
   return (
@@ -29,7 +31,7 @@ export function PartyList() {
       <SearchInput placeholder="Search by name, GSTIN or phone" value={search} onChange={(e) => setSearch(e.target.value)} className="mb-4" />
       <Card>
         {isLoading ? <Spinner /> : rows.length === 0 ? (
-          <Empty icon={<Users className="size-6" />} title={tab === 'supplier' ? 'No suppliers yet' : tab === 'customer' ? 'No customers yet' : 'No customers or suppliers yet'} text="Add them once and pick them in every invoice." action={<Link to={`/parties/new${tab === 'supplier' ? '?kind=supplier' : ''}`}><Button>Add first one</Button></Link>} />
+          search.trim() ? <p className="p-6 text-center text-sm text-slate-500">No customer or supplier matches "{search}".</p> : <Empty icon={<Users className="size-6" />} title={tab === 'supplier' ? 'No suppliers yet' : tab === 'customer' ? 'No customers yet' : 'No customers or suppliers yet'} text="Add them once and pick them in every invoice." action={<Link to={`/parties/new${tab === 'supplier' ? '?kind=supplier' : ''}`}><Button>Add first one</Button></Link>} />
         ) : rows.map((p) => (
           <div key={p.id} className="flex items-center gap-3 border-b border-slate-100 px-4 py-3 transition-colors last:border-0 hover:bg-slate-50/70 md:px-5">
             <span className={`flex size-10 shrink-0 items-center justify-center rounded-full text-sm font-bold ${isSupplier(p) ? 'bg-indigo-50 text-indigo-600' : 'bg-brand-50 text-brand-700'}`}>{p.name.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase()}</span>
@@ -41,6 +43,22 @@ export function PartyList() {
           </div>
         ))}
       </Card>
+      {search.trim().length >= 2 && others.length > 0 && (
+        <>
+          <p className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wider text-slate-500">Other accounts matching "{search}" (partners, capital, loans, banks)</p>
+          <Card>
+            {others.map((l) => (
+              <div key={l.id} className="flex items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0 hover:bg-slate-50/70 md:px-5">
+                <Link to={`/reports/ledger/${l.id}`} className="min-w-0 flex-1">
+                  <p className="truncate font-semibold text-slate-800">{l.name}</p>
+                  <p className="truncate text-xs text-slate-500">{l.group?.name}</p>
+                </Link>
+                <Link to={`/reports/ledger/${l.id}`} className="rounded-lg px-3 py-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-50">Ledger</Link>
+              </div>
+            ))}
+          </Card>
+        </>
+      )}
     </div>
   )
 }

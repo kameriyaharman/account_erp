@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ImagePlus, Plus, Trash2 } from 'lucide-react'
+import { ImagePlus, Pencil, Plus, Trash2 } from 'lucide-react'
 import { ApiError, api, post, put } from '../lib/api'
 import { THEMES, imageToDataUrl, type ThemeKey } from '../lib/themes'
 import { GstinField, fillFromGstin } from '../components/GstinField'
 import { useAuth } from '../lib/auth'
-import { useLedgers, useStates } from '../lib/hooks'
+import { useLedgers, useStates, type Ledger } from '../lib/hooks'
+import { AddAccount, EditAccount } from './Accounts'
 import { Button, Card, ErrorBox, Field, Input, Modal, PageHeader, Select } from '../components/ui'
 
 const DEFAULT_TERMS = 'Goods once sold will not be taken back.\nInterest @18% p.a. will be charged if payment is delayed beyond the due date.\nSubject to local jurisdiction.'
@@ -49,6 +50,9 @@ export function Settings() {
   const { data: banks = [] } = useLedgers('bank')
   const [inv, setInv] = useState({ invoice_terms: '', invoice_note: '', upi_id: '', invoice_bank_ledger_id: '', invoice_theme: 'navy', invoice_layout: 'modern', logo: '', signature: '', udyam_no: '', udyam_type: '', udyam_activity: '' })
   const [imgErr, setImgErr] = useState('')
+  useEffect(() => { if (window.location.hash === '#series') setTimeout(() => document.getElementById('series')?.scrollIntoView({ behavior: 'smooth' }), 400) }, [])
+  const [opts, setOpts] = useState({ einvoice_on: false, wa_after_sale: false })
+  useEffect(() => { const st = company?.settings ?? {}; setOpts({ einvoice_on: !!st.einvoice_on, wa_after_sale: !!st.wa_after_sale }) }, [company])
   useEffect(() => { const st = company?.settings ?? {}; setInv({ invoice_terms: st.invoice_terms ?? DEFAULT_TERMS, invoice_note: st.invoice_note ?? 'Thank you for your business!', upi_id: st.upi_id ?? '', invoice_bank_ledger_id: st.invoice_bank_ledger_id ? String(st.invoice_bank_ledger_id) : '',
     invoice_theme: st.invoice_theme ?? 'navy', invoice_layout: st.invoice_layout ?? 'modern', logo: st.logo ?? '', signature: st.signature ?? '', udyam_no: st.udyam_no ?? '', udyam_type: st.udyam_type ?? '', udyam_activity: st.udyam_activity ?? '' }) }, [company])
   const pick = (k: 'logo' | 'signature') => async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -59,7 +63,7 @@ export function Settings() {
   }
   const save = async () => {
     setError(null); setSaved(false)
-    const settings = { ...inv, upi_id: inv.upi_id || null, invoice_bank_ledger_id: inv.invoice_bank_ledger_id ? Number(inv.invoice_bank_ledger_id) : null, logo: inv.logo || null, signature: inv.signature || null, udyam_no: inv.udyam_no.trim().toUpperCase() || null, udyam_type: inv.udyam_type || null, udyam_activity: inv.udyam_activity || null }
+    const settings = { ...company?.settings, ...inv, ...opts, upi_id: inv.upi_id || null, invoice_bank_ledger_id: inv.invoice_bank_ledger_id ? Number(inv.invoice_bank_ledger_id) : null, logo: inv.logo || null, signature: inv.signature || null, udyam_no: inv.udyam_no.trim().toUpperCase() || null, udyam_type: inv.udyam_type || null, udyam_activity: inv.udyam_activity || null }
     try { await put('/company', { ...clean(f), settings }); await refresh(); setSaved(true) } catch (e) { setError(e as ApiError) }
   }
   return (
@@ -69,7 +73,7 @@ export function Settings() {
       <CompanyFields f={f} set={(k, v) => setF((p) => ({ ...p, [k]: v }))} setAll={setF} error={error} />
       <h2 className="mb-3 mt-8 text-lg font-bold text-slate-900">Invoice settings</h2>
       <Card className="grid gap-4 p-5 md:grid-cols-2">
-        <Field label="Bank account shown on invoice" hint="Default for every bill. Have more banks? Add them in Accounts (Add account → Bank account), then pick a different bank on any bill.">
+        <Field label="Bank account shown on invoice" hint="Default for every bill. Add more banks under Bank accounts below, then pick a different bank on any bill.">
           <Select value={inv.invoice_bank_ledger_id} onChange={(e) => setInv({ ...inv, invoice_bank_ledger_id: e.target.value })}>
             <option value="">First bank account with details</option>
             {banks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
@@ -125,9 +129,17 @@ export function Settings() {
           </div>
         </div>
       </Card>
+      <h2 className="mb-3 mt-8 text-lg font-bold text-slate-900">Sales options</h2>
+      <Card className="space-y-3 p-5">
+        <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-0.5 size-4 accent-brand-700" checked={opts.einvoice_on} onChange={(e) => setOpts({ ...opts, einvoice_on: e.target.checked })} />
+          <span><b className="text-slate-900">I use e-way bill / e-invoice</b><br /><span className="text-slate-500">Shows the e-way bill and e-invoice (IRN, QR) section on sale bills. Leave off if you don't need it.</span></span></label>
+        <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-0.5 size-4 accent-brand-700" checked={opts.wa_after_sale} onChange={(e) => setOpts({ ...opts, wa_after_sale: e.target.checked })} />
+          <span><b className="text-slate-900">Send sale invoice on WhatsApp after saving</b><br /><span className="text-slate-500">WhatsApp opens by itself with the invoice link, ready to send to the customer's number.</span></span></label>
+      </Card>
       <div className="mt-4 flex items-center gap-3"><Button size="lg" onClick={save}>Save changes</Button>{saved && <span className="text-sm text-emerald-700">Saved</span>}</div>
 
-      <SeriesSettings />
+      <BankAccounts />
+      <div id="series"><SeriesSettings /></div>
     </div>
   )
 }
@@ -211,5 +223,34 @@ export function NewCompany() {
       <CompanyFields f={f} set={(k, v) => setF((p) => ({ ...p, [k]: v }))} setAll={setF} error={error} />
       <div className="mt-4 flex gap-2"><Button size="lg" onClick={save}>Create company</Button><Button size="lg" variant="secondary" onClick={() => navigate(-1)}>Cancel</Button></div>
     </div>
+  )
+}
+
+/** Your bank accounts with their details, printed on invoices. Add or edit them here. */
+function BankAccounts() {
+  const { data: banks = [] } = useLedgers('bank')
+  const [editing, setEditing] = useState<Ledger | null>(null)
+  const [adding, setAdding] = useState(false)
+  return (
+    <>
+      <div className="mb-3 mt-10 flex items-center justify-between gap-2">
+        <div><h2 className="text-lg font-bold text-slate-900">Bank accounts</h2><p className="text-sm text-slate-500">Printed on invoices. Add as many as you have.</p></div>
+        <Button variant="secondary" onClick={() => setAdding(true)}><Plus className="size-4" /> Add bank</Button>
+      </div>
+      <Card>
+        {banks.length === 0 && <p className="p-5 text-sm text-slate-500">No bank account yet.</p>}
+        {banks.map((b) => (
+          <div key={b.id} className="flex items-center gap-3 border-b border-slate-100 px-5 py-3 last:border-0">
+            <div className="min-w-0 flex-1">
+              <p className="font-medium text-slate-900">{b.name}</p>
+              <p className="truncate text-xs text-slate-500">{[b.bank_account_no && `A/c ${b.bank_account_no}`, b.bank_ifsc && `IFSC ${b.bank_ifsc}`, b.bank_name, b.bank_branch].filter(Boolean).join(' · ') || 'No account details yet'}</p>
+            </div>
+            <Button variant="secondary" onClick={async () => setEditing(await api<Ledger>(`/ledgers/${b.id}`))}><Pencil className="size-4" /> Edit</Button>
+          </div>
+        ))}
+      </Card>
+      {editing && <EditAccount ledger={editing} onClose={() => setEditing(null)} />}
+      <AddAccount open={adding} onClose={() => setAdding(false)} kind="bank" />
+    </>
   )
 }

@@ -269,6 +269,34 @@ class ReportService
             });
     }
 
+    /** Stock ledger of one item, like Tally's stock item vouchers: every movement with running quantity. */
+    public function stockItem(Item $item, string $from, string $to): array
+    {
+        $base = DB::table('stock_movements as m')->join('vouchers as v', 'v.id', '=', 'm.voucher_id')
+            ->where('m.company_id', $this->companyId())->where('m.item_id', $item->id)->where('v.status', 'posted');
+        $before = (clone $base)->where('m.date', '<', $from)->selectRaw('COALESCE(SUM(m.qty_in),0) as qin, COALESCE(SUM(m.qty_out),0) as qout, COALESCE(SUM(CASE WHEN m.qty_in > 0 THEN m.value ELSE 0 END),0) as vin')->first();
+        $openQty = round((float) $item->opening_qty + $before->qin - $before->qout, 3);
+        $rows = (clone $base)->whereBetween('m.date', [$from, $to])->orderBy('m.date')->orderBy('m.id')
+            ->get(['m.date', 'm.qty_in', 'm.qty_out', 'm.rate', 'm.value', 'v.id as voucher_id', 'v.type', 'v.number', 'v.party_name', 'v.narration', 'v.party_ledger_id']);
+        $parties = Ledger::whereIn('id', $rows->pluck('party_ledger_id')->filter())->pluck('name', 'id');
+        $running = $openQty;
+        $out = $rows->map(function ($r) use (&$running, $parties) {
+            $running = round($running + $r->qty_in - $r->qty_out, 3);
+
+            return ['date' => $r->date, 'voucher_id' => $r->voucher_id, 'type' => $r->type, 'number' => $r->number,
+                'particulars' => $parties[$r->party_ledger_id] ?? $r->party_name ?? $r->narration,
+                'in' => (float) $r->qty_in, 'out' => (float) $r->qty_out, 'rate' => (float) $r->rate, 'value' => (float) $r->value, 'balance' => $running];
+        });
+        $summary = $this->stockSummary($to)->firstWhere('item_id', $item->id);
+
+        return [
+            'item' => ['id' => $item->id, 'name' => $item->name, 'unit' => $item->unit?->name, 'hsn_sac' => $item->hsn_sac],
+            'from' => $from, 'to' => $to, 'opening_qty' => $openQty, 'rows' => $out->values(),
+            'total_in' => round($rows->sum('qty_in'), 3), 'total_out' => round($rows->sum('qty_out'), 3),
+            'closing_qty' => $running, 'rate' => $summary['rate'] ?? 0, 'closing_value' => $summary['value'] ?? 0,
+        ];
+    }
+
     /** Outward and inward supplies by GST rate, and net tax payable. Credit/debit notes reduce their side. */
     public function gstSummary(string $from, string $to): array
     {

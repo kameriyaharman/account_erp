@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, MapPin, Minus, Plus, Trash2, Truck } from 'lucide-react'
 import { ApiError, api, post, put } from '../lib/api'
@@ -70,6 +70,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const [ship, setShip] = useState<Ship>(noShip)
   const [edoc, setEdoc] = useState<EDoc>(noEDoc)
   const [edocOn, setEdocOn] = useState(false)
+  const edocSetting = !!company?.settings?.einvoice_on
   const [meta, setMeta] = useState<Record<string, any>>({})
   const [showBal, setShowBal] = useState(false)
   const [tdsOn, setTdsOn] = useState(false)
@@ -183,11 +184,23 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
         rate: Number(l.rate || 0), discount_percent: Number(l.discount_percent || 0), gst_rate: Number(l.gst_rate), price_includes_tax: l.incl,
       })),
     }
+    // "Send on WhatsApp after saving" (Settings): open the window now, while the click still counts, and fill it after saving
+    const waWin = !id && type === 'sales' && company?.settings?.wa_after_sale ? window.open('', '_blank') : null
     try {
       const v = id ? await put(`/vouchers/${id}`, body) : await post('/vouchers', body)
       qc.invalidateQueries()
-      if (andNew) { setLines([blank()]); setCharges([]); setPartyId(null); setRefNo(''); setNarration(''); setNumber(''); setShipOn(false); setShip(noShip); setEdoc(noEDoc); setEdocOn(false); setMeta({}) } else navigate(`${cfg.base}/${v.id}${!id && type === 'sales' ? '?sent=1' : ''}`)
+      if (waWin) {
+        const full = await api<any>(`/vouchers/${v.id}`)
+        const who = full.party?.name ?? full.party_name
+        const link = full.print?.share_path ? window.location.origin + full.print.share_path : ''
+        const text = [`${who ? `Dear ${who},\n` : ''}Sale invoice *${full.number}* for *${rupees(full.total)}* from ${company?.name}.`, link && `View / download: ${link}`, full.print?.upi && `Pay by UPI: ${full.print.upi}`, 'Thank you!'].filter(Boolean).join('\n')
+        let phone = (full.party?.phone ?? '').replace(/\D/g, '')
+        if (phone.length === 10) phone = '91' + phone
+        waWin.location.href = `https://wa.me/${phone}?text=${encodeURIComponent(text)}`
+      }
+      if (andNew) { setLines([blank()]); setCharges([]); setPartyId(null); setRefNo(''); setNarration(''); setNumber(''); setShipOn(false); setShip(noShip); setEdoc(noEDoc); setEdocOn(false); setMeta({}) } else navigate(`${cfg.base}/${v.id}${!id && type === 'sales' && !waWin ? '?sent=1' : ''}`)
     } catch (e) {
+      waWin?.close()
       setError(e as ApiError)
     } finally {
       setBusy(false)
@@ -236,6 +249,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             )}
             <Input value={number} onChange={(e) => setNumber(e.target.value)} placeholder={nextNo.data?.number ?? ''} className="min-w-0 flex-1 font-mono" />
           </div>
+          {!id && salesSide && <Link to="/settings#series" className="mt-1 inline-block text-xs font-medium text-brand-700 hover:underline">{mySeries.length > 1 ? 'Manage series' : '+ Add another series (e.g. export, branch)'}</Link>}
         </Field>
         <Field label="Place of supply" hint={inter ? 'Other state: IGST applies' : 'Same state: CGST + SGST'}>
           <Select value={placeOfSupply} onChange={(e) => setPos(e.target.value)}>
@@ -251,27 +265,35 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       </Card>
 
       {party && party.type === 'party' && (
-        <div className="mb-4 grid gap-4 md:grid-cols-2">
+        <div className={`mb-4 grid gap-4 ${salesSide && shipOn ? 'md:grid-cols-2' : ''}`}>
           <Card className="p-4 text-sm">
-            <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-brand-700"><MapPin className="size-3.5" /> {salesSide ? 'Bill to' : 'Supplier address'}</p>
-            <p className="font-semibold text-slate-900">{party.name}</p>
-            <p className="text-slate-500">{[party.address, party.city, party.state_name, (party as any).pincode].filter(Boolean).join(', ') || <span className="text-amber-700">No address saved. Add it in Customers & suppliers.</span>}</p>
-            {party.gstin && <p className="text-slate-600">GSTIN: <span className="font-mono">{party.gstin}</span></p>}
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-brand-700"><MapPin className="size-3.5" /> {salesSide ? 'Bill to' : 'Supplier address'}</p>
+                <p className="font-semibold text-slate-900">{party.name}</p>
+                <p className="text-slate-500">{[party.address, party.city, party.state_name, (party as any).pincode].filter(Boolean).join(', ') || <span className="text-amber-700">No address saved. Add it in Customers & suppliers.</span>}</p>
+                {party.gstin && <p className="text-slate-600">GSTIN: <span className="font-mono">{party.gstin}</span></p>}
+              </div>
+              {salesSide && !shipOn && (
+                <button type="button" onClick={() => { setShipOn(true); if (!ship.name) setShip({ ...noShip, name: party.name, state_code: party.state_code ?? '' }) }} className="flex items-center gap-1 rounded-lg px-2 py-1 text-sm font-medium text-brand-700 hover:bg-brand-50"><Plus className="size-4" /> Ship to a different address</button>
+              )}
+            </div>
           </Card>
-          {salesSide && (
+          {salesSide && shipOn && (
             <Card className="p-4 text-sm">
-              <label className="flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" checked={!shipOn} onChange={(e) => { setShipOn(!e.target.checked); if (!e.target.checked && !ship.name) setShip({ ...noShip, name: party.name, state_code: party.state_code ?? '' }) }} className="size-4 accent-brand-700" /> Ship-to same as bill-to address</label>
-              {!shipOn ? <p className="mt-1 text-slate-500">Goods go to the billing address. Untick to enter a different ship-to address.</p> : (<>
-                <button type="button" onClick={() => setShip({ name: party.name, address: party.address ?? '', city: party.city ?? '', state_code: party.state_code ?? '', pincode: (party as any).pincode ?? '', gstin: party.gstin ?? '' })} className="mt-2 text-xs font-medium text-brand-700 hover:underline">Copy the bill-to address here, then change what differs</button>
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <Input className="col-span-2" placeholder="Name" value={ship.name} onChange={(e) => setShip({ ...ship, name: e.target.value })} />
-                  <Input className="col-span-2" placeholder="Address" value={ship.address} onChange={(e) => setShip({ ...ship, address: e.target.value })} />
-                  <Input placeholder="City" value={ship.city} onChange={(e) => setShip({ ...ship, city: e.target.value })} />
-                  <Input placeholder="PIN code" inputMode="numeric" maxLength={6} value={ship.pincode} onChange={(e) => setShip({ ...ship, pincode: e.target.value })} />
-                  <Select value={ship.state_code} onChange={(e) => setShip({ ...ship, state_code: e.target.value })}><option value="">State</option>{states.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}</Select>
-                  <Input placeholder="GSTIN (optional)" className="font-mono" maxLength={15} value={ship.gstin} onChange={(e) => setShip({ ...ship, gstin: e.target.value.toUpperCase() })} />
-                </div>
-              </>)}
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-brand-700"><Truck className="size-3.5" /> Ship to</p>
+                <button type="button" onClick={() => { setShipOn(false); setShip(noShip) }} className="text-xs font-medium text-slate-500 hover:text-red-600">Remove</button>
+              </div>
+              <button type="button" onClick={() => setShip({ name: party.name, address: party.address ?? '', city: party.city ?? '', state_code: party.state_code ?? '', pincode: (party as any).pincode ?? '', gstin: party.gstin ?? '' })} className="mt-1 text-xs font-medium text-brand-700 hover:underline">Copy the bill-to address here, then change what differs</button>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <Input className="col-span-2" placeholder="Name" value={ship.name} onChange={(e) => setShip({ ...ship, name: e.target.value })} />
+                <Input className="col-span-2" placeholder="Address" value={ship.address} onChange={(e) => setShip({ ...ship, address: e.target.value })} />
+                <Input placeholder="City" value={ship.city} onChange={(e) => setShip({ ...ship, city: e.target.value })} />
+                <Input placeholder="PIN code" inputMode="numeric" maxLength={6} value={ship.pincode} onChange={(e) => setShip({ ...ship, pincode: e.target.value })} />
+                <Select value={ship.state_code} onChange={(e) => setShip({ ...ship, state_code: e.target.value })}><option value="">State</option>{states.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}</Select>
+                <Input placeholder="GSTIN (optional)" className="font-mono" maxLength={15} value={ship.gstin} onChange={(e) => setShip({ ...ship, gstin: e.target.value.toUpperCase() })} />
+              </div>
             </Card>
           )}
         </div>
@@ -332,7 +354,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
         <div className="flex flex-wrap gap-1 px-2 py-1">
           <button type="button" onClick={() => setCharges([...charges, { key: seq++, name: 'Freight', amount: '', minus: false, gst: '' }])} className="flex items-center gap-1 rounded-lg px-2 py-2 text-sm font-medium text-brand-700 hover:bg-brand-50"><Plus className="size-4" /> Freight / other charge</button>
           <button type="button" onClick={() => setCharges([...charges, { key: seq++, name: 'Discount', amount: '', minus: true, gst: '' }])} className="flex items-center gap-1 rounded-lg px-2 py-2 text-sm font-medium text-brand-700 hover:bg-brand-50"><Minus className="size-4" /> Discount on bill</button>
-          {type === 'sales' && <button type="button" onClick={() => setEdocOn(!edocOn)} className="flex items-center gap-1 rounded-lg px-2 py-2 text-sm font-medium text-brand-700 hover:bg-brand-50"><Truck className="size-4" /> E-way bill / e-invoice <ChevronDown className={`size-4 transition ${edocOn ? 'rotate-180' : ''}`} /></button>}
+          {type === 'sales' && (edocSetting || edocOn) && <button type="button" onClick={() => setEdocOn(!edocOn)} className="flex items-center gap-1 rounded-lg px-2 py-2 text-sm font-medium text-brand-700 hover:bg-brand-50"><Truck className="size-4" /> E-way bill / e-invoice <ChevronDown className={`size-4 transition ${edocOn ? 'rotate-180' : ''}`} /></button>}
         </div>
         {type === 'sales' && edocOn && (
           <div className="grid gap-3 border-t border-slate-100 p-3 md:grid-cols-4 md:px-4">

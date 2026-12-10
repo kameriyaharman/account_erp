@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
-import { useLedgers } from '../lib/hooks'
+import { useLedgers, type Ledger } from '../lib/hooks'
+import { EditAccount } from './Accounts'
 import { useAuth } from '../lib/auth'
 import { useQuery } from '@tanstack/react-query'
-import { BookOpen, Calendar, Download, FileSpreadsheet, Landmark, Package, MessageCircle, Scale, Share2, TrendingUp, Users, Wallet } from 'lucide-react'
+import { BookOpen, Calendar, Pencil, Download, FileSpreadsheet, Landmark, Package, MessageCircle, Scale, Share2, TrendingUp, Users, Wallet } from 'lucide-react'
 import { api } from '../lib/api'
 import { date, drcr, fyStart, money, today, VOUCHER_LABEL, voucherPath } from '../lib/format'
 import { Badge, Button, Card, Input, PageHeader, Spinner } from '../components/ui'
@@ -270,12 +271,15 @@ export function LedgerReport() {
   const { from, to, bar } = usePeriod()
   const { data } = useQuery({ queryKey: ['ledger-report', id, from, to], queryFn: () => api(`/reports/ledger/${id}`, { query: { from, to } }) })
   const { company } = useAuth()
+  const [editing, setEditing] = useState<Ledger | null>(null)
+  const edit = async () => setEditing(await api<Ledger>(`/ledgers/${id}`))
   const inout = !!data && ['bank', 'cash'].includes(data.ledger.type)
   const csv = () => exportCsv(`ledger-${data.ledger.name}`, [['Date', 'Type', 'Number', 'Particulars', 'Debit', 'Credit', 'Balance'], ...data.rows.map((r: any) => [r.date, VOUCHER_LABEL[r.type], r.number, r.particulars, r.debit, r.credit, r.balance])])
   return (
     <div>
-      <div className="no-print"><PageHeader title={data?.ledger.name ?? 'Account statement'} subtitle={data ? `${date(from)} to ${date(to)}` : ''} back="/reports" actions={data && <>{data.share_path && <ShareLedger path={data.share_path} name={data.ledger.name} phone={data.ledger.phone} />}<Actions onCsv={csv} /></>} /></div>
+      <div className="no-print"><PageHeader title={data?.ledger.name ?? 'Account statement'} subtitle={data ? `${date(from)} to ${date(to)}` : ''} back="/reports" actions={data && <>{data.ledger.type === 'party' ? <Link to={`/parties/${id}/edit`}><Button variant="secondary"><Pencil className="size-4" /> Edit</Button></Link> : data.ledger.type !== 'tax' && <Button variant="secondary" onClick={edit}><Pencil className="size-4" /> Edit</Button>}{data.share_path && <ShareLedger path={data.share_path} name={data.ledger.name} phone={data.ledger.phone} />}<Actions onCsv={csv} /></>} /></div>
       <div className="no-print">{bar}</div>
+      {editing && <EditAccount ledger={editing} onClose={() => setEditing(null)} />}
       {data && ['bank', 'cash'].includes(data.ledger.type) && <p className="no-print mb-3 rounded-xl bg-sky-50 px-4 py-2.5 text-sm text-sky-900 ring-1 ring-sky-100">In your books (and in Tally), money coming into this {data.ledger.type === 'bank' ? 'bank' : 'cash'} account is <b>Debit</b> and money going out is <b>Credit</b>. {data.ledger.type === 'bank' ? 'The bank\'s own passbook shows it the other way round, because it is written from the bank\'s side.' : ''}</p>}
       {!data ? <Spinner /> : (
         <>
@@ -294,7 +298,7 @@ export function LedgerReport() {
               <p className="text-xs text-slate-600">Ledger Account</p>
               <p className="mt-1 text-xs text-slate-500">{date(from)} to {date(to)}</p>
             </div>
-            <table className="w-full min-w-[640px] text-sm [&_td]:py-2">
+            <table className="w-full min-w-[660px] text-[13px] [&_td]:py-2 [&_td:not(:last-child)]:pr-2 [&_td:not(:nth-child(2)):not(:nth-child(3))]:whitespace-nowrap">
               <thead className="text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500"><tr className="border-b border-slate-200"><th className="px-4 py-2">Date</th><th>Particulars</th><th>Vch type</th><th>Vch no.</th><th className="text-right">Debit{inout ? ' (in)' : ''}</th><th className="text-right">Credit{inout ? ' (out)' : ''}</th><th className="px-4 text-right">Balance</th></tr></thead>
               <tbody>
                 {Number(data.opening) !== 0 && (
@@ -377,18 +381,65 @@ export function StockReport() {
   const csv = () => exportCsv('stock', [['Item', 'Opening', 'In', 'Out', 'Closing', 'Rate', 'Value'], ...data.map((r: any) => [r.name, r.opening_qty, r.inward, r.outward, r.closing_qty, r.rate, r.value])])
   return (
     <div>
-      <PageHeader title="Stock summary" subtitle={`As on ${date(to)} · weighted average cost`} back="/reports" actions={data && <Actions onCsv={csv} />} />
+      <PageHeader title="Stock summary" subtitle={`As on ${date(to)} · weighted average cost · tap an item to see all its entries`} back="/reports" actions={data && <Actions onCsv={csv} />} />
       {bar}
       {!data ? <Spinner /> : (
         <Table head={<tr><th className="px-4 py-2">Item</th><th className="text-right">Opening</th><th className="text-right">In</th><th className="text-right">Out</th><th className="text-right">Closing</th><th className="px-4 text-right">Value ₹</th></tr>}
           foot={<tr><td className="px-4 py-2">Total</td><td colSpan={4} /><td className="px-4 text-right num">{money(data.reduce((s: number, r: any) => s + r.value, 0))}</td></tr>}>
           {data.map((r: any) => (
             <tr key={r.item_id} className="border-b border-slate-50">
-              <td className="px-4 py-2">{r.name} {r.low && <Badge tone="red">Low</Badge>}</td><td className="text-right num">{r.opening_qty}</td><td className="text-right num">{r.inward}</td><td className="text-right num">{r.outward}</td>
+              <td className="px-4 py-2"><Link to={`/reports/stock/${r.item_id}?to=${to}`} className="font-medium text-brand-700 hover:underline">{r.name}</Link> {r.low && <Badge tone="red">Low</Badge>}</td><td className="text-right num">{r.opening_qty}</td><td className="text-right num">{r.inward}</td><td className="text-right num">{r.outward}</td>
               <td className="text-right font-medium num">{r.closing_qty} {r.unit}</td><td className="px-4 text-right num">{money(r.value)}</td>
             </tr>
           ))}
         </Table>
+      )}
+    </div>
+  )
+}
+
+/** Stock ledger of one item: every bill and stock journal that moved it, with running quantity (Tally: Stock Item Vouchers). */
+export function StockItemReport() {
+  const { id } = useParams()
+  const { from, to, bar } = usePeriod()
+  const { company } = useAuth()
+  const { data } = useQuery({ queryKey: ['stock-item', id, from, to], queryFn: () => api(`/reports/stock/${id}`, { query: { from, to } }) })
+  const qty = (n: number) => `${Number(n.toFixed(3))}${data?.item.unit ? ' ' + data.item.unit : ''}`
+  const csv = () => exportCsv(`stock-${data.item.name}`, [['Date', 'Particulars', 'Vch type', 'Vch no.', 'In', 'Out', 'Rate', 'Value', 'Balance'], ...data.rows.map((r: any) => [r.date, r.particulars ?? '', VCH_TYPE[r.type] ?? r.type, r.number, r.in || '', r.out || '', r.rate, r.value, r.balance])])
+  return (
+    <div>
+      <div className="no-print"><PageHeader title={data?.item.name ?? 'Stock item'} subtitle={data ? `${date(from)} to ${date(to)}` : ''} back="/reports/stock" actions={data && <><Link to={`/items/${id}/edit`}><Button variant="secondary"><Pencil className="size-4" /> Edit item</Button></Link><Actions onCsv={csv} /></>} /></div>
+      <div className="no-print">{bar}</div>
+      {!data ? <Spinner /> : (
+        <>
+          <div className="no-print mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+            <Card className="p-3"><p className="text-xs text-slate-500">Opening</p><p className="font-semibold num">{qty(data.opening_qty)}</p></Card>
+            <Card className="p-3"><p className="text-xs text-slate-500">In</p><p className="font-semibold num">{qty(data.total_in)}</p></Card>
+            <Card className="p-3"><p className="text-xs text-slate-500">Out</p><p className="font-semibold num">{qty(data.total_out)}</p></Card>
+            <Card className="p-3"><p className="text-xs text-slate-500">Closing</p><p className="font-semibold num">{qty(data.closing_qty)} <span className="text-xs font-normal text-slate-500">· {money(data.closing_value)}</span></p></Card>
+          </div>
+          <Card className="print-area overflow-x-auto">
+            <div className="border-b border-slate-100 px-4 pb-4 pt-5 text-center">
+              <p className="font-display text-lg font-extrabold uppercase text-slate-900">{company?.name}</p>
+              <p className="mt-2 text-base font-bold text-slate-900">{data.item.name}</p>
+              <p className="text-xs text-slate-600">Stock Item Vouchers · {date(from)} to {date(to)}</p>
+            </div>
+            <table className="w-full min-w-[660px] text-[13px] [&_td]:py-2 [&_td:not(:last-child)]:pr-2 [&_td:not(:nth-child(2)):not(:nth-child(3))]:whitespace-nowrap">
+              <thead className="text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500"><tr className="border-b border-slate-200"><th className="px-4 py-2">Date</th><th>Particulars</th><th>Vch type</th><th>Vch no.</th><th className="text-right">In</th><th className="text-right">Out</th><th className="text-right">Rate</th><th className="px-4 text-right">Balance</th></tr></thead>
+              <tbody>
+                <tr className="border-b border-slate-50"><td className="px-4">{date(from)}</td><td className="font-semibold">Opening balance</td><td /><td /><td /><td /><td /><td className="px-4 text-right num">{qty(data.opening_qty)}</td></tr>
+                {data.rows.map((r: any, i: number) => (
+                  <tr key={i} className="border-b border-slate-50 hover:bg-slate-50">
+                    <td className="px-4">{date(r.date)}</td><td>{r.particulars}</td><td className="text-slate-600">{VCH_TYPE[r.type] ?? VOUCHER_LABEL[r.type]}</td>
+                    <td><Link to={`/${voucherPath(r.type)}/${r.voucher_id}`} className="text-brand-700">{r.number}</Link></td>
+                    <td className="text-right num">{r.in ? qty(r.in) : ''}</td><td className="text-right num">{r.out ? qty(r.out) : ''}</td><td className="text-right num">{money(r.rate)}</td><td className="px-4 text-right num">{qty(r.balance)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="font-semibold text-slate-900"><tr className="border-t-2 border-slate-300"><td className="px-4 py-2" colSpan={4}>Total</td><td className="text-right num">{qty(data.total_in)}</td><td className="text-right num">{qty(data.total_out)}</td><td /><td className="px-4 text-right num">{qty(data.closing_qty)}</td></tr></tfoot>
+            </table>
+          </Card>
+        </>
       )}
     </div>
   )

@@ -283,6 +283,10 @@ class InvoiceExtrasTest extends TestCase
         $this->assertEquals(40, $stock->firstWhere('item_id', $pack)['rate']);
 
         $this->api('GET', 'reports/register/stock_journal')->assertOk()->assertJsonCount(1);
+        $led = $this->api('GET', "reports/stock/{$sugar}")->assertOk()->json();
+        $this->assertEquals(100, $led['opening_qty']);
+        $this->assertEquals(50, $led['closing_qty']);
+        $this->assertSame('stock_journal', $led['rows'][0]['type']);
         $this->api('GET', 'vouchers?type=stock_journal')->assertOk()->assertJsonPath('data.0.account_label', 'Packing');
 
         // journal register carries the Dr / Cr accounts
