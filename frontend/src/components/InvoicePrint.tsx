@@ -86,7 +86,7 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
         <div className="flex flex-wrap items-start justify-between gap-6">
           <div className="flex items-start gap-4">
             {p.logo ? <img src={p.logo} alt="" className="max-h-16 max-w-[160px] shrink-0 object-contain" />
-              : <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[var(--inv1)] to-[var(--inv2)] font-display text-xl font-extrabold text-white">{initials}</div>}
+              : <div className="inv-logo flex size-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[var(--inv1)] to-[var(--inv2)] font-display text-xl font-extrabold text-white">{initials}</div>}
             <div>
               <p className="font-display text-xl font-extrabold text-[var(--inv1)]">{company?.name}</p>
               <p className="max-w-xs text-slate-500">{fullAddr(company?.address, company?.city, company?.state_name, company?.pincode)}</p>
@@ -153,7 +153,7 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
         <div className="mt-6 overflow-x-auto rounded-xl ring-1 ring-slate-200">
           <table className="no-grid w-full min-w-[640px]">
             <thead>
-              <tr className="bg-[var(--inv1)] text-left text-[10.5px] font-semibold uppercase tracking-wider text-white">
+              <tr className="inv-head bg-[var(--inv1)] text-left text-[10.5px] font-semibold uppercase tracking-wider text-white">
                 <th className="px-3 py-2.5 w-8">#</th>
                 <th className="px-3 py-2.5">Item</th>
                 <th className="px-3 py-2.5">HSN/SAC</th>
@@ -197,7 +197,7 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
         {/* words + totals */}
         <div className="mt-6 grid grid-cols-1 gap-6 [&>*]:min-w-0 md:grid-cols-[1fr_280px] print:grid-cols-[1fr_260px]">
           <div className="space-y-4">
-            <div className="rounded-xl bg-[var(--inv3)] p-4 ring-1 ring-slate-200/70">
+            <div className="inv-words rounded-xl bg-[var(--inv3)] p-4 ring-1 ring-slate-200/70">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--inv2)]">Amount in words</p>
               <p className="mt-1 font-semibold text-slate-900">{p.amount_in_words}</p>
               {fx && (p as any).amount_in_words_inr && <p className="mt-1 text-[11.5px] text-slate-600">In rupees: {(p as any).amount_in_words_inr}</p>}

@@ -96,4 +96,9 @@ input, select, textarea { font-size: 16px; } /* stops iOS zoom on focus */
 .inv-classic .border-slate-200, .inv-classic .border-slate-100 { border-color: #9ca3af; }
 .inv-classic table td, .inv-classic table th { border-right: 1px solid #d1d5db; }
 .inv-classic table td:last-child, .inv-classic table th:last-child { border-right: 0; }
-.inv-classic .inv-total { background: var(--inv1); }
+/* Classic = ink saving: no filled colour blocks, white paper, black text and lines only */
+.inv-classic .inv-total { background: #fff !important; color: #000 !important; border: 1.5px solid #000; }
+.inv-classic .inv-head { background: #fff !important; color: #000 !important; border-bottom: 1.5px solid #000; border-top: 1.5px solid #000; }
+.inv-classic .inv-logo { background: #fff !important; color: #000 !important; border: 1.5px solid #000; }
+.inv-classic .inv-words, .inv-classic [class*="bg-slate-50"], .inv-classic [class*="bg-[var(--inv3)]"] { background: #fff !important; }
+.inv-classic [class*="text-[var(--inv"] { color: #000 !important; }
