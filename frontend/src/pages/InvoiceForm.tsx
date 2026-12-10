@@ -15,7 +15,7 @@ import { enterNav, useSaveKeys } from '../lib/shortcuts'
 import { CURRENCIES } from '../lib/countries'
 
 type Line = { key: number; item_id: number | null; description: string; hsn_sac: string; qty: string; unit: string; rate: string; discount_percent: string; gst_rate: string; incl: boolean
-  note: string; noteOn: boolean; ledger_id: number | null; rcm: boolean; batch_no: string; lot_no: string; mfg_date: string; exp_date: string }
+  note: string; noteOn: boolean; ledger_id: number | null; rcm: boolean; rcmSet?: boolean; batch_no: string; lot_no: string; mfg_date: string; exp_date: string }
 
 const CONFIG: Record<string, { title: string; party: string; partyKind: 'customer' | 'supplier'; base: string; priceField: 'sale_price' | 'purchase_price' }> = {
   sales: { title: 'Sale invoice', party: 'Customer', partyKind: 'customer', base: '/sales', priceField: 'sale_price' },
@@ -110,7 +110,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     const nGoods = v.items.filter((i: any) => i.line_kind !== 'charge').length
     if (m.currency) setCharges((cs) => cs.map((c, k) => (fcr[nGoods + k] != null ? { ...c, amount: String(Math.abs(Number(fcr[nGoods + k]))) } : c)))
     setLines(v.items.filter((i: any) => i.line_kind !== 'charge').map((i: any, k: number) => ({ key: seq++, item_id: i.item_id, description: i.description, hsn_sac: i.hsn_sac ?? '', qty: String(Number(i.qty)), unit: i.unit ?? '', rate: String(fcr[k] != null ? Number(fcr[k]) : Number(i.rate)), discount_percent: Number(i.discount_percent) ? String(Number(i.discount_percent)) : '', gst_rate: String(Number(i.gst_rate)), incl: !!i.price_includes_tax,
-      note: i.note ?? '', noteOn: !!i.note, ledger_id: i.ledger_id ?? null, rcm: !!i.rcm, batch_no: i.batch_no ?? '', lot_no: i.lot_no ?? '', mfg_date: i.mfg_date ?? '', exp_date: i.exp_date ?? '' })))
+      note: i.note ?? '', noteOn: !!i.note, ledger_id: i.ledger_id ?? null, rcm: !!i.rcm, rcmSet: true, batch_no: i.batch_no ?? '', lot_no: i.lot_no ?? '', mfg_date: i.mfg_date ?? '', exp_date: i.exp_date ?? '' })))
   }, [existing.data, source.data])
 
   const party = parties.find((p) => p.id === partyId)
@@ -215,7 +215,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       items: lines.filter((l) => l.description || l.item_id).map((l) => ({
         item_id: l.item_id, description: l.description, hsn_sac: l.hsn_sac || null, qty: Number(l.qty), unit: l.unit || null,
         rate: Number(l.rate || 0), discount_percent: Number(l.discount_percent || 0), gst_rate: Number(l.gst_rate), price_includes_tax: l.incl,
-        note: l.note.trim() || null, ...(purchaseSide ? { ledger_id: l.ledger_id, rcm: l.rcm } : {}),
+        note: l.note.trim() || null, ...(purchaseSide ? { ledger_id: l.ledger_id, rcm: l.rcmSet ? l.rcm : null } : {}),
         batch_no: l.batch_no || null, lot_no: l.lot_no || null, mfg_date: l.mfg_date || null, exp_date: l.exp_date || null,
       })),
     }
@@ -561,7 +561,7 @@ function LineExtras({ l, item, priceField, noGst, onChange, purchaseSide, salesS
             </Select>
           </span>
         )}
-        {purchaseSide && <label className="flex items-center gap-1" title="Reverse charge: you pay this GST to the government, not the supplier. Check the GST law for this expense."><input type="checkbox" checked={l.rcm} onChange={(e) => onChange({ rcm: e.target.checked })} className="size-3.5 accent-brand-700" /> RCM applies</label>}
+        {purchaseSide && <label className="flex items-center gap-1" title="Reverse charge: you pay this GST to the government, not the supplier. Check the GST law for this expense."><input type="checkbox" checked={l.rcm} onChange={(e) => onChange({ rcm: e.target.checked, rcmSet: true })} className="size-3.5 accent-brand-700" /> RCM applies</label>}
         {!l.noteOn && <button type="button" onClick={() => onChange({ noteOn: true })} className="font-medium text-brand-700 hover:underline">+ Description</button>}
       </div>
       {l.noteOn && (

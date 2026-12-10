@@ -70,6 +70,17 @@ class GstReturnsService
             ->map(fn ($r) => ['ledger_id' => $r->ledger_id, 'name' => $r->name, 'amount' => round((float) $r->amount, 2), 'entries' => (int) $r->entries])->values()->all();
     }
 
+    /** Purchase lines booked to an RCM account but saved without the RCM tick (e.g. the account was marked RCM later). */
+    public function rcmUnticked(string $from, string $to): array
+    {
+        return DB::table('voucher_items as i')->join('vouchers as v', 'v.id', '=', 'i.voucher_id')->join('ledgers as l', 'l.id', '=', 'i.ledger_id')
+            ->where('v.company_id', $this->current->require()->id)->where('l.rcm', true)->where('i.rcm', false)->where('v.status', 'posted')
+            ->whereIn('v.type', ['purchase', 'debit_note'])->whereBetween('v.date', [$from, $to])
+            ->orderBy('v.date')->get(['v.id as voucher_id', 'v.type', 'v.number', 'v.date', 'i.description', 'l.name as account', 'i.taxable_value'])
+            ->map(fn ($r) => ['voucher_id' => $r->voucher_id, 'type' => $r->type, 'number' => $r->number, 'date' => substr((string) $r->date, 0, 10),
+                'description' => $r->description, 'account' => $r->account, 'txval' => round((float) $r->taxable_value, 2)])->all();
+    }
+
     public function gstr3b(string $from, string $to): array
     {
         $company = $this->current->require();
@@ -141,7 +152,7 @@ class GstReturnsService
         return [
             'source' => 'books', 'from' => $from, 'to' => $to, 'gstin' => $company->gstin, 'no_credit' => $noCredit,
             's3_1' => $s31, 's3_2' => $s32, 'itc' => $itc, 'itc_available' => $available, 'itc_reversed' => $reversed, 'itc_net' => $net,
-            's5' => $s5, 'payment' => $payment, 'rcm_outside' => $this->rcmOutside($from, $to),
+            's5' => $s5, 'payment' => $payment, 'rcm_outside' => $this->rcmOutside($from, $to), 'unticked' => $this->rcmUnticked($from, $to),
         ];
     }
 
@@ -188,7 +199,7 @@ class GstReturnsService
             }
         }
 
-        return ['from' => $from, 'to' => $to, 'rows' => $rows, 'total' => $total, 'rcm_outside' => $this->rcmOutside($from, $to)];
+        return ['from' => $from, 'to' => $to, 'rows' => $rows, 'total' => $total, 'rcm_outside' => $this->rcmOutside($from, $to), 'unticked' => $this->rcmUnticked($from, $to)];
     }
 
     // ---------------- GSTR-2A / 2B ----------------

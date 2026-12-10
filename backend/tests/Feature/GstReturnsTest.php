@@ -60,7 +60,7 @@ class GstReturnsTest extends TestCase
         $date = now()->startOfMonth()->addDays(2)->toDateString();
 
         $bill = $this->api('POST', 'vouchers', ['type' => 'purchase', 'date' => $date, 'party_ledger_id' => $transporter, 'reference_no' => 'GR-11', 'items' => [
-            ['description' => 'Freight', 'ledger_id' => $freight, 'qty' => 1, 'rate' => 10000, 'gst_rate' => 5],
+            ['description' => 'Freight', 'ledger_id' => $freight, 'qty' => 1, 'rate' => 10000, 'gst_rate' => 5, 'rcm' => null],
             ['description' => 'Rent', 'ledger_id' => $rent, 'qty' => 1, 'rate' => 20000, 'gst_rate' => 18],
             ['description' => 'Freight (not RCM, checked by user)', 'ledger_id' => $freight, 'qty' => 1, 'rate' => 1000, 'gst_rate' => 5, 'rcm' => false],
         ]])->assertCreated()->json();
@@ -95,6 +95,7 @@ class GstReturnsTest extends TestCase
         $b = $this->api('GET', "reports/gstr3b?from={$from}&to={$to}")->assertOk()->json();
         $this->assertSame('books', $b['source']);
         $this->assertCount(1, $b['rcm_outside']);
+        $this->assertCount(1, $b['unticked']); // the freight line the user un-ticked is listed, not counted
         $this->assertEquals(3000, $b['rcm_outside'][0]['amount']);
         $this->assertEquals(100000, $b['s3_1']['a']['txval']);
         $this->assertEquals(9000, $b['s3_1']['a']['cgst']);

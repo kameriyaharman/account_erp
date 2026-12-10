@@ -1,10 +1,10 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, BookOpen, CloudDownload, Download, Trash2, Upload } from 'lucide-react'
+import { AlertTriangle, BookOpen, Calendar, CloudDownload, Download, Trash2, Upload } from 'lucide-react'
 import { api, del, upload } from '../lib/api'
-import { date, money, voucherPath } from '../lib/format'
-import { Badge, Button, Card, ErrorBox, Input, PageHeader, SearchInput, Spinner } from '../components/ui'
+import { date, fyStart, money, voucherPath } from '../lib/format'
+import { Badge, Button, Card, ErrorBox, Field, Input, Modal, PageHeader, SearchInput, Spinner } from '../components/ui'
 import { monthRange, useGstMonth } from './Gstr1'
 import { exportCsv } from './Reports'
 
@@ -33,6 +33,57 @@ function MonthBar({ month, setMonth, actions }: { month: string; setMonth: (m: s
       <div className="ml-auto flex flex-wrap gap-2">{actions}</div>
     </div>
   )
+}
+
+
+/**
+ * Tax period for GSTR-3B and RCM: a month, or any range picked with Alt+F2 (or F2),
+ * e.g. 01-04-2026 to 30-09-2026 for a half year.
+ */
+function useGstPeriod() {
+  const [month, setMonthRaw] = useGstMonth()
+  const [range, setRange] = useState<{ from: string; to: string } | null>(null)
+  const m = monthRange(month)
+  const from = range?.from ?? m.from, to = range?.to ?? m.to
+  const [ask, setAsk] = useState(false)
+  const [d1, setD1] = useState(from)
+  const [d2, setD2] = useState(to)
+  const open = () => { setD1(from); setD2(to); setAsk(true) }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'F2' && !e.ctrlKey) { e.preventDefault(); setD1(from); setD2(to); setAsk(true) } }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [from, to])
+  const setMonth = (v: string) => { setRange(null); setMonthRaw(v) }
+  const bad = !!d1 && !!d2 && d1 > d2
+  const apply = () => { if (!d1 || !d2 || bad) return; setRange({ from: d1, to: d2 }); setAsk(false) }
+  const fy = fyStart(to)
+  const fyEnd = `${Number(fy.slice(0, 4)) + 1}-03-31`
+  const q = (a: string, b: string) => () => { setD1(a); setD2(b) }
+  const y = fy.slice(0, 4), y1 = String(Number(y) + 1)
+  const quick: [string, () => void][] = [
+    ['This month', q(m.from, m.to)], ['Apr-Jun', q(`${y}-04-01`, `${y}-06-30`)], ['Jul-Sep', q(`${y}-07-01`, `${y}-09-30`)],
+    ['Oct-Dec', q(`${y}-10-01`, `${y}-12-31`)], ['Jan-Mar', q(`${y1}-01-01`, `${y1}-03-31`)], ['Apr-Sep (half year)', q(`${y}-04-01`, `${y}-09-30`)], ['Full year', q(fy, fyEnd)],
+  ]
+  const bar = (actions?: ReactNode) => (
+    <div className="no-print mb-4 flex flex-wrap items-end gap-2">
+      <label className="flex flex-col gap-1 text-xs text-slate-500">Tax period (month)<Input type="month" value={range ? '' : month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="!h-9 !w-44" /></label>
+      <button type="button" onClick={open} className="flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50" title="Pick any period (Alt+F2)"><Calendar className="size-3.5" /> Period <kbd className="rounded bg-slate-100 px-1 font-mono text-[10px]">Alt+F2</kbd></button>
+      {range && <span className="flex h-9 items-center gap-2 rounded-xl bg-brand-50 px-3 text-xs font-semibold text-brand-800">{date(from)} to {date(to)}<button type="button" onClick={() => setRange(null)} className="font-medium text-brand-700 underline">Back to month</button></span>}
+      <div className="ml-auto flex flex-wrap gap-2">{actions}</div>
+      <Modal open={ask} onClose={() => setAsk(false)} title="Change period">
+        <form onSubmit={(e) => { e.preventDefault(); apply() }} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Starting date"><Input type="date" value={d1} onChange={(e) => { setD1(e.target.value); if (e.target.value > d2) setD2(e.target.value) }} autoFocus /></Field>
+            <Field label="Ending date" error={bad ? 'Ending date is before the starting date.' : undefined}><Input type="date" value={d2} onChange={(e) => setD2(e.target.value)} /></Field>
+          </div>
+          <div className="flex flex-wrap gap-2 text-xs">{quick.map(([l, f]) => <button key={l} type="button" onClick={f} className="rounded-lg px-2.5 py-1 font-medium text-brand-700 ring-1 ring-slate-200 hover:bg-slate-50">{l}</button>)}</div>
+          <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={() => setAsk(false)}>Cancel</Button><Button type="submit" disabled={bad}>Show</Button></div>
+        </form>
+      </Modal>
+    </div>
+  )
+  return { month, from, to, range, bar, label: range ? `${date(from)} to ${date(to)}` : month }
 }
 
 function TaxTable({ title, note, rows, total, cols = HEADS }: { title: string; note?: string; rows: [string, string, Tax][]; total?: [string, Tax]; cols?: readonly string[] }) {
@@ -67,11 +118,23 @@ function RcmOutside({ rows }: { rows?: { ledger_id: number; name: string; amount
   )
 }
 
+/** Purchase lines on an RCM account saved without the tick: show them so the user can open and tick. */
+function RcmUnticked({ rows }: { rows?: { voucher_id: number; type: string; number: string; date: string; description: string; account: string; txval: number }[] }) {
+  if (!rows?.length) return null
+  return (
+    <Card className="border-amber-200 bg-amber-50/70 p-3 text-sm text-amber-900">
+      <p className="flex items-center gap-2 font-semibold"><AlertTriangle className="size-4" /> {rows.length} purchase {rows.length === 1 ? 'line is' : 'lines are'} on an RCM account but not ticked "RCM applies"</p>
+      <ul className="mt-1 list-disc pl-5">{rows.slice(0, 10).map((r, i) => <li key={i}><Link to={`/${voucherPath(r.type)}/${r.voucher_id}/edit`} className="font-medium underline">{r.number}</Link> · {date(r.date)} · {r.description} ({r.account}) ₹{money(r.txval)}</li>)}</ul>
+      {rows.length > 10 && <p className="text-xs">…and {rows.length - 10} more.</p>}
+      <p className="mt-1 text-[12.5px]">These are not in the RCM tax. If RCM applies, open the bill, tick "RCM applies" on the line and save. If it does not apply, leave it.</p>
+    </Card>
+  )
+}
+
 export function Gstr3b() {
-  const [month, setMonth] = useGstMonth()
-  const { from, to } = monthRange(month)
+  const { month, from, to, range, bar, label } = useGstPeriod()
   const { data, error } = useQuery({ queryKey: ['gstr3b', from, to], queryFn: () => api('/reports/gstr3b', { query: { from, to } }) })
-  const twoA = useQuery({ queryKey: ['gstr2a', month], queryFn: () => api('/reports/gstr2a', { query: { period: month } }) })
+  const twoA = useQuery({ queryKey: ['gstr2a', month], queryFn: () => api('/reports/gstr2a', { query: { period: month } }), enabled: !range })
   const s = data?.s3_1
   const pay = data?.payment
   const cash = pay ? HEADS.reduce((t, h) => t + pay[h].total_cash, 0) : 0
@@ -80,7 +143,7 @@ export function Gstr3b() {
   const csv = () => {
     if (!data) return
     const r = (no: string, l: string, x: Tax) => [no, l, x.txval ?? '', x.igst, x.cgst, x.sgst, x.cess]
-    exportCsv(`GSTR-3B-${month}`, [['Table', 'Details', 'Taxable', 'IGST', 'CGST', 'SGST', 'Cess'],
+    exportCsv(`GSTR-3B-${label}`, [['Table', 'Details', 'Taxable', 'IGST', 'CGST', 'SGST', 'Cess'],
       r('3.1(a)', 'Outward taxable supplies', s.a), r('3.1(b)', 'Zero rated (export, SEZ)', s.b), r('3.1(c)', 'Nil rated / exempt', s.c), r('3.1(d)', 'Inward supplies on reverse charge', s.d), r('3.1(e)', 'Non-GST outward', s.e),
       ...data.s3_2.map((x: any) => ['3.2', `Unregistered: ${x.state}`, x.txval, x.igst, '', '', '']),
       r('4A(1)', 'Import of goods', data.itc.import_goods), r('4A(2)', 'Import of services', data.itc.import_services), r('4A(3)', 'Reverse charge (RCM)', data.itc.rcm), r('4A(5)', 'All other ITC', data.itc.other),
@@ -90,17 +153,18 @@ export function Gstr3b() {
   return (
     <div>
       <PageHeader title="GSTR-3B" subtitle="Monthly summary return: tax on sales, input credit and what you pay" back="/gst" />
-      <MonthBar month={month} setMonth={setMonth} actions={<><Link to="/gst/gstr2a"><Button variant="secondary">GSTR-2A / 2B match</Button></Link><Button variant="secondary" disabled={!data} onClick={csv}><Download className="size-4" /> Excel (CSV)</Button><Button variant="secondary" onClick={() => window.print()}>Print / PDF</Button></>} />
+      {bar(<><Link to="/gst/gstr2a"><Button variant="secondary">GSTR-2A / 2B match</Button></Link><Button variant="secondary" disabled={!data} onClick={csv}><Download className="size-4" /> Excel (CSV)</Button><Button variant="secondary" onClick={() => window.print()}>Print / PDF</Button></>)}
       <ErrorBox error={error} />
       {!data ? <Spinner /> : (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-            <SourceTag>Calculated from your books</SourceTag>
-            {twoA.data?.source
+            <SourceTag>Calculated from your books · {label}</SourceTag>
+            {range ? null : twoA.data?.source
               ? <SourceTag portal>GSTR-{twoA.data.source.kind} uploaded {when(twoA.data.source.uploaded_at)}</SourceTag>
               : <span>Portal data (2A/2B) not uploaded for this month. <Link to="/gst/gstr2a" className="text-brand-700 underline">Upload it</Link> to check your input credit.</span>}
           </div>
           {data.no_credit && <Card className="border-amber-200 bg-amber-50/60 p-3 text-sm text-amber-900">Your business is not a regular GST dealer (composition or unregistered), so input credit is not claimed.</Card>}
+          <RcmUnticked rows={data.unticked} />
           <RcmOutside rows={data.rcm_outside} />
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <Card className="p-3"><p className="text-xs uppercase text-slate-500">Total tax liability</p><p className="font-semibold num">₹{money(HEADS.reduce((t, h) => t + due(h), 0))}</p><p className="text-[11px] text-slate-500">Sales ₹{money(HEADS.reduce((t, h) => t + pay[h].liability, 0))} + RCM ₹{money(HEADS.reduce((t, h) => t + pay[h].rcm_cash, 0))}</p></Card>
@@ -273,20 +337,20 @@ export function Gstr2a() {
 }
 
 export function RcmSummary() {
-  const [month, setMonth] = useGstMonth()
-  const { from, to } = monthRange(month)
+  const { from, to, bar, label } = useGstPeriod()
   const { data, error } = useQuery({ queryKey: ['rcm', from, to], queryFn: () => api('/reports/rcm', { query: { from, to } }) })
   const rows = (data?.rows ?? []) as any[]
-  const csv = () => exportCsv(`RCM-${month}`, [['Date', 'Entry', 'Supplier', 'GSTIN', 'Bill no.', 'Details', 'Rate', 'Taxable', 'IGST', 'CGST', 'SGST', 'Cess'],
+  const csv = () => exportCsv(`RCM-${label}`, [['Date', 'Entry', 'Supplier', 'GSTIN', 'Bill no.', 'Details', 'Rate', 'Taxable', 'IGST', 'CGST', 'SGST', 'Cess'],
     ...rows.map((r) => [date(r.date), r.number, r.supplier ?? '', r.gstin ?? '', r.ref ?? '', r.description, r.rate, r.txval, r.igst, r.cgst, r.sgst, r.cess])])
   return (
     <div>
       <PageHeader title="Reverse charge (RCM) summary" subtitle="Purchase lines where you pay the GST instead of the supplier" back="/gst" />
-      <MonthBar month={month} setMonth={setMonth} actions={<><Button variant="secondary" disabled={!rows.length} onClick={csv}><Download className="size-4" /> Excel (CSV)</Button><Button variant="secondary" onClick={() => window.print()}>Print / PDF</Button></>} />
+      {bar(<><Button variant="secondary" disabled={!rows.length} onClick={csv}><Download className="size-4" /> Excel (CSV)</Button><Button variant="secondary" onClick={() => window.print()}>Print / PDF</Button></>)}
       <ErrorBox error={error} />
       {!data ? <Spinner /> : (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600"><SourceTag>Calculated from your books</SourceTag><span>Only purchase bill lines marked "RCM applies" are counted.</span></div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600"><SourceTag>Calculated from your books · {label}</SourceTag><span>Only purchase bill lines marked "RCM applies" are counted.</span></div>
+          <RcmUnticked rows={data.unticked} />
           <RcmOutside rows={data.rcm_outside} />
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <Card className="p-3"><p className="text-xs uppercase text-slate-500">Lines</p><p className="font-semibold num">{rows.length}</p></Card>
