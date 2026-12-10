@@ -184,7 +184,7 @@ export function VoucherView({ base }: { base: string }) {
       <div className="no-print"><PageHeader title={`${VOUCHER_LABEL[v.type]} ${v.number}`} back={base}
         actions={<>
           <Button variant="secondary" onClick={() => window.print()}><Printer className="size-4" /> Print / PDF</Button>
-          {v.type !== 'stock_journal' && <Button variant="secondary" onClick={share}><Share2 className="size-4" /> WhatsApp</Button>}
+          {v.type !== 'stock_journal' && <Button variant="whatsapp" onClick={share}><Share2 className="size-4" /> WhatsApp</Button>}
           {link && <Button variant="secondary" onClick={copy}><LinkIcon className="size-4" /> {copied ? 'Link copied' : 'Copy link'}</Button>}
           {v.status !== 'cancelled' && <Button variant="secondary" onClick={() => navigate(editTo)}><Pencil className="size-4" /> Edit</Button>}
           {v.status !== 'cancelled' && <Button variant="danger" onClick={() => { setReason(''); setCancelOpen(true) }}><XCircle className="size-4" /> Cancel</Button>}
@@ -211,7 +211,7 @@ export function VoucherView({ base }: { base: string }) {
       {justSaved && v.type === 'sales' && v.status !== 'cancelled' && (
         <div className="mx-auto mb-4 flex max-w-[860px] flex-wrap items-center gap-3 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-900 ring-1 ring-emerald-100 no-print">
           <span className="flex-1">Saved. Send this invoice to {v.party?.name ?? v.party_name ?? 'the customer'} on WhatsApp{v.party?.phone ? ` (${v.party.phone})` : ''}?</span>
-          <Button onClick={share}><Share2 className="size-4" /> Send on WhatsApp</Button>
+          <Button variant="whatsapp" onClick={share}><Share2 className="size-4" /> Send on WhatsApp</Button>
         </div>
       )}
       {v.meta?.source?.type && VOUCHER_LABEL[v.meta.source.type] && <p className="mx-auto mb-3 max-w-[860px] text-sm text-slate-500 no-print">Made from {VOUCHER_LABEL[v.meta.source.type].toLowerCase()} <Link className="text-brand-700 underline" to={`/${voucherPath(v.meta.source.type)}/${v.meta.source.id}`}>{v.meta.source.number}</Link></p>}

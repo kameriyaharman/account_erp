@@ -415,7 +415,7 @@ function ShareLedger({ path, name, phone }: { path: string; name: string; phone?
   const msg = `Dear ${name}, please see your account statement and download bills here: ${url}`
   const wa = `https://wa.me/${phone ? '91' + phone.replace(/\D/g, '').slice(-10) : ''}?text=${encodeURIComponent(msg)}`
   return <>
-    <a href={wa} target="_blank" rel="noreferrer"><Button variant="secondary"><MessageCircle className="size-4" /> WhatsApp</Button></a>
+    <a href={wa} target="_blank" rel="noreferrer"><Button variant="whatsapp"><MessageCircle className="size-4" /> WhatsApp</Button></a>
     <Button variant="secondary" onClick={() => { navigator.clipboard?.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 2000) }}><Share2 className="size-4" /> {copied ? 'Link copied' : 'Copy link'}</Button>
   </>
 }

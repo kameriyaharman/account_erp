@@ -23,7 +23,7 @@ function Shell({ title, sub, children }: { title: string; sub: string; children:
         <div className="pointer-events-none absolute -bottom-32 -left-16 size-96 rounded-full bg-sky-400/10 blur-3xl" />
         <div className="relative flex items-center gap-2.5"><img src="/icon.svg" className="size-10 rounded-xl bg-white p-1" alt="" /><Wordmark dark className="text-2xl" /></div>
         <div className="relative my-auto max-w-md">
-          <h2 className="text-[40px] font-extrabold leading-[1.1]">Accounting so simple, <span className="text-mint">anyone</span> can do it.</h2>
+          <h2 className="text-[40px] font-extrabold leading-[1.1]">Accounting so simple, <span className="text-radiant-light">anyone</span> can do it.</h2>
           <p className="mt-4 text-lg text-white/70">Billing, GST, stock and bank, all in one place for Indian businesses.</p>
           <ul className="mt-8 space-y-3">
             {POINTS.map((p) => <li key={p} className="flex items-center gap-3 text-white/90"><span className="flex size-6 items-center justify-center rounded-full bg-mint/20 text-mint"><Check className="size-3.5" strokeWidth={3} /></span>{p}</li>)}
