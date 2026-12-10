@@ -140,7 +140,35 @@ export function Settings() {
 
       <BankAccounts />
       <div id="series"><SeriesSettings /></div>
+      <div id="password"><PasswordSettings /></div>
     </div>
+  )
+}
+
+/** Change the login password. Other devices are logged out after a change. */
+function PasswordSettings() {
+  const { user } = useAuth()
+  const [f, setF] = useState({ current_password: '', password: '', password_confirmation: '' })
+  const [error, setError] = useState<ApiError | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false)
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value })
+  const save = async () => {
+    setBusy(true); setError(null); setDone(false)
+    try { await put('/auth/password', f); setDone(true); setF({ current_password: '', password: '', password_confirmation: '' }) } catch (e) { setError(e as ApiError) } finally { setBusy(false) }
+  }
+  return (
+    <Card className="mt-6 p-5">
+      <p className="font-semibold">Login and password</p>
+      <p className="mb-4 text-sm text-slate-500">You log in as <b className="text-slate-800">{user?.email}</b>. After a change, other phones and laptops are logged out.</p>
+      <ErrorBox error={error} />
+      <div className="grid gap-4 md:grid-cols-3">
+        <Field label="Current password" error={error?.field('current_password')}><Input type="password" autoComplete="current-password" value={f.current_password} onChange={set('current_password')} /></Field>
+        <Field label="New password" hint="At least 8 characters" error={error?.field('password')}><Input type="password" autoComplete="new-password" value={f.password} onChange={set('password')} /></Field>
+        <Field label="Type new password again"><Input type="password" autoComplete="new-password" value={f.password_confirmation} onChange={set('password_confirmation')} /></Field>
+      </div>
+      <div className="mt-4 flex items-center gap-3"><Button loading={busy} disabled={!f.current_password || f.password.length < 8} onClick={save}>Change password</Button>{done && <span className="text-sm text-emerald-700">Password changed</span>}</div>
+    </Card>
   )
 }
 

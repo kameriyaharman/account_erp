@@ -38,6 +38,11 @@ class AdminTest extends TestCase
         $this->app['auth']->forgetGuards();
         $this->withToken($tok)->withHeaders(['X-Company-Id' => $cid])->getJson('/api/v1/ledgers')->assertStatus(402);
 
+        $this->app['auth']->forgetGuards();
+        $this->withToken($tok)->putJson('/api/v1/auth/password', ['current_password' => 'wrong', 'password' => 'newpass123', 'password_confirmation' => 'newpass123'])->assertStatus(422);
+        $this->withToken($tok)->putJson('/api/v1/auth/password', ['current_password' => 'secret123', 'password' => 'newpass123', 'password_confirmation' => 'newpass123'])->assertOk();
+        $this->postJson('/api/v1/auth/login', ['email' => 'ravi@example.com', 'password' => 'newpass123'])->assertOk();
+
         config(['app.super_admins' => ['ravi@example.com']]);
         $this->assertTrue(User::where('email', 'ravi@example.com')->first()->is_super_admin);
     }

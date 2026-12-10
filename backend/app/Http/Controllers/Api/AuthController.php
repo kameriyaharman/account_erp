@@ -85,6 +85,23 @@ class AuthController extends Controller
         return response()->json(['user' => $user, 'companies' => $user->companies()->get()]);
     }
 
+    public function password(Request $request)
+    {
+        $data = $request->validate([
+            'current_password' => 'required|string',
+            'password' => ['required', 'confirmed', Password::min(8)],
+        ]);
+        $user = $request->user();
+        if (! Hash::check($data['current_password'], $user->password)) {
+            throw ValidationException::withMessages(['current_password' => 'Current password is wrong.']);
+        }
+        $user->update(['password' => $data['password']]);
+        // log out every other device
+        $user->tokens()->where('id', '!=', $user->currentAccessToken()?->id)->delete();
+
+        return ['changed' => true];
+    }
+
     public function logout(Request $request)
     {
         $request->user()->currentAccessToken()?->delete();
