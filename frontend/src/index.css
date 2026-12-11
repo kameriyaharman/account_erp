@@ -70,6 +70,10 @@ input, select, textarea { font-size: 16px; } /* stops iOS zoom on focus */
   .inv-doc { display: flex; flex-direction: column; min-height: 296mm; }
   .inv-doc > .inv-body { flex: 1 0 auto; display: flex; flex-direction: column; }
   .inv-doc .inv-items { flex: 1 0 auto; }
+  /* classic: the item columns run down to the total row, like a bill book */
+  .inv-doc .inv-items { display: flex; flex-direction: column; }
+  .inv-doc .inv-items > table.inv-mono-items { flex: 1 0 auto; }
+  .inv-mono-items tr.inv-fill { height: 100%; }
   /* a little tighter on paper so a normal bill (with e-invoice box) stays on one page */
   .inv-doc .inv-body > .mt-6 { margin-top: 1rem; }
   .inv-doc .inv-body > .mt-8 { margin-top: 1.25rem; padding-top: 1rem; }
@@ -113,3 +117,4 @@ input, select, textarea { font-size: 16px; } /* stops iOS zoom on focus */
 .inv-classic .inv-logo { background: #fff !important; color: #000 !important; border: 1.5px solid #000; }
 .inv-classic .inv-words, .inv-classic [class*="bg-slate-50"], .inv-classic [class*="bg-[var(--inv3)]"] { background: #fff !important; }
 .inv-classic [class*="text-[var(--inv"] { color: #000 !important; }
+.inv-mono .text-navy, .inv-mono .text-brand-700 { color: #000 !important; }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import QRCode from 'qrcode'
+import { Mail, MapPin, Phone } from 'lucide-react'
 import type { Company } from '../lib/auth'
 import { date, money, rupees, VOUCHER_LABEL } from '../lib/format'
 import { THEMES, themeVars } from '../lib/themes'
@@ -73,6 +74,10 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
     : v.due_date && !DOC_NO[v.type] ? ['Due date', date(v.due_date)] : v.due_date && (v.type === 'quotation' || v.type === 'proforma') ? ['Valid till', date(v.due_date)] : ['Reference', v.reference_no || '—']
 
   usePrintPage([v.number, v.party_name ?? v.party?.name].filter(Boolean).join(' - '))
+
+  if (p.layout === 'classic') {
+    return <ClassicInvoice {...{ v, p, company, title, sales, party, goods, taxedCharges, afterCharges, totalQty, goodsTaxable, goodsTax, totalTax, igst, ship, hasShip, einv, eway, fx, fm, cv, exportNote, noLabel, third }} />
+  }
 
   return (
     <div style={themeVars(p.theme)} className={`print-area doc-page inv-doc relative mx-auto max-w-[860px] print:max-w-none overflow-hidden rounded-2xl bg-white text-[13px] text-slate-700 shadow-lift ring-1 ring-slate-200/70 ${p.layout === 'classic' ? 'inv-classic' : ''}`}>
@@ -311,6 +316,222 @@ function usePrintPage(title: string) {
     document.head.appendChild(st)
     return () => { document.title = old; st.remove() }
   }, [title])
+}
+
+/** Classic layout: black and white only, rounded boxes, Tally-like order. Saves printer ink. */
+function ClassicInvoice(x: any) {
+  const { v, p, company, title, sales, party, goods, taxedCharges, afterCharges, totalQty, goodsTaxable, goodsTax, totalTax, igst, ship, hasShip, einv, eway, fx, fm, cv, exportNote, noLabel, third } = x
+  const box = 'rounded-lg border border-black'
+  const rate = (head: 'cgst' | 'sgst' | 'igst') => {
+    const rs = [...new Set((p.hsn_summary ?? []).map((h: any) => n(h.gst_rate)).filter((r: number) => r > 0))] as number[]
+    return rs.length === 1 ? ` @ ${head === 'igst' ? rs[0] : rs[0] / 2}%` : ''
+  }
+  const Line = ({ k, val, strong }: { k: string; val: string; strong?: boolean }) => (
+    <div className={`flex justify-between gap-3 px-3 py-1.5 ${strong ? 'text-[15px] font-bold' : ''}`}><span>{k}</span><span className="num">{val}</span></div>
+  )
+  const tds = v.meta?.tds?.amount > 0 ? n(v.meta.tds.amount) : 0
+  return (
+    <div className="print-area doc-page inv-doc inv-mono relative mx-auto max-w-[860px] print:max-w-none overflow-hidden rounded-2xl bg-white text-[13px] text-black shadow-lift ring-1 ring-slate-300 print:rounded-none print:shadow-none print:ring-0">
+      {v.status === 'cancelled' && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+          <span className="-rotate-12 rounded-xl border-4 border-black/40 px-6 py-2 text-5xl font-extrabold tracking-widest text-black/40">CANCELLED</span>
+        </div>
+      )}
+      <MadeWith />
+      <div className="inv-body px-6 pb-6 pt-2 md:px-10 md:pb-8 print:px-2 print:pb-2">
+        {/* header */}
+        <div className="flex flex-wrap items-stretch justify-between gap-4">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            {p.logo && <img src={p.logo} alt="" className="max-h-16 max-w-[120px] shrink-0 object-contain grayscale" />}
+            <div className="min-w-0">
+              <p className="text-[26px] font-extrabold leading-tight tracking-tight">{company?.name}</p>
+              {fullAddr(company?.address, company?.city, company?.state_name, company?.pincode) && <p className="mt-1 flex max-w-md gap-1.5"><MapPin className="mt-0.5 size-3.5 shrink-0" />{fullAddr(company?.address, company?.city, company?.state_name, company?.pincode)}</p>}
+              {(company?.phone || company?.email) && (
+                <p className="mt-0.5 flex flex-wrap items-center gap-x-2">
+                  {company?.phone && <span className="flex items-center gap-1.5"><Phone className="size-3.5" />{company.phone}</span>}
+                  {company?.phone && company?.email && <span>|</span>}
+                  {company?.email && <span className="flex items-center gap-1.5"><Mail className="size-3.5" />{company.email}</span>}
+                </p>
+              )}
+              {company?.gstin && <p className="mt-1 font-bold">GSTIN: <span className="tracking-wide">{company.gstin}</span></p>}
+              {p.udyam && <p className="text-[12px]">Udyam: {p.udyam.no}</p>}
+            </div>
+          </div>
+          <div className="flex items-center gap-4 border-l border-black pl-5">
+            <div>
+              {einv?.irn && <span className="mb-1.5 inline-block rounded-md border border-black px-2.5 py-0.5 text-[12px] font-bold">E-Invoice</span>}
+              <p className="text-[26px] font-extrabold uppercase leading-none">{title}</p>
+              {v.type === 'sales' && <p className="mt-1.5">Original for Recipient</p>}
+            </div>
+            {einv?.signed_qr && <Qr text={einv.signed_qr} className="size-28 print:size-[28mm]" dark="#000000" />}
+          </div>
+        </div>
+
+        {einv?.irn && (
+          <div className={`${box} mt-4 px-4 py-2 text-[12.5px]`}>
+            <p className="grid grid-cols-[80px_12px_1fr]"><b>IRN</b><span>:</span><span className="break-all">{einv.irn}{einv.status === 'CNL' && <b> (cancelled)</b>}</span></p>
+            {einv.ack_no && <p className="grid grid-cols-[80px_12px_1fr]"><b>Ack No.</b><span>:</span><span className="num">{einv.ack_no}</span></p>}
+            {einv.ack_date && <p className="grid grid-cols-[80px_12px_1fr]"><b>Ack Date</b><span>:</span><span>{date(einv.ack_date)}</span></p>}
+          </div>
+        )}
+
+        {/* invoice strip */}
+        <div className="mt-4 grid grid-cols-2 border border-black md:grid-cols-4 print:grid-cols-4 [&>div]:border-black [&>div]:px-4 [&>div]:py-2 [&>div:not(:last-child)]:border-r">
+          {[[noLabel, v.number], ['Date', date(v.date)], third, ['Place of supply', p.place_of_supply ?? '—']].map(([k, val]: string[]) => (
+            <div key={k}><p className="text-[12px]">{k}</p><p className="mt-0.5 text-[15px] font-bold">{val}</p></div>
+          ))}
+        </div>
+        {(eway?.ewb_no || eway?.vehicle_no) && (
+          <p className="mt-2 text-[12px]">{eway?.ewb_no && <><b>E-way bill:</b> {eway.ewb_no}{eway.ewb_date && ` (${date(eway.ewb_date)})`}</>}{eway?.ewb_no && eway?.vehicle_no && ' · '}{eway?.vehicle_no && <><b>Vehicle:</b> {[eway.vehicle_no, eway.transporter].filter(Boolean).join(', ')}</>}</p>
+        )}
+
+        {/* parties */}
+        <div className="mt-4 grid gap-4 md:grid-cols-2 print:grid-cols-2">
+          <div className={box}>
+            <p className="border-b border-black px-4 py-1.5 font-bold">{sales ? 'Bill To' : 'Supplier'}</p>
+            <div className="px-4 py-2">
+              <p className="text-[15px] font-bold">{party.name ?? v.party_name ?? 'Cash sale'}</p>
+              <p>{fullAddr(party.address, party.city, party.country ? null : party.state_name, party.pincode)}{party.country ? `, ${party.country}` : ''}</p>
+              {party.phone && <p>Ph: {party.phone}</p>}
+              {(party.gstin || v.party_gstin) && <p className="mt-1 font-bold">GSTIN: {party.gstin || v.party_gstin}</p>}
+            </div>
+          </div>
+          <div className={box}>
+            <p className="border-b border-black px-4 py-1.5 font-bold">{hasShip ? (sales ? 'Ship To' : 'Deliver To') : 'Other Details'}</p>
+            <div className="px-4 py-2">
+              {hasShip ? <>
+                <p className="text-[15px] font-bold">{ship.name || party.name || v.party_name}</p>
+                <p>{fullAddr(ship.address, ship.city, p.ship_state, ship.pincode)}</p>
+                {ship.gstin && <p className="mt-1 font-bold">GSTIN: {ship.gstin}</p>}
+              </> : <div className="divide-y divide-slate-300">
+                {(party.state_name || v.place_of_supply) && <p className="grid grid-cols-[120px_12px_1fr] py-1"><span>State</span><span>:</span><b>{party.state_name ?? v.place_of_supply}{party.state_code && <span className="font-normal"> ({party.state_code})</span>}</b></p>}
+                <p className="grid grid-cols-[120px_12px_1fr] py-1"><span>Reverse Charge</span><span>:</span><b>{v.reverse_charge ? 'Yes' : 'No'}</b></p>
+                {v.type !== 'purchase' && v.reference_no && <p className="grid grid-cols-[120px_12px_1fr] py-1"><span>Reference</span><span>:</span><b>{v.reference_no}</b></p>}
+              </div>}
+            </div>
+          </div>
+        </div>
+
+        {/* items */}
+        <div className="inv-items mt-4 overflow-x-auto border border-black">
+          <table className="inv-mono-items no-grid w-full min-w-[640px] [&_td]:border-black [&_th]:border-black [&_td:not(:last-child)]:border-r [&_th:not(:last-child)]:border-r">
+            <thead><tr className="border-b border-black text-left font-bold">
+              <th className="w-8 px-2 py-2">#</th><th className="px-3 py-2">Item Description</th><th className="px-2 py-2">HSN/SAC</th>
+              <th className="px-2 py-2 text-right">Qty</th><th className="px-2 py-2 text-right">Rate{fx ? ` (${fx.code})` : ''}</th>
+              <th className="px-2 py-2 text-right">Taxable Value</th><th className="px-2 py-2 text-right">GST</th><th className="px-3 py-2 text-right">Amount{fx ? ` (${fx.code})` : ''}</th>
+            </tr></thead>
+            <tbody>
+              {goods.map((i: any, k: number) => (
+                <tr key={i.id} className="align-top">
+                  <td className="px-2 py-2">{k + 1}</td>
+                  <td className="px-3 py-2">{i.description}
+                    {i.note && <span className="block whitespace-pre-line text-[11.5px]">{i.note}</span>}
+                    {batchText(i) && <span className="block text-[11px]">{batchText(i)}</span>}
+                    {n(i.discount_amount) > 0 && <span className="block text-[11px]">Discount {n(i.discount_percent) ? `${n(i.discount_percent)}%` : ''} {fx ? fx.code : '₹'}{fm(i.discount_amount)}</span>}</td>
+                  <td className="px-2 py-2">{i.hsn_sac}</td>
+                  <td className="whitespace-nowrap px-2 py-2 text-right num">{n(i.qty)} {i.unit}</td>
+                  <td className="px-2 py-2 text-right num">{fx ? money(fx.fc_rates?.[k] ?? cv(i.rate)) : money(i.rate)}</td>
+                  <td className="px-2 py-2 text-right num">{fm(i.taxable_value)}</td>
+                  <td className="px-2 py-2 text-right num">{n(i.gst_rate)}%</td>
+                  <td className="px-3 py-2 text-right num">{fm(i.total)}</td>
+                </tr>
+              ))}
+              <tr className="inv-fill" aria-hidden><td /><td /><td /><td /><td /><td /><td /><td /></tr>
+            </tbody>
+            <tfoot><tr className="border-t border-black font-bold">
+              <td className="px-2 py-2" colSpan={3}>Total</td><td className="px-2 py-2 text-right num">{totalQty}</td><td />
+              <td className="px-2 py-2 text-right num">{fm(goodsTaxable)}</td><td className="px-2 py-2 text-right num">{fm(goodsTax)}</td><td className="px-3 py-2 text-right num">{fm(goodsTaxable + goodsTax)}</td>
+            </tr></tfoot>
+          </table>
+        </div>
+
+        {/* words, HSN, totals */}
+        <div className="mt-4 grid grid-cols-1 gap-4 [&>*]:min-w-0 md:grid-cols-[1fr_300px] print:grid-cols-[1fr_270px]">
+          <div className="space-y-3">
+            <div className={`${box} px-4 py-2`}>
+              <p>Amount in Words</p>
+              <p className="font-bold">{p.amount_in_words}</p>
+              {fx && p.amount_in_words_inr && <p className="text-[12px]">In rupees: {p.amount_in_words_inr}</p>}
+            </div>
+            {exportNote && <p className={`${box} px-4 py-2 text-[12px] font-bold uppercase`}>{exportNote}</p>}
+            {p.hsn_summary?.length > 0 && totalTax > 0 && (
+              <div className={`${box} overflow-hidden`}>
+                <p className="border-b border-black px-4 py-1.5 font-bold">HSN/SAC Summary</p>
+                <div className="overflow-x-auto">
+                  <table className="no-grid w-full min-w-[400px] text-center text-[12px] [&_td]:border-black [&_th]:border-black [&_td:not(:last-child)]:border-r [&_th:not(:last-child)]:border-r">
+                    <thead><tr className="border-b border-black font-bold"><th className="px-2 py-1">HSN/SAC</th><th className="px-2 py-1">Taxable Value</th><th className="px-2 py-1">Rate</th>
+                      {igst ? <th className="px-2 py-1">IGST</th> : <><th className="px-2 py-1">CGST</th><th className="px-2 py-1">SGST</th></>}<th className="px-2 py-1">Total Tax</th></tr></thead>
+                    <tbody>{p.hsn_summary.map((h: any, k: number) => (
+                      <tr key={k} className={k ? 'border-t border-slate-300' : ''}>
+                        <td className="px-2 py-1">{h.hsn_sac ?? '—'}</td><td className="px-2 py-1 num">{fm(h.taxable)}</td><td className="px-2 py-1">{h.gst_rate}%</td>
+                        {igst ? <td className="px-2 py-1 num">{fm(h.igst)}</td> : <><td className="px-2 py-1 num">{fm(h.cgst)}</td><td className="px-2 py-1 num">{fm(h.sgst)}</td></>}
+                        <td className="px-2 py-1 num">{fm(h.cgst + h.sgst + h.igst)}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+            {((sales && p.bank) || (sales && p.terms) || v.narration) && (
+              <div className={`${box} grid gap-3 px-4 py-2 text-[12px] ${sales && p.bank && sales && p.terms ? 'md:grid-cols-2 print:grid-cols-2' : ''}`}>
+                {sales && p.bank && <div>
+                  <p className="font-bold">Bank Details</p>
+                  <p>{p.bank.name}{p.bank.branch && `, ${p.bank.branch}`}</p>
+                  {p.bank.account_no && <p>A/c No: {p.bank.account_no}</p>}
+                  {p.bank.ifsc && <p>IFSC: {p.bank.ifsc}</p>}
+                </div>}
+                {sales && p.terms && <div>
+                  <p className="font-bold">Terms &amp; Conditions</p>
+                  <ol className="list-decimal pl-4">{p.terms.split('\n').filter(Boolean).map((t: string) => <li key={t}>{t}</li>)}</ol>
+                </div>}
+                {v.narration && <p className="md:col-span-2 print:col-span-2"><b>Note:</b> {v.narration}</p>}
+              </div>
+            )}
+          </div>
+          <div className="self-start">
+            <div className={`${box} divide-y divide-slate-300 overflow-hidden`}>
+              {taxedCharges.length > 0 && <Line k="Items value" val={money(cv(goodsTaxable))} />}
+              {taxedCharges.map((c: any) => <Line key={c.id} k={`${c.description} (GST ${n(c.gst_rate)}%)`} val={money(cv(c.taxable_value))} />)}
+              <Line k="Taxable Value" val={money(cv(v.taxable_amount))} />
+              {n(v.cgst) > 0 && <Line k={`CGST${rate('cgst')}`} val={money(cv(v.cgst))} />}
+              {n(v.sgst) > 0 && <Line k={`SGST${rate('sgst')}`} val={money(cv(v.sgst))} />}
+              {n(v.igst) > 0 && <Line k={`IGST${rate('igst')}`} val={money(cv(v.igst))} />}
+              {n(v.cess) > 0 && <Line k="Cess" val={money(cv(v.cess))} />}
+              {afterCharges.map((c: any) => <Line key={c.id} k={c.description} val={money(cv(c.taxable_value))} />)}
+              {n(v.round_off) !== 0 && <Line k="Round Off" val={money(cv(v.round_off))} />}
+              <div className="!border-y-2 !border-black px-3 py-2 text-[16px] font-extrabold"><div className="flex justify-between gap-3"><span>Grand Total</span><span className="num">{fx ? `${fx.code} ${money(fx.fc_total ?? cv(v.total))}` : rupees(v.total)}</span></div></div>
+              {fx && <Line k="In rupees" val={rupees(v.total)} />}
+              {tds > 0 && <Line k={`TDS${v.meta.tds.section ? ` u/s ${v.meta.tds.section}` : ''}`} val={money(tds)} />}
+              {tds > 0 && <Line k="Net Payable" val={rupees(n(v.total) - tds)} strong />}
+            </div>
+            {p.balance && (
+              <div className={`${box} mt-3 divide-y divide-slate-300 overflow-hidden text-[12.5px]`}>
+                <Line k="Previous balance" val={money(p.balance.previous)} />
+                <Line k="This bill" val={money(p.balance.this_bill)} />
+                <Line k="Total outstanding" val={rupees(p.balance.total)} strong />
+              </div>
+            )}
+            {sales && p.upi && !fx && (
+              <div className="mt-3 flex items-center justify-end gap-3">
+                <div className="text-right text-[11px]"><p className="font-bold">Scan to pay</p><p>{p.upi}</p></div>
+                <Qr text={upiUrl(p.upi, company?.name ?? '', n(v.total))} className="size-20" dark="#000000" />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* footer */}
+        <div className="mt-6 grid grid-cols-[1fr_auto] items-stretch border-t border-black pt-3">
+          <div className="flex items-center pr-4 italic">{sales && p.note ? p.note : 'Thank you for your business!'}</div>
+          <div className="flex min-w-[220px] flex-col items-center justify-between border-l border-black pl-6 text-center">
+            <p className="font-bold">For {company?.name}</p>
+            {p.signature ? <img src={p.signature} alt="" className="my-1 max-h-14 max-w-[180px] object-contain grayscale" /> : <div className="h-12" />}
+            <p className="w-full border-t border-black pt-1">Authorised Signatory</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 /** Small brand line on top of every printed bill (the browser's own header / footer is switched off). */

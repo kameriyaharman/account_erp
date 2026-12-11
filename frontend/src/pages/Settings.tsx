@@ -122,7 +122,7 @@ export function Settings() {
         <div className="md:col-span-2">
           <p className="mb-2 text-sm font-medium text-slate-700">Style</p>
           <div className="grid gap-2 sm:grid-cols-2">
-            {([['modern', 'Modern', 'Rounded boxes, colour band on top'], ['classic', 'Classic', 'Boxed lines like a printed bill book (Tally style)']] as const).map(([k, l, d]) => (
+            {([['modern', 'Modern', 'Rounded boxes, colour band on top'], ['classic', 'Classic', 'Black and white, neat boxes (Tally style). Saves printer ink']] as const).map(([k, l, d]) => (
               <button key={k} type="button" onClick={() => setInv({ ...inv, invoice_layout: k })} className={`rounded-xl border p-3 text-left transition ${inv.invoice_layout === k ? 'border-brand-500 bg-brand-50 ring-2 ring-brand-200' : 'border-slate-200 hover:border-slate-300'}`}>
                 <p className="font-semibold text-slate-900">{l}</p><p className="text-xs text-slate-500">{d}</p>
               </button>
