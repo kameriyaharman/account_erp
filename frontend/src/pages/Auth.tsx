@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { ApiError } from '../lib/api'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { ApiError, post } from '../lib/api'
 import { GstinField, fillFromGstin } from '../components/GstinField'
 import { Check } from 'lucide-react'
 import { Wordmark } from '../components/Logo'
@@ -15,7 +15,7 @@ const POINTS = [
   'Works on mobile, laptop and tablet',
 ]
 
-function Shell({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
+export function Shell({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
   return (
     <div className="grid min-h-dvh lg:grid-cols-[1.05fr_1fr]">
       <div className="relative hidden overflow-hidden hero-radiant p-12 text-white lg:flex lg:flex-col">
@@ -50,6 +50,8 @@ export function Login() {
   const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [otp, setOtp] = useState('')
+  const [needOtp, setNeedOtp] = useState(false)
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -58,7 +60,7 @@ export function Login() {
     setBusy(true)
     setError(null)
     try {
-      await login(email, password)
+      if (await login(email, password, needOtp ? otp : undefined)) { setNeedOtp(true); return }
       navigate('/')
     } catch (err) {
       setError(err as ApiError)
@@ -68,13 +70,68 @@ export function Login() {
   }
 
   return (
-    <Shell title="Welcome back" sub="Log in to your books">
+    <Shell title="Welcome back" sub="Log in to your books or your partner portal">
       <form onSubmit={submit} className="space-y-4">
         <Field label="Email" error={error?.field('email')}><Input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus /></Field>
         <Field label="Password"><Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></Field>
-        <Button size="lg" className="w-full" loading={busy}>Log in</Button>
+        {needOtp && <Field label="6-digit code sent to your email" error={error?.field('otp')}><Input inputMode="numeric" maxLength={6} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} required autoFocus /></Field>}
+        {error && !error.field('email') && !error.field('otp') && <p className="text-sm text-red-600">{error.message}</p>}
+        <Button size="lg" className="w-full" loading={busy}>{needOtp ? 'Verify and log in' : 'Log in'}</Button>
+        <p className="text-right text-[13px]"><Link to="/forgot-password" className="font-medium text-brand-700 hover:underline">Forgot password?</Link></p>
       </form>
       <p className="mt-6 text-center text-sm text-slate-500">New here? <Link to="/signup" className="font-medium text-brand-700">Start free trial</Link></p>
+      <p className="mt-2 text-center text-sm text-slate-500">Want to sell ClearTally? <Link to="/partner/signup" className="font-medium text-brand-700">Become a partner</Link></p>
+    </Shell>
+  )
+}
+
+export function ForgotPassword() {
+  const [email, setEmail] = useState('')
+  const [done, setDone] = useState(false)
+  const [error, setError] = useState<ApiError | null>(null)
+  const [busy, setBusy] = useState(false)
+  const submit = async (e: FormEvent) => {
+    e.preventDefault(); setBusy(true); setError(null)
+    try { await post('/auth/forgot', { email }); setDone(true) } catch (err) { setError(err as ApiError) } finally { setBusy(false) }
+  }
+  return (
+    <Shell title="Forgot password" sub="We will email you a link to set a new password">
+      {done ? <p className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">If this email is registered, a reset link is on its way. Please check your inbox (and spam folder).</p> : (
+        <form onSubmit={submit} className="space-y-4">
+          <Field label="Email" error={error?.field('email')}><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus /></Field>
+          {error && !error.field('email') && <p className="text-sm text-red-600">{error.message}</p>}
+          <Button size="lg" className="w-full" loading={busy}>Send reset link</Button>
+        </form>
+      )}
+      <p className="mt-6 text-center text-sm text-slate-500"><Link to="/login" className="font-medium text-brand-700">Back to log in</Link></p>
+    </Shell>
+  )
+}
+
+/** Opened from an email or WhatsApp link: set a new password (also the first password of a partner-created client). */
+export function SetPassword() {
+  const [params] = useSearchParams()
+  const email = params.get('email') ?? ''
+  const [f, setF] = useState({ password: '', password_confirmation: '' })
+  const [done, setDone] = useState(false)
+  const [error, setError] = useState<ApiError | null>(null)
+  const [busy, setBusy] = useState(false)
+  const submit = async (e: FormEvent) => {
+    e.preventDefault(); setBusy(true); setError(null)
+    try { await post('/auth/set-password', { email, token: params.get('token'), ...f }); setDone(true) } catch (err) { setError(err as ApiError) } finally { setBusy(false) }
+  }
+  return (
+    <Shell title="Set your password" sub={email}>
+      {done ? (
+        <div className="space-y-4"><p className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">Your password is set. You can log in now.</p><Link to="/login"><Button size="lg" className="w-full">Go to log in</Button></Link></div>
+      ) : (
+        <form onSubmit={submit} className="space-y-4">
+          <Field label="New password" hint="At least 8 characters" error={error?.field('password')}><Input type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required minLength={8} autoFocus /></Field>
+          <Field label="Type it again"><Input type="password" autoComplete="new-password" value={f.password_confirmation} onChange={(e) => setF({ ...f, password_confirmation: e.target.value })} required minLength={8} /></Field>
+          {error?.field('token') && <p className="text-sm text-red-600">{error.field('token')}</p>}
+          <Button size="lg" className="w-full" loading={busy}>Save password</Button>
+        </form>
+      )}
     </Shell>
   )
 }

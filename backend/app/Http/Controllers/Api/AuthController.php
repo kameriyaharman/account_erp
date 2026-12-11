@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\CompanySetupService;
+use App\Services\MailService;
+use App\Services\PartnerService;
 use App\Support\Gstin;
 use App\Support\IndianStates;
 use Illuminate\Http\Request;
@@ -68,13 +70,37 @@ class AuthController extends Controller
         $user = User::where('email', $data['email'])->first();
 
         if (! $user || ! Hash::check($data['password'], $user->password)) {
+            if ($user?->partner) {
+                app(PartnerService::class)->log($user->partner, 'login_failed', 'Wrong password');
+            }
             throw ValidationException::withMessages(['email' => 'Email or password is wrong.']);
         }
 
+        $partner = $user->partner;
+        if ($partner) {
+            $svc = app(PartnerService::class);
+            abort_if($partner->status === 'suspended', 403, 'This partner account is suspended. Please contact ClearTally support.');
+            // 2-step login: a code by email when the partner has turned it on
+            $mail = app(MailService::class);
+            if ($partner->two_factor && $mail->configured()) {
+                $otp = (string) $request->input('otp', '');
+                if ($otp === '') {
+                    PartnerAuthController::issueOtp($mail, $svc, $user->email, 'login', $user->name);
+
+                    return response()->json(['otp_required' => true, 'message' => 'We sent a 6-digit code to your email.'], 202);
+                }
+                if (! PartnerAuthController::checkOtp($user->email, 'login', $otp)) {
+                    throw ValidationException::withMessages(['otp' => 'The code is wrong or expired.']);
+                }
+            }
+            $svc->log($partner, 'login', 'Logged in');
+        }
+
         return response()->json([
-            'token' => $user->createToken($data['device'] ?? 'web')->plainTextToken,
+            'token' => $user->createToken($data['device'] ?? ($partner ? 'partner' : 'web'))->plainTextToken,
             'user' => $user,
             'companies' => $user->companies()->get(),
+            'partner' => $partner,
         ]);
     }
 
@@ -82,7 +108,7 @@ class AuthController extends Controller
     {
         $user = $request->user()->load('tenant');
 
-        return response()->json(['user' => $user, 'companies' => $user->companies()->get()]);
+        return response()->json(['user' => $user, 'companies' => $user->companies()->get(), 'partner' => $user->partner]);
     }
 
     public function password(Request $request)

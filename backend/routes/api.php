@@ -8,6 +8,9 @@ use App\Http\Controllers\Api\EwayController;
 use App\Http\Controllers\Api\ItemController;
 use App\Http\Controllers\Api\LedgerController;
 use App\Http\Controllers\Api\LookupController;
+use App\Http\Controllers\Api\PartnerAdminController;
+use App\Http\Controllers\Api\PartnerAuthController;
+use App\Http\Controllers\Api\PartnerPortalController;
 use App\Http\Controllers\Api\PublicInvoiceController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\SeriesController;
@@ -19,6 +22,17 @@ Route::prefix('v1')->group(function () {
     Route::middleware('throttle:10,1')->group(function () {
         Route::post('auth/register', [AuthController::class, 'register']);
         Route::post('auth/login', [AuthController::class, 'login']);
+    });
+
+    // partner portal: public sign-up + password links
+    Route::get('partner/agreements', [PartnerAuthController::class, 'legal']);
+    Route::middleware('throttle:5,1')->group(function () {
+        Route::post('partner/otp', [PartnerAuthController::class, 'sendOtp']);
+        Route::post('auth/forgot', [PartnerAuthController::class, 'forgot']);
+    });
+    Route::middleware('throttle:10,1')->group(function () {
+        Route::post('partner/register', [PartnerAuthController::class, 'register']);
+        Route::post('auth/set-password', [PartnerAuthController::class, 'setPassword']);
     });
 
     Route::get('states', [LookupController::class, 'states']);
@@ -39,6 +53,71 @@ Route::prefix('v1')->group(function () {
         Route::get('admin/overview', [AdminController::class, 'overview']);
         Route::put('admin/tenants/{tenant}', [AdminController::class, 'updateTenant']);
         Route::post('admin/users/{user}/impersonate', [AdminController::class, 'impersonate']);
+
+        // partner portal (logged-in partner)
+        Route::prefix('partner')->controller(PartnerPortalController::class)->group(function () {
+            Route::get('me', 'profile');
+            Route::put('profile', 'updateProfile');
+            Route::post('kyc', 'submitKyc');
+            Route::post('bank', 'submitBank');
+            Route::get('files/{kind}', 'file');
+            Route::get('dashboard', 'dashboard');
+            Route::get('plans', 'plans');
+            Route::get('clients', 'clients');
+            Route::post('clients', 'addClient')->middleware('throttle:20,1');
+            Route::get('clients/{tenant}', 'client')->whereNumber('tenant');
+            Route::post('clients/{tenant}/extend-trial', 'extendTrial')->whereNumber('tenant');
+            Route::post('clients/{tenant}/renew', 'renew')->whereNumber('tenant');
+            Route::post('clients/{tenant}/invite', 'resendInvite')->whereNumber('tenant');
+            Route::get('commissions', 'commissions');
+            Route::get('withdrawals', 'withdrawals');
+            Route::post('withdrawals', 'withdraw');
+            Route::get('performance', 'performance');
+            Route::get('leaderboard', 'leaderboard');
+            Route::get('incentives', 'incentives');
+            Route::get('legal', 'legal');
+            Route::post('legal/accept', 'acceptLegal');
+            Route::get('notifications', 'notifications');
+            Route::post('notifications/read', 'readNotifications');
+            Route::get('activity', 'activity');
+            Route::get('tickets', 'tickets');
+            Route::post('tickets', 'openTicket');
+            Route::get('reports/{kind}', 'report');
+        });
+
+        // partner portal (master admin)
+        Route::prefix('admin')->controller(PartnerAdminController::class)->group(function () {
+            Route::get('partners', 'partners');
+            Route::get('partners/{partner}', 'partner');
+            Route::put('partners/{partner}', 'updatePartner');
+            Route::get('partners/{partner}/files/{kind}', 'file');
+            Route::post('partners/{partner}/kyc', 'decideKyc');
+            Route::post('partners/{partner}/bank', 'decideBank');
+            Route::get('partner-settings', 'settings');
+            Route::put('partner-settings', 'saveSettings');
+            Route::post('plans', 'savePlan');
+            Route::put('plans/{plan}', 'savePlan');
+            Route::get('customers', 'customers');
+            Route::post('customers/{tenant}/subscriptions', 'addSubscription');
+            Route::put('customers/{tenant}/partner', 'mapPartner');
+            Route::put('customers/{tenant}/trial', 'setTrial');
+            Route::post('subscriptions/{subscription}/paid', 'markPaid');
+            Route::post('subscriptions/{subscription}/cancel', 'cancelSubscription');
+            Route::get('commissions', 'commissions');
+            Route::post('commissions/adjust', 'adjust');
+            Route::get('withdrawals', 'withdrawals');
+            Route::put('withdrawals/{withdrawal}', 'updateWithdrawal');
+            Route::get('incentives', 'incentives');
+            Route::post('incentives', 'saveIncentive');
+            Route::put('incentives/{incentive}', 'saveIncentive');
+            Route::post('incentives/{incentive}/winners', 'declareWinner');
+            Route::get('legal', 'legal');
+            Route::post('legal/{key}', 'saveLegal');
+            Route::get('tickets', 'tickets');
+            Route::put('tickets/{ticket}', 'replyTicket');
+            Route::get('partner-activity', 'activity');
+            Route::get('partner-reports/{kind}', 'report');
+        });
 
         // everything below works inside the company given in the X-Company-Id header
         Route::middleware('company')->group(function () {

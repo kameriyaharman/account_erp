@@ -4,7 +4,12 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './lib/auth'
 import Layout from './components/Layout'
 import { PageHeader, Spinner } from './components/ui'
-import { Login, Signup } from './pages/Auth'
+import { ForgotPassword, Login, SetPassword, Signup } from './pages/Auth'
+import PartnerLayout from './components/PartnerLayout'
+import { PartnerSignup } from './pages/partner/Signup'
+import { AddClient, CommissionWallet, Leaderboard, MyClients, MyCommission, Notifications, PartnerDashboard, SalesPerformance, Support, ThailandTrip, WithdrawCommission } from './pages/partner/Portal'
+import { KycBank, PartnerProfile, Terms } from './pages/partner/Account'
+import { AdminCommission, AdminCustomers, AdminIncentives, AdminLegal, AdminPartner, AdminPartnerReports, AdminPartners, AdminTickets, AdminWithdrawals } from './pages/admin/PartnerAdmin'
 import Dashboard from './pages/Dashboard'
 import InvoiceForm from './pages/InvoiceForm'
 import { JournalForm, MoneyForm, VoucherList, VoucherView } from './pages/Vouchers'
@@ -36,9 +41,10 @@ const INVOICE_ROUTES = [
 ] as const
 
 export default function App() {
-  const { user, loading } = useAuth()
+  const { user, partner, loading } = useAuth()
   const { pathname } = useLocation()
   useEffect(() => { reloadIfStale() }, [pathname])
+  if (pathname === '/set-password') return <SetPassword />
   if (pathname.startsWith('/share/')) return <Routes><Route path="/share/ledger/:id/:sig" element={<SharedLedger />} /><Route path="/share/:id/:sig" element={<SharedInvoice />} /></Routes>
   if (loading) return <Spinner />
 
@@ -47,6 +53,9 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/signup" element={<Signup />} />
+        <Route path="/partner/signup" element={<PartnerSignup />} />
+        <Route path="/partner" element={<PartnerSignup />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="*" element={<Login />} />
       </Routes>
     )
@@ -57,8 +66,43 @@ export default function App() {
       <Routes>
         <Route element={<AdminLayout />}>
           <Route path="admin" element={<Admin />} />
+          <Route path="admin/partners" element={<AdminPartners />} />
+          <Route path="admin/partners/:id" element={<AdminPartner />} />
+          <Route path="admin/customers" element={<AdminCustomers />} />
+          <Route path="admin/commission" element={<AdminCommission />} />
+          <Route path="admin/withdrawals" element={<AdminWithdrawals />} />
+          <Route path="admin/incentives" element={<AdminIncentives />} />
+          <Route path="admin/legal" element={<AdminLegal />} />
+          <Route path="admin/tickets" element={<AdminTickets />} />
+          <Route path="admin/partner-reports" element={<AdminPartnerReports />} />
           <Route path="admin/password" element={<div className="max-w-3xl"><PageHeader title="Login and password" /><PasswordSettings /></div>} />
           <Route path="*" element={<Navigate to="/admin" />} />
+        </Route>
+      </Routes>
+    )
+  }
+
+  if (partner) {
+    return (
+      <Routes>
+        <Route element={<PartnerLayout />}>
+          <Route path="partner" element={<PartnerDashboard />} />
+          <Route path="partner/clients" element={<MyClients />} />
+          <Route path="partner/clients/new" element={<AddClient />} />
+          <Route path="partner/commission" element={<MyCommission />} />
+          <Route path="partner/wallet" element={<CommissionWallet />} />
+          <Route path="partner/withdraw" element={<WithdrawCommission />} />
+          <Route path="partner/renewals" element={<MyClients renewals key="renewals" />} />
+          <Route path="partner/performance" element={<SalesPerformance />} />
+          <Route path="partner/leaderboard" element={<Leaderboard />} />
+          <Route path="partner/thailand" element={<ThailandTrip />} />
+          <Route path="partner/kyc" element={<KycBank />} />
+          <Route path="partner/profile" element={<PartnerProfile />} />
+          <Route path="partner/terms" element={<Terms />} />
+          <Route path="partner/support" element={<Support />} />
+          <Route path="partner/notifications" element={<Notifications />} />
+          <Route path="partner/signup" element={<Navigate to="/partner/kyc" />} />
+          <Route path="*" element={<Navigate to="/partner" />} />
         </Route>
       </Routes>
     )
