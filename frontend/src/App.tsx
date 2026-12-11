@@ -21,6 +21,7 @@ import { Gstr1 } from './pages/Gstr1'
 import { Gstr2a, Gstr3b, RcmSummary } from './pages/GstReturns'
 import { Landing } from './pages/Landing'
 import { Admin } from './pages/Admin'
+import { AdminApi } from './pages/AdminApi'
 import AdminLayout from './components/AdminLayout'
 import { BalanceSheet, CashBankBook, DayBook, Gst, LedgerReport, Outstanding, ProfitLoss, Register, ReportsHome, StockReport, StockItemReport, TrialBalance, GroupSummary, Depreciation } from './pages/Reports'
 import { NewCompany, PasswordSettings, Settings } from './pages/Settings'
@@ -75,6 +76,7 @@ export default function App() {
           <Route path="admin/legal" element={<AdminLegal />} />
           <Route path="admin/tickets" element={<AdminTickets />} />
           <Route path="admin/partner-reports" element={<AdminPartnerReports />} />
+          <Route path="admin/api" element={<AdminApi />} />
           <Route path="admin/password" element={<div className="max-w-3xl"><PageHeader title="Login and password" /><PasswordSettings /></div>} />
           <Route path="*" element={<Navigate to="/admin" />} />
         </Route>

@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\PlatformSetting;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\Eway\GstinApiProvider;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -101,5 +103,59 @@ class AdminController extends Controller
             'user' => $user,
             'companies' => $user->companies()->get(),
         ];
+    }
+
+    /** Paid API usage (e-way bill through gstinapi.in): per account and company, and the last calls. */
+    public function apiUsage(Request $request)
+    {
+        $this->guard($request);
+        $from = $request->query('from') ?: now()->startOfMonth()->toDateString();
+        $to = $request->query('to') ?: now()->toDateString();
+        $q = fn () => DB::table('api_calls')->whereBetween('created_at', [$from.' 00:00:00', $to.' 23:59:59']);
+        $agg = 'count(*) as calls, sum(case when ok then 1 else 0 end) as ok_calls, sum(case when ok and action = \'generate\' then 1 else 0 end) as made,'
+            .' sum(case when ok and action = \'cancel\' then 1 else 0 end) as cancelled, sum(case when ok then 0 else 1 end) as failed, sum(credits) as credits, max(created_at) as last_at';
+        $byCompany = $q()->selectRaw("company_id, tenant_id, {$agg}")->groupBy('company_id', 'tenant_id')->orderByDesc('credits')->get();
+        $names = DB::table('companies')->whereIn('id', $byCompany->pluck('company_id')->filter())->pluck('name', 'id');
+        $tenants = DB::table('tenants')->whereIn('id', $byCompany->pluck('tenant_id')->filter())->pluck('name', 'id');
+        $owners = DB::table('users')->whereIn('tenant_id', $byCompany->pluck('tenant_id')->filter())->orderBy('id')->get(['tenant_id', 'email'])->unique('tenant_id')->pluck('email', 'tenant_id');
+        $recent = $q()->orderByDesc('id')->limit(200)->get();
+        $vnums = DB::table('vouchers')->whereIn('id', $recent->pluck('voucher_id')->filter())->pluck('number', 'id');
+        $unames = DB::table('users')->whereIn('id', $recent->pluck('user_id')->filter())->pluck('name', 'id');
+        $cnames = DB::table('companies')->whereIn('id', $recent->pluck('company_id')->filter())->pluck('name', 'id');
+        $last = DB::table('api_calls')->whereNotNull('credits_remaining')->where('test', false)->orderByDesc('id')->first(['credits_remaining', 'created_at']);
+        $key = GstinApiProvider::key();
+
+        return [
+            'from' => $from, 'to' => $to,
+            'key_set' => (bool) $key, 'key_hint' => $key ? substr($key, 0, 4).'••••'.substr($key, -4) : null,
+            'test_mode' => GstinApiProvider::testMode(),
+            'credits_remaining' => $last?->credits_remaining, 'credits_seen_at' => $last ? Carbon::parse($last->created_at)->toIso8601String() : null,
+            'totals' => ['calls' => (int) $byCompany->sum('calls'), 'made' => (int) $byCompany->sum('made'), 'cancelled' => (int) $byCompany->sum('cancelled'), 'failed' => (int) $byCompany->sum('failed'), 'credits' => (int) $byCompany->sum('credits')],
+            'companies' => $byCompany->map(fn ($r) => [
+                'company_id' => $r->company_id, 'company' => $names[$r->company_id] ?? '(deleted company)', 'tenant_id' => $r->tenant_id,
+                'account' => $tenants[$r->tenant_id] ?? null, 'owner_email' => $owners[$r->tenant_id] ?? null,
+                'calls' => (int) $r->calls, 'made' => (int) $r->made, 'cancelled' => (int) $r->cancelled, 'failed' => (int) $r->failed, 'credits' => (int) $r->credits,
+                'last_at' => $r->last_at ? Carbon::parse($r->last_at)->toIso8601String() : null,
+            ])->values(),
+            'recent' => $recent->map(fn ($r) => [
+                'at' => Carbon::parse($r->created_at)->toIso8601String(), 'company' => $cnames[$r->company_id] ?? null, 'user' => $unames[$r->user_id] ?? null,
+                'bill' => $vnums[$r->voucher_id] ?? null, 'action' => $r->action, 'ok' => (bool) $r->ok, 'test' => (bool) $r->test,
+                'credits' => (int) $r->credits, 'ref' => $r->ref, 'message' => $r->message,
+            ])->values(),
+        ];
+    }
+
+    /** Master admin: the gstinapi.in key (kept encrypted) and test mode for the whole service. */
+    public function apiSettings(Request $request)
+    {
+        $this->guard($request);
+        $data = $request->validate(['key' => 'nullable|string|max:200', 'test_mode' => 'required|boolean']);
+        if (array_key_exists('key', $data) && $data['key'] !== null && $data['key'] !== '') {
+            PlatformSetting::put(GstinApiProvider::KEY, trim($data['key']));
+        }
+        PlatformSetting::put(GstinApiProvider::TEST, $data['test_mode'] ? '1' : null);
+        Log::info('master admin changed e-way API settings', ['by' => $request->user()->id, 'test_mode' => $data['test_mode']]);
+
+        return $this->apiUsage($request);
     }
 }

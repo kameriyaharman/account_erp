@@ -30,7 +30,7 @@ export function EwaySettings() {
   const qc = useQueryClient()
   const { data } = useEwaySettings()
   const acc = data?.account ?? null
-  const [provider, setProvider] = useState('test')
+  const [provider, setProvider] = useState('gstinapi')
   const [f, setF] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
@@ -70,7 +70,7 @@ export function EwaySettings() {
       <p className="mb-4 mt-1 text-sm text-slate-500">Enter your own e-way bill API login once. Then make, cancel and check e-way bills from the bill itself, without opening the portal. Passwords are kept locked (encrypted) and are never shown again.</p>
       <ErrorBox error={error} />
       <div className="grid gap-4 md:grid-cols-2">
-        <Field label="Provider" hint={provider === 'test' ? 'Try the full flow safely. No real e-way bill is made.' : 'Needs API access from NIC for your GSTIN.'}>
+        <Field label="Provider" hint={provider === 'test' ? 'Try the full flow safely. No real e-way bill is made.' : provider === 'gstinapi' ? 'Recommended. Only your e-way bill API user is needed.' : 'Needs API access from NIC for your GSTIN.'}>
           <Select value={provider} onChange={(e) => { setProvider(e.target.value); setF({}); setResult(null) }}>
             {data.providers.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
           </Select>
@@ -87,6 +87,18 @@ export function EwaySettings() {
           )
         })}
       </div>
+      {provider === 'gstinapi' && (
+        <div className="mt-4 rounded-xl bg-slate-50 p-3 text-[13px] text-slate-700 ring-1 ring-slate-200">
+          <p className="mb-1 font-semibold text-slate-900">One-time setup on the e-way bill portal (5 minutes)</p>
+          <ol className="list-decimal space-y-0.5 pl-5">
+            <li>Log in at ewaybillgst.gov.in with your usual e-way bill login.</li>
+            <li>Open <b>Registration &gt; For GSP</b>, click Send OTP and verify it.</li>
+            <li>Click <b>Add / New</b>. In GSP Name pick <b>Chartered Information Systems Private Limited</b>.</li>
+            <li>Finish the username, set a password with only letters and numbers, click Add.</li>
+            <li>Type that username and password above and press Save.</li>
+          </ol>
+        </div>
+      )}
       {result && (
         <p className={`mt-3 flex items-center gap-2 text-sm font-medium ${result.ok ? 'text-emerald-700' : 'text-red-700'}`}>
           {result.ok ? <CheckCircle2 className="size-4" /> : <XCircle className="size-4" />}{result.message}

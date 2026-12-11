@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
-import { BadgeIndianRupee, Building2, FileBarChart, FileText, HandCoins, Handshake, KeyRound, LogOut, Menu, Plane, ShieldCheck, Ticket, Users } from 'lucide-react'
+import { BadgeIndianRupee, Building2, FileBarChart, FileText, HandCoins, Handshake, KeyRound, LogOut, Menu, Plane, ShieldCheck, Ticket, Truck, Users } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { ErrorBoundary } from './ErrorBoundary'
 import { Wordmark } from './Logo'
@@ -16,6 +16,7 @@ const NAV = [
   { to: '/admin/legal', label: 'Partner agreements', icon: FileText, end: true },
   { to: '/admin/tickets', label: 'Partner support', icon: Ticket, end: true },
   { to: '/admin/partner-reports', label: 'Partner reports', icon: FileBarChart, end: true },
+  { to: '/admin/api', label: 'E-way bill API', icon: Truck, end: true },
   { to: '/admin/password', label: 'Login and password', icon: KeyRound, end: true },
 ]
 

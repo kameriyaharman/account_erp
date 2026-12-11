@@ -53,6 +53,8 @@ Route::prefix('v1')->group(function () {
         Route::get('admin/overview', [AdminController::class, 'overview']);
         Route::put('admin/tenants/{tenant}', [AdminController::class, 'updateTenant']);
         Route::post('admin/users/{user}/impersonate', [AdminController::class, 'impersonate']);
+        Route::get('admin/api-usage', [AdminController::class, 'apiUsage']);
+        Route::put('admin/api-settings', [AdminController::class, 'apiSettings']);
 
         // partner portal (logged-in partner)
         Route::prefix('partner')->controller(PartnerPortalController::class)->group(function () {

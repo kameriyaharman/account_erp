@@ -1,0 +1,113 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\ApiCall;
+use App\Models\User;
+use App\Support\Gstin;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class GstinApiEwayTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private string $token;
+
+    private int $companyId;
+
+    private function gstin(string $state, string $pan = 'AAPFU0939F'): string
+    {
+        $first = $state.$pan.'1Z';
+
+        return $first.Gstin::checkDigit($first);
+    }
+
+    private function api(string $method, string $uri, array $data = [])
+    {
+        return $this->withHeaders(['Authorization' => "Bearer {$this->token}", 'X-Company-Id' => $this->companyId])
+            ->json($method, "/api/v1/{$uri}", $data);
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $res = $this->postJson('/api/v1/auth/register', [
+            'name' => 'Ravi', 'email' => 'ravi@example.com', 'password' => 'secret123',
+            'business_name' => 'Ravi Traders', 'gstin' => $this->gstin('27'),
+        ])->assertCreated();
+        $this->token = $res->json('token');
+        $this->companyId = $res->json('company_id');
+        $this->api('PUT', 'company', ['name' => 'Ravi Traders', 'state_code' => '27', 'gstin' => $this->gstin('27'),
+            'address' => '1 Station Road', 'city' => 'Pune', 'pincode' => '411002'])->assertOk();
+    }
+
+    private function bill(): array
+    {
+        $party = $this->api('POST', 'ledgers', ['name' => 'Asha Stores', 'type' => 'party', 'party_kind' => 'customer', 'gstin' => $this->gstin('27', 'ABCDE1234F'),
+            'address' => '12 MG Road', 'city' => 'Pune', 'pincode' => '411001', 'state_code' => '27'])->assertCreated()->json('id');
+
+        return $this->api('POST', 'vouchers', ['type' => 'sales', 'date' => now()->toDateString(), 'party_ledger_id' => $party,
+            'items' => [['description' => 'Quick lime', 'hsn_sac' => '25221000', 'unit' => 'MTS', 'qty' => 2, 'rate' => 50000, 'gst_rate' => 5]]])->assertCreated()->json();
+    }
+
+    private function admin()
+    {
+        $u = User::create(['name' => 'Boss', 'email' => 'boss@example.com', 'password' => bcrypt('secret123')]);
+        $u->forceFill(['is_super_admin' => true])->save();
+
+        return $u->createToken('t')->plainTextToken;
+    }
+
+    public function test_master_admin_key_generate_cancel_and_usage(): void
+    {
+        $admin = $this->admin();
+        // a normal user cannot see or change the key
+        $this->api('GET', 'admin/api-usage')->assertForbidden();
+        $this->app['auth']->forgetGuards();
+        $this->withHeaders(['Authorization' => "Bearer {$admin}"])->putJson('/api/v1/admin/api-settings', ['key' => 'gak_test_123456', 'test_mode' => false])
+            ->assertOk()->assertJsonPath('key_set', true)->assertJsonPath('key_hint', 'gak_••••3456');
+        $this->assertStringNotContainsString('gak_test_123456', (string) DB::table('platform_settings')->value('value'));
+        $this->app['auth']->forgetGuards();
+
+        $this->api('PUT', 'eway-settings', ['provider' => 'gstinapi', 'username' => 'ravi_cis', 'password' => 'Pass1234'])->assertOk()->assertJsonPath('ok', true);
+        $v = $this->bill();
+
+        Http::fake([
+            'gstinapi.in/v1/ewaybill' => Http::sequence()
+                ->push(['success' => false, 'error' => 'Invalid login credentials', 'code' => '108'], 400)
+                ->push(['success' => true, 'ewaybill_no' => '351000000123', 'ewaybill_date' => '11/12/2026 10:30:00 AM', 'valid_upto' => '12/12/2026 11:59:00 PM', 'already_existed' => false, 'credits_remaining' => 197]),
+            'gstinapi.in/v1/ewaybill/cancel' => Http::response(['success' => true, 'ewaybill_no' => '351000000123', 'cancel_date' => '11/12/2026', 'credits_remaining' => 195]),
+        ]);
+        $this->api('POST', "vouchers/{$v['id']}/eway/generate", ['vehicle_no' => 'MH12AB1234'])
+            ->assertUnprocessable()->assertJsonPath('message', fn ($m) => str_contains($m, 'code 108'));
+        $this->api('POST', "vouchers/{$v['id']}/eway/generate", ['vehicle_no' => 'MH12AB1234'])->assertOk()->assertJsonPath('meta.eway.ewb_no', '351000000123');
+        Http::assertSent(fn ($r) => $r->url() === 'https://gstinapi.in/v1/ewaybill' && $r->header('x-api-key')[0] === 'gak_test_123456'
+            && $r['gstin_username'] === 'ravi_cis' && $r['payload']['docNo'] === $v['number'] && ! isset($r['test_mode']));
+        $this->api('POST', "vouchers/{$v['id']}/eway/cancel", ['reason' => 2, 'remark' => 'Order cancelled'])->assertOk()->assertJsonPath('meta.eway.status', 'CNL');
+
+        $this->assertSame(3, ApiCall::count());
+        $this->assertSame(5, (int) ApiCall::sum('credits')); // 3 for the bill, 2 for the cancel, 0 for the failed try
+        $this->app['auth']->forgetGuards();
+        $u = $this->withHeaders(['Authorization' => "Bearer {$admin}"])->getJson('/api/v1/admin/api-usage')->assertOk();
+        $u->assertJsonPath('totals.made', 1)->assertJsonPath('totals.cancelled', 1)->assertJsonPath('totals.failed', 1)->assertJsonPath('totals.credits', 5)
+            ->assertJsonPath('credits_remaining', 195)->assertJsonPath('companies.0.company', 'Ravi Traders')->assertJsonPath('recent.0.bill', $v['number']);
+    }
+
+    public function test_test_mode_sends_flag_and_costs_nothing(): void
+    {
+        $admin = $this->admin();
+        $this->app['auth']->forgetGuards();
+        $this->withHeaders(['Authorization' => "Bearer {$admin}"])->putJson('/api/v1/admin/api-settings', ['key' => 'gak_x', 'test_mode' => true])->assertOk()->assertJsonPath('test_mode', true);
+        $this->app['auth']->forgetGuards();
+        $this->api('PUT', 'eway-settings', ['provider' => 'gstinapi', 'username' => 'u', 'password' => 'p'])->assertJsonPath('ok', true);
+        Http::fake(['gstinapi.in/*' => Http::response(['success' => true, 'ewaybill_no' => 'TEST123456789', 'ewaybill_date' => '11/12/2026', 'valid_upto' => null, 'credits_remaining' => 200])]);
+        $v = $this->bill();
+        $this->api('POST', "vouchers/{$v['id']}/eway/generate", ['vehicle_no' => 'MH12AB1234'])->assertOk();
+        Http::assertSent(fn ($r) => ($r['test_mode'] ?? false) === true);
+        $this->assertSame(0, (int) ApiCall::sum('credits'));
+        $this->assertTrue((bool) ApiCall::first()->test);
+    }
+}

@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Cache;
  */
 class EwayService
 {
-    public const PROVIDERS = ['test' => TestProvider::class, 'nic' => NicProvider::class];
+    public const PROVIDERS = ['gstinapi' => GstinApiProvider::class, 'test' => TestProvider::class, 'nic' => NicProvider::class];
 
     public function __construct(private EInvoiceJson $json) {}
 
@@ -34,6 +34,7 @@ class EwayService
     public function generate(Company $company, Voucher $v, array $transport): Voucher
     {
         $account = $this->account() ?? throw new EwayException('Set up the e-way bill API in Settings first.');
+        app()->instance('eway.voucher_id', $v->id);
         if (! empty($v->meta['eway']['ewb_no']) && ($v->meta['eway']['status'] ?? 'ACT') !== 'CNL') {
             throw new EwayException("This bill already has e-way bill {$v->meta['eway']['ewb_no']}.");
         }
@@ -84,6 +85,7 @@ class EwayService
     {
         $account = $this->account() ?? throw new EwayException('Set up the e-way bill API in Settings first.');
         $no = $v->meta['eway']['ewb_no'] ?? throw new EwayException('This bill has no e-way bill.');
+        app()->instance('eway.voucher_id', $v->id);
         try {
             $res = $this->provider($account)->cancel($account, $no, $reason, $remark);
         } catch (EwayException $e) {
@@ -102,6 +104,7 @@ class EwayService
     {
         $account = $this->account() ?? throw new EwayException('Set up the e-way bill API in Settings first.');
         $no = $v->meta['eway']['ewb_no'] ?? throw new EwayException('This bill has no e-way bill.');
+        app()->instance('eway.voucher_id', $v->id);
         $res = $this->provider($account)->status($account, $no);
         $meta = $v->meta;
         $meta['eway'] = [...$meta['eway'], 'status' => $res['status'], ...($res['valid_upto'] ? ['valid_upto' => $res['valid_upto']] : [])];

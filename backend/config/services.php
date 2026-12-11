@@ -14,6 +14,12 @@ return [
     |
     */
 
+    // e-way bill / e-invoice GSP; the master admin can also set the key from the admin panel
+    'gstinapi' => [
+        'key' => env('GSTINAPI_KEY'),
+        'url' => env('GSTINAPI_URL', 'https://gstinapi.in'),
+    ],
+
     'brevo' => [
         'key' => env('BREVO_API_KEY'),
     ],

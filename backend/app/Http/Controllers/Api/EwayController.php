@@ -52,7 +52,9 @@ class EwayController extends Controller
             $this->service->provider($a)->authenticate($a);
             $a->forceFill(['verified_at' => now()])->save();
 
-            return ['account' => $a->masked(), 'ok' => true, 'message' => 'Connected. Login worked.'];
+            $msg = $a->provider === 'gstinapi' ? 'Saved. The portal checks this login when you make your first e-way bill.' : 'Connected. Login worked.';
+
+            return ['account' => $a->masked(), 'ok' => true, 'message' => $msg];
         } catch (EwayException $e) {
             return ['account' => $a->masked(), 'ok' => false, 'message' => $e->getMessage()];
         }
