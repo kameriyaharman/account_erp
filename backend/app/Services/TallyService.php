@@ -22,6 +22,9 @@ use Throwable;
  */
 class TallyService
 {
+    /** libxml XML_PARSE_RECOVER (PHP has no constant for it): read past a damaged line. */
+    private const XML_RECOVER = 1;
+
     private const TYPE_FROM_TALLY = [
         'sales' => 'sales', 'purchase' => 'purchase', 'receipt' => 'receipt', 'payment' => 'payment',
         'contra' => 'contra', 'journal' => 'journal', 'credit note' => 'credit_note', 'debit note' => 'debit_note',
@@ -60,7 +63,17 @@ class TallyService
 
     public function import(string $raw): array
     {
-        $xml = $this->parse($raw);
+        return $this->importXml($this->parse($raw));
+    }
+
+    /** One part of a big file (see TallyChunkedImport): a small ENVELOPE with some TALLYMESSAGEs. */
+    public function importPart(string $xml, array $voucherDates = []): array
+    {
+        return $this->importXml($this->parse($xml), $voucherDates);
+    }
+
+    private function importXml(SimpleXMLElement $xml, ?array $voucherDates = null): array
+    {
         $messages = $xml->xpath('//TALLYMESSAGE/*') ?: [];
         $byKind = ['GROUP' => [], 'UNIT' => [], 'LEDGER' => [], 'STOCKITEM' => [], 'VOUCHER' => []];
         foreach ($messages as $node) {
@@ -72,7 +85,7 @@ class TallyService
         $this->skipNotes = [];
         $this->loadExisting();
 
-        DB::transaction(function () use ($byKind, &$summary) {
+        DB::transaction(function () use ($byKind, $voucherDates, &$summary) {
             foreach ($this->sortGroups($byKind['GROUP']) as $g) {
                 $summary['groups'] += $this->importGroup($g) ? 1 : 0;
             }
@@ -90,7 +103,7 @@ class TallyService
                 $summary['items'] += $this->importItem($s) ? 1 : 0;
             }
 
-            $this->widenBooks($byKind['VOUCHER']);
+            $this->widenBooks($voucherDates ?? array_map(fn ($v) => (string) $v->DATE, $byKind['VOUCHER']));
             foreach ($byKind['VOUCHER'] as $v) {
                 try {
                     $result = DB::transaction(fn () => $this->importVoucher($v));
@@ -110,6 +123,20 @@ class TallyService
         return $summary;
     }
 
+    /** Removes what Tally writes that is not valid XML (control characters, bare &). Input must be UTF-8. */
+    public static function clean(string $raw): string
+    {
+        // Tally writes control characters such as &#4; that are not valid XML
+        $raw = preg_replace('/&#(?:x0*[0-8bcef]|x0*1[0-9a-f]|0*(?:[0-8]|1[124-9]|2[0-9]|3[01]));/i', '', $raw);
+        $raw = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $raw);
+        // stray byte-order marks / non-characters inside names (U+FFFE, U+FFFF, U+FEFF) are not allowed in XML
+        $raw = preg_replace('/[\x{FFFE}\x{FFFF}\x{FEFF}]/u', '', $raw) ?? $raw;
+        // a bare "&" in a name (e.g. "Sharma & Sons") breaks XML
+        $raw = preg_replace('/&(?!(?:[a-zA-Z]+|#\d+|#x[0-9a-fA-F]+);)/', '&amp;', $raw);
+
+        return $raw;
+    }
+
     private function parse(string $raw): SimpleXMLElement
     {
         $raw = $this->unwrap($raw);
@@ -125,13 +152,7 @@ class TallyService
         $raw = ltrim($raw);
         // the declaration may still say UTF-16 after we converted the text
         $raw = preg_replace('/^<\?xml[^>]*\?>/i', '', $raw);
-        // Tally writes control characters such as &#4; that are not valid XML
-        $raw = preg_replace('/&#(?:x0*[0-8bcef]|x0*1[0-9a-f]|0*(?:[0-8]|1[124-9]|2[0-9]|3[01]));/i', '', $raw);
-        $raw = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $raw);
-        // stray byte-order marks / non-characters inside names (U+FFFE, U+FFFF, U+FEFF) are not allowed in XML
-        $raw = preg_replace('/[\x{FFFE}\x{FFFF}\x{FEFF}]/u', '', $raw) ?? $raw;
-        // a bare "&" in a name (e.g. "Sharma & Sons") breaks XML
-        $raw = preg_replace('/&(?!(?:[a-zA-Z]+|#\d+|#x[0-9a-fA-F]+);)/', '&amp;', $raw);
+        $raw = self::clean($raw);
 
         if (! str_starts_with(ltrim($raw), '<')) {
             throw ValidationException::withMessages(['file' => $this->notXmlMessage($raw)]);
@@ -143,7 +164,7 @@ class TallyService
             $first = libxml_get_errors()[0] ?? null;
             libxml_clear_errors();
             // try again leniently: a damaged line should not stop the whole import
-            $xml = simplexml_load_string($raw, SimpleXMLElement::class, LIBXML_NOCDATA | LIBXML_PARSEHUGE | LIBXML_NONET | LIBXML_RECOVER);
+            $xml = simplexml_load_string($raw, SimpleXMLElement::class, LIBXML_NOCDATA | LIBXML_PARSEHUGE | LIBXML_NONET | self::XML_RECOVER);
             if ($xml === false) {
                 logger()->warning('Tally import: XML parse failed', ['error' => $first?->message, 'line' => $first?->line, 'head' => mb_substr($raw, 0, 200)]);
                 throw ValidationException::withMessages(['file' => 'The file could not be read as Tally XML'.($first ? " (problem near line {$first->line})" : '').'. Please export again from Tally with format XML (Data Interchange).']);
@@ -184,7 +205,7 @@ class TallyService
         return $raw;
     }
 
-    private function notXmlMessage(string $raw): string
+    public function notXmlMessage(string $raw): string
     {
         $kind = match (true) {
             str_starts_with($raw, '%PDF') => 'a PDF',
@@ -407,10 +428,10 @@ class TallyService
     }
 
     /** If Tally data starts before our books, move the books-begin date back (only while the books are empty). */
-    private function widenBooks(array $vouchers): void
+    public function widenBooks(array $tallyDates): void
     {
         $company = $this->current->require();
-        $dates = array_filter(array_map(fn ($v) => $this->date((string) $v->DATE), $vouchers));
+        $dates = array_filter(array_map(fn ($d) => $this->date((string) $d), $tallyDates));
         if (! $dates || Voucher::exists()) {
             return;
         }

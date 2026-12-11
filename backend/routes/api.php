@@ -186,6 +186,9 @@ Route::prefix('v1')->group(function () {
             Route::put('bank/entries/{entry}/clear', [BankController::class, 'clear']);
 
             Route::post('tally/import', [TallyController::class, 'import']);
+            Route::post('tally/upload-part', [TallyController::class, 'uploadPart']);
+            Route::post('tally/prepare', [TallyController::class, 'prepare']);
+            Route::post('tally/step', [TallyController::class, 'step']);
             Route::get('tally/export', [TallyController::class, 'export']);
 
             Route::get('audit-logs', [LookupController::class, 'audit']);

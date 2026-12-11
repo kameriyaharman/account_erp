@@ -57,6 +57,14 @@ export const post = <T = any>(path: string, body: unknown) => api<T>(path, { met
 export const put = <T = any>(path: string, body: unknown) => api<T>(path, { method: 'PUT', body })
 export const del = (path: string) => api(path, { method: 'DELETE' })
 
+/** A plain-English message when the server (or the host in front of it) sent no JSON. */
+export function serverTrouble(status: number) {
+  if (status === 413) return 'The file is too big for the server to take in one go.'
+  if (status === 502 || status === 503 || status === 504 || status === 524) return 'The server took too long to answer. Please try again.'
+  if (status === 406 || status === 403) return 'The server refused this file (error ' + status + ').'
+  return `Upload failed (server error ${status}). Please try again.`
+}
+
 /** Multipart upload (files). */
 export async function upload<T = any>(path: string, form: FormData): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
@@ -64,7 +72,7 @@ export async function upload<T = any>(path: string, form: FormData): Promise<T> 
   if (session.companyId) headers['X-Company-Id'] = session.companyId
   const res = await fetch(BASE + path, { method: 'POST', headers, body: form })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new ApiError(res.status, data.message ?? 'Upload failed.', data.errors)
+  if (!res.ok) throw new ApiError(res.status, data.message ?? serverTrouble(res.status), data.errors)
   return data as T
 }
 

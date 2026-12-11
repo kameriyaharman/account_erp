@@ -54,6 +54,32 @@ class TallyTest extends TestCase
         $this->assertSame(0, $again['vouchers']);
     }
 
+    public function test_big_file_in_parts_gives_same_result(): void
+    {
+        $h = $this->company('parts@example.com');
+        $gz = gzencode(mb_convert_encoding(file_get_contents(base_path('tests/fixtures/tally-sample.xml')), 'UTF-16LE', 'UTF-8'));
+        $size = (int) ceil(strlen($gz) / 3);
+        foreach (str_split($gz, $size) as $i => $part) {
+            $this->withHeaders($h)->post('/api/v1/tally/upload-part', ['upload_id' => 'abcdefgh12', 'index' => $i,
+                'file' => UploadedFile::fake()->createWithContent('part', $part)], ['Accept' => 'application/json'])->assertOk();
+        }
+        $plan = $this->withHeaders($h)->postJson('/api/v1/tally/prepare', ['upload_id' => 'abcdefgh12', 'gzip' => true])->assertOk()->json();
+        $sum = ['vouchers' => 0, 'skipped' => 0, 'items' => 0];
+        for ($n = 0; $n < $plan['steps']; $n++) {
+            $r = $this->withHeaders($h)->postJson('/api/v1/tally/step', ['upload_id' => 'abcdefgh12', 'step' => $n])->assertOk()->json();
+            $this->assertSame([], $r['errors']);
+            foreach ($sum as $k => $v) {
+                $sum[$k] += $r[$k];
+            }
+        }
+        $this->assertSame(['vouchers' => 4, 'skipped' => 1, 'items' => 1], $sum);
+        $this->assertEquals(0, $this->withHeaders($h)->getJson('/api/v1/reports/trial-balance?to=2027-03-31')->json('difference'));
+        $stock = collect($this->withHeaders($h)->getJson('/api/v1/reports/stock?to=2027-03-31')->json())->firstWhere('name', 'Steel Bottle');
+        $this->assertEquals(58, $stock['closing_qty']);
+        // the upload is gone once the last step ran
+        $this->withHeaders($h)->postJson('/api/v1/tally/step', ['upload_id' => 'abcdefgh12', 'step' => 0])->assertStatus(422);
+    }
+
     public function test_day_book_without_masters_creates_ledgers_and_keeps_same_numbers(): void
     {
         $h = $this->company('daybook@example.com');
