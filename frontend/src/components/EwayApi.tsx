@@ -193,6 +193,8 @@ export function EwayApiPanel({ v }: { v: any }) {
     run('cancel', () => post(`/vouchers/${v.id}/${which === 'einv' ? 'einvoice' : 'eway'}/cancel`, { reason: Number(reason), remark }), which === 'einv' ? 'E-invoice cancelled.' : 'E-way bill cancelled.')
   }
   const status = () => run('status', () => api(`/vouchers/${v.id}/eway/status`), 'Status updated.')
+  const sync = () => run('sync', () => post(`/vouchers/${v.id}/einvoice/sync`, {}), 'E-invoice details brought from the portal and saved.')
+  const canSync = einvOn && acc?.provider === 'gstinapi'
   const actions: Act[] = einvOn
     ? (!irnLive ? (showEway && !live ? ['both', 'einv'] : ['einv']) : (showEway && !live ? ['irn-eway'] : []))
     : (showEway && !live ? ['eway'] : [])
@@ -252,8 +254,14 @@ export function EwayApiPanel({ v }: { v: any }) {
             {live && <Button variant="secondary" loading={busy === 'status'} onClick={status}><RefreshCw className="size-4" /> Check e-way status</Button>}
             {live && !irnLive && <Button variant="danger" loading={busy === 'cancel'} onClick={() => { setRemark(''); setCancelOpen('eway') }}><XCircle className="size-4" /> Cancel e-way bill</Button>}
             {live && irnLive && <Button variant="secondary" loading={busy === 'cancel'} onClick={() => { setRemark(''); setCancelOpen('eway') }}><XCircle className="size-4" /> Cancel e-way bill only</Button>}
+            {canSync && einv.irn && !einv.signed_qr && <Button variant="secondary" loading={busy === 'sync'} onClick={sync}><RefreshCw className="size-4" /> Get QR from portal</Button>}
             {irnLive && <Button variant="danger" loading={busy === 'cancel'} onClick={() => { setRemark(''); setCancelOpen('einv') }}><XCircle className="size-4" /> Cancel e-invoice</Button>}
           </div>
+          {canSync && !einv.irn && (
+            <button type="button" disabled={busy !== ''} onClick={sync} className="mt-2 text-xs font-medium text-brand-700 underline disabled:opacity-50">
+              {busy === 'sync' ? 'Checking the portal…' : 'Already made on the portal? Get the IRN and QR here'}
+            </button>
+          )}
           {log.length > 0 && (
             <details className="mt-3"><summary className="cursor-pointer text-xs text-slate-500">History ({log.length})</summary>
               <ul className="mt-1 space-y-0.5 text-xs">{log.map((l, i) => <li key={i} className={l.ok ? 'text-slate-600' : 'text-red-600'}>{new Date(l.at).toLocaleString('en-IN')}: {l.message}</li>)}</ul>

@@ -58,7 +58,8 @@ class EInvoiceService
                 }
                 $res = $account->provider === 'test' ? $this->fake($payload, $withEway) : app(GstinApiProvider::class)->einvoice($account, $payload);
                 if (! $res['irn']) {
-                    throw new EwayException('The e-invoice server did not send an IRN back. Press the button again: it will not make a second one.');
+                    logger()->warning('gstinapi e-invoice: no IRN in the answer', ['voucher' => $v->id, 'keys' => $res['keys'] ?? null]);
+                    throw new EwayException('The e-invoice server answered without an IRN. Press Retry: if the IRN was made, it is fetched and saved here (no extra credit).');
                 }
             } catch (ConnectionException) {
                 $e = new EwayException('Could not reach the e-invoice server. Press the button again in a minute: it will not make a second IRN.', null, true);
@@ -69,6 +70,15 @@ class EInvoiceService
                 throw $e;
             }
 
+            if (! $res['signed_qr'] && $account->provider === 'gstinapi') {
+                try { // the QR is needed for the printed bill: ask for it once
+                    $more = app(GstinApiProvider::class)->einvoiceDetails($account, $res['irn']);
+                    $res['signed_qr'] = $more['signed_qr'];
+                    $res['ack_no'] ??= $more['ack_no'];
+                    $res['ack_date'] ??= $more['ack_date'];
+                } catch (\Throwable) {
+                }
+            }
             $meta = $v->fresh()->meta ?? [];
             $meta['einvoice'] = ['irn' => strtolower($res['irn']), 'ack_no' => $res['ack_no'], 'ack_date' => $this->isoDate($res['ack_date']),
                 'signed_qr' => $res['signed_qr'], 'status' => 'ACT', 'via' => $account->provider];
@@ -110,6 +120,37 @@ class EInvoiceService
         }
         $v->update(['meta' => $meta]);
         $this->log($v, 'einvoice_cancel', true, 'IRN cancelled');
+
+        return $v->fresh();
+    }
+
+    /** Brings the IRN, ack and signed QR from the portal (by IRN, or by bill number when the bill has none yet). */
+    public function sync(Voucher $v): Voucher
+    {
+        $account = $this->eway->account() ?? throw new EwayException('Set up the e-invoice API in Settings first.');
+        if ($account->provider !== 'gstinapi') {
+            throw new EwayException('Getting details from the portal works with the ClearTally API provider.');
+        }
+        app()->instance('eway.voucher_id', $v->id);
+        $p = app(GstinApiProvider::class);
+        $irn = $v->meta['einvoice']['irn'] ?? null;
+        try {
+            $res = $irn ? $p->einvoiceDetails($account, $irn)
+                : $p->einvoiceByDocument($account, ['credit_note' => 'CRN', 'debit_note' => 'DBN'][$v->type] ?? 'INV', mb_substr($v->number, 0, 16), $v->date->format('d/m/Y'));
+        } catch (EwayException $e) {
+            $this->log($v, 'einvoice', false, $e->getMessage());
+            throw $e;
+        }
+        if (! $res['irn']) {
+            throw new EwayException('No e-invoice was found on the portal for this bill.');
+        }
+        $meta = $v->fresh()->meta ?? [];
+        $old = $meta['einvoice'] ?? [];
+        $meta['einvoice'] = [...$old, 'irn' => strtolower($res['irn']), 'ack_no' => $res['ack_no'] ?? ($old['ack_no'] ?? null),
+            'ack_date' => $this->isoDate($res['ack_date']) ?? ($old['ack_date'] ?? null), 'signed_qr' => $res['signed_qr'] ?? ($old['signed_qr'] ?? null),
+            'status' => $old['status'] ?? 'ACT', 'via' => 'gstinapi'];
+        $v->update(['meta' => $meta]);
+        $this->log($v, 'einvoice', true, $res['signed_qr'] ? 'IRN and QR brought from the portal' : 'IRN brought from the portal (no QR in the answer)');
 
         return $v->fresh();
     }

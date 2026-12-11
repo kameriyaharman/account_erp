@@ -127,6 +127,13 @@ class EwayController extends Controller
         return $this->wrap(fn () => $einv->cancel($voucher, (int) $d['reason'], $d['remark']));
     }
 
+    public function einvoiceSync(Request $request, Voucher $voucher, EInvoiceService $einv)
+    {
+        $this->ensureCan($request, 'vouchers.edit');
+
+        return $this->wrap(fn () => $einv->sync($voucher));
+    }
+
     public function ewayFromIrn(Request $request, Voucher $voucher, EInvoiceService $einv)
     {
         $this->ensureCan($request, 'vouchers.edit');

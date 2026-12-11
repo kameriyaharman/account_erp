@@ -66,6 +66,13 @@ input, select, textarea { font-size: 16px; } /* stops iOS zoom on focus */
   @page doc { size: A4; margin: 0; }
   .doc-page { page: doc; }
   .print-area.doc-page { padding: 9mm 10mm !important; }
+  /* a bill fills the whole A4 page: the items box grows, totals and signatory sit at the bottom */
+  .inv-doc { display: flex; flex-direction: column; min-height: 296mm; }
+  .inv-doc > .inv-body { flex: 1 0 auto; display: flex; flex-direction: column; }
+  .inv-doc .inv-items { flex: 1 0 auto; }
+  /* a little tighter on paper so a normal bill (with e-invoice box) stays on one page */
+  .inv-doc .inv-body > .mt-6 { margin-top: 1rem; }
+  .inv-doc .inv-body > .mt-8 { margin-top: 1.25rem; padding-top: 1rem; }
   .no-print { display: none !important; }
   html, body { background: white !important; }
   main { padding: 0 !important; max-width: none !important; }

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\ApiCall;
 use App\Models\User;
+use App\Models\Voucher;
 use App\Support\Gstin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -34,6 +35,7 @@ class GstinApiEwayTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Http::preventStrayRequests();
         $res = $this->postJson('/api/v1/auth/register', [
             'name' => 'Ravi', 'email' => 'ravi@example.com', 'password' => 'secret123',
             'business_name' => 'Ravi Traders', 'gstin' => $this->gstin('27'),
@@ -99,6 +101,36 @@ class GstinApiEwayTest extends TestCase
         $this->assertSame(1, $u['totals']['cancelled']);
         $this->assertSame(5, $u['totals']['credits']);
         $this->assertSame(92, $u['credits_remaining']);
+    }
+
+    public function test_einvoice_already_made_on_portal_is_fetched_and_saved(): void
+    {
+        $admin = $this->admin();
+        $this->app['auth']->forgetGuards();
+        $this->withHeaders(['Authorization' => "Bearer {$admin}"])->putJson('/api/v1/admin/api-settings', ['key' => 'gak_test_123456', 'test_mode' => false])->assertOk();
+        $this->app['auth']->forgetGuards();
+        $this->api('PUT', 'eway-settings', ['provider' => 'gstinapi', 'extra' => ['use_eway' => '0', 'use_einvoice' => '1', 'einv_username' => 'u1', 'einv_password' => 'p1']])->assertOk();
+        $v = $this->bill();
+        $irn = str_repeat('c3', 32);
+        // a signed QR (JWT) whose data carries the IRN and ack: nothing else in the answer
+        $jwt = 'eyJhbGciOiJSUzI1NiJ9.'.rtrim(strtr(base64_encode(json_encode(['data' => json_encode(['Irn' => $irn, 'AckNo' => 152628225002630, 'AckDt' => '2026-12-11 23:47:00'])])), '+/', '-_'), '=').'.sig';
+        Http::fake(['gstinapi.in/v1/einvoice' => Http::response(['success' => false, 'code' => '2150', 'error' => 'Duplicate IRN',
+            'result' => ['InfoDtls' => [['InfCd' => 'DUPIRN', 'Desc' => ['Irn' => $irn, 'AckNo' => 152628225002630, 'AckDt' => '2026-12-11 23:47:00']]]], 'SignedQRCode' => $jwt], 400)]);
+        $meta = $this->api('POST', "vouchers/{$v['id']}/einvoice/generate", [])->assertOk()->json('meta');
+        $this->assertSame($irn, $meta['einvoice']['irn']);
+        $this->assertSame('152628225002630', $meta['einvoice']['ack_no']);
+        $this->assertSame('2026-12-11', $meta['einvoice']['ack_date']);
+        $this->assertSame($jwt, $meta['einvoice']['signed_qr']);
+        $this->assertSame(0, (int) ApiCall::sum('credits'));
+
+        // QR missing on a saved IRN: bring it from the portal by IRN
+        $meta = $this->api('GET', "vouchers/{$v['id']}")->json('meta');
+        $meta['einvoice']['signed_qr'] = null;
+        Voucher::find($v['id'])->update(['meta' => $meta]);
+        Http::fake(['gstinapi.in/v1/einvoice/details' => Http::response(['success' => true, 'data' => ['Irn' => $irn, 'SignedQRCode' => $jwt]])]);
+        $meta = $this->api('POST', "vouchers/{$v['id']}/einvoice/sync")->assertOk()->json('meta');
+        $this->assertSame($jwt, $meta['einvoice']['signed_qr']);
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/v1/einvoice/details') && $r['irn'] === $irn);
     }
 
     public function test_master_admin_key_generate_cancel_and_usage(): void

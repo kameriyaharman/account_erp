@@ -6,6 +6,7 @@ use App\Models\ApiCall;
 use App\Models\Company;
 use App\Models\EwayAccount;
 use App\Models\PlatformSetting;
+use App\Services\EInvoiceJson;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Throwable;
@@ -22,7 +23,7 @@ class GstinApiProvider implements EwayProvider
     public const TEST = 'gstinapi_test_mode';
 
     /** Credits per call, as listed by gstinapi.in. */
-    private const COST = ['generate' => 3, 'cancel' => 2, 'details' => 1, 'einvoice' => 3, 'einvoice_cancel' => 2, 'ewb_irn' => 3];
+    private const COST = ['generate' => 3, 'cancel' => 2, 'details' => 1, 'einvoice' => 3, 'einvoice_cancel' => 2, 'ewb_irn' => 3, 'einvoice_details' => 1];
 
     public static function label(): string
     {
@@ -108,29 +109,72 @@ class GstinApiProvider implements EwayProvider
     /** E-invoice (IRN). With EwbDtls in the payload the same call also makes the e-way bill (billed once). */
     public function einvoice(EwayAccount $account, array $payload): array
     {
-        $d = $this->call($account, 'einvoice', '/v1/einvoice', ['payload' => $payload], $payload['DocDtls']['No'] ?? null, true);
-        $x = isset($d['data']) && is_array($d['data']) ? [...$d, ...$d['data']] : $d;
-        $get = function (array $keys) use ($x) {
+        return $this->readEinvoice($this->call($account, 'einvoice', '/v1/einvoice', ['payload' => $payload], $payload['DocDtls']['No'] ?? null, true));
+    }
+
+    /** IRN, ack and signed QR of an e-invoice already made (by IRN). */
+    public function einvoiceDetails(EwayAccount $account, string $irn): array
+    {
+        return $this->readEinvoice($this->call($account, 'einvoice_details', '/v1/einvoice/details', ['irn' => $irn], $irn, true));
+    }
+
+    /** Same, found by the bill: type INV/CRN/DBN, number and date (dd/mm/yyyy). */
+    public function einvoiceByDocument(EwayAccount $account, string $type, string $no, string $date): array
+    {
+        return $this->readEinvoice($this->call($account, 'einvoice_details', '/v1/einvoice/by-document', ['doc_type' => $type, 'doc_no' => $no, 'doc_date' => $date], $no, true));
+    }
+
+    private function readEinvoice(array $d): array
+    {
+        // field names differ between versions (irn / Irn, data.* / result.*): look at every level
+        $flat = [];
+        $jwts = [];
+        $walk = function (array $a) use (&$walk, &$flat, &$jwts) {
+            foreach ($a as $k => $v) {
+                if (is_array($v)) {
+                    $walk($v);
+                } elseif (is_scalar($v) && $v !== '') {
+                    $flat[strtolower((string) $k)] ??= (string) $v;
+                    if (is_string($v) && preg_match('/^[\w-]{10,}\.[\w-]{20,}\.[\w-]+$/', $v)) {
+                        $jwts[] = $v;
+                    }
+                }
+            }
+        };
+        $walk($d);
+        $get = function (array $keys) use ($flat) {
             foreach ($keys as $k) {
-                if (isset($x[$k]) && $x[$k] !== '' && is_scalar($x[$k])) {
-                    return (string) $x[$k];
+                if (isset($flat[strtolower($k)])) {
+                    return $flat[strtolower($k)];
                 }
             }
 
             return null;
         };
+        // the signed QR is a signed token whose data has the IRN but not the item list (that one is the signed invoice)
+        $qr = null;
+        foreach ($jwts as $j) {
+            $body = json_decode((string) base64_decode(strtr(explode('.', $j)[1], '-_', '+/')), true);
+            $data = is_string($body['data'] ?? null) ? json_decode($body['data'], true) : ($body['data'] ?? $body);
+            if (is_array($data) && isset($data['Irn']) && ! isset($data['ItemList'])) {
+                $qr = $j;
+                break;
+            }
+        }
+        $fromQr = $qr ? (app(EInvoiceJson::class)->readResult($qr)['einvoice'] ?? []) : [];
 
         return [
-            'irn' => $get(['irn', 'Irn']), 'ack_no' => $get(['ack_no', 'AckNo', 'ackno']), 'ack_date' => $get(['ack_date', 'AckDt', 'ack_dt']),
-            'signed_qr' => $get(['signed_qr_code', 'SignedQRCode', 'signed_qr']),
+            'irn' => $get(['irn']) ?? ($fromQr['irn'] ?? null), 'ack_no' => $get(['ack_no', 'AckNo', 'ackno']) ?? ($fromQr['ack_no'] ?? null),
+            'ack_date' => $get(['ack_date', 'AckDt', 'ack_dt', 'ackdate']) ?? ($fromQr['ack_date'] ?? null), 'signed_qr' => $qr,
+            'keys' => implode(',', array_slice(array_keys($flat), 0, 30)),
             'ewb_no' => $get(['ewaybill_no', 'EwbNo', 'ewb_no']), 'ewb_date' => $get(['ewaybill_date', 'EwbDt']), 'valid_upto' => $get(['ewaybill_valid_upto', 'valid_upto', 'EwbValidTill']),
-            'ewb_error' => $get(['ewaybill_error']), 'ewb_status' => $get(['ewaybill_status']), 'already' => (bool) ($x['already_existed'] ?? false),
+            'ewb_error' => $get(['ewaybill_error']), 'ewb_status' => $get(['ewaybill_status']), 'already' => in_array(strtolower((string) $get(['already_existed'])), ['1', 'true'], true),
         ];
     }
 
     public function einvoiceCancel(EwayAccount $account, string $irn, int $reason, string $remark): void
     {
-        $this->call($account, 'einvoice_cancel', '/v1/einvoice/cancel', ['irn' => $irn, 'cancel_reason_code' => (string) $reason, 'cancel_remark' => $remark,
+        $this->call($account, 'einvoice_cancel', '/v1/einvoice/cancel', ['irn' => $irn, 'cancel_reason' => (string) $reason, 'cancel_reason_code' => (string) $reason, 'cancel_remark' => $remark,
             'payload' => ['Irn' => $irn, 'CnlRsn' => (string) $reason, 'CnlRem' => $remark]], $irn, true);
     }
 
@@ -167,6 +211,11 @@ class GstinApiProvider implements EwayProvider
         }
         $d = (array) ($res->json() ?? []);
         $ok = $res->successful() && ($d['success'] ?? false) === true;
+        if (! $ok && $action === 'einvoice' && preg_match('/"irn"\s*:\s*"[0-9a-f]{64}"/i', (string) json_encode($d))) {
+            // duplicate (code 2150): the portal sends back the IRN made earlier for this bill
+            $ok = true;
+            $d['already_existed'] = true;
+        }
         if (! $ok) {
             $msg = $this->error($res->status(), $d);
             // details is charged when it reaches the government network, even with no data
@@ -181,6 +230,7 @@ class GstinApiProvider implements EwayProvider
             'generate', 'ewb_irn' => ($already ? 'Already made: ' : 'Made ').$ewb,
             'einvoice' => ($already ? 'IRN already made' : 'IRN made').($ewb ? ", e-way bill {$ewb}" : '').(($d['ewaybill_error'] ?? null) ? ', e-way bill refused: '.$d['ewaybill_error'] : ''),
             'einvoice_cancel' => 'IRN cancelled',
+            'einvoice_details' => 'IRN details fetched',
             default => ucfirst($action).' done',
         };
         $charged = $test || ($already && in_array($action, ['generate', 'einvoice', 'ewb_irn'], true)) ? 0 : self::COST[$action];

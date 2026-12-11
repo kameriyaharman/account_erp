@@ -34,7 +34,7 @@ const n = (v: unknown) => Number(v ?? 0)
 
 function Qr({ text, className = 'size-24', dark = '#0d2d57' }: { text: string; className?: string; dark?: string }) {
   const [src, setSrc] = useState('')
-  useEffect(() => { QRCode.toDataURL(text, { margin: 0, width: 260, errorCorrectionLevel: 'L', color: { dark } }).then(setSrc).catch(() => setSrc('')) }, [text, dark])
+  useEffect(() => { QRCode.toDataURL(text, { margin: 0, width: text.length > 300 ? 640 : 260, errorCorrectionLevel: 'L', color: { dark } }).then(setSrc).catch(() => setSrc('')) }, [text, dark])
   return src ? <img src={src} alt="QR code" className={className} /> : null
 }
 const upiUrl = (upi: string, name: string, amount: number) => `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(name)}&am=${amount.toFixed(2)}&cu=INR`
@@ -75,7 +75,7 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
   usePrintPage([v.number, v.party_name ?? v.party?.name].filter(Boolean).join(' - '))
 
   return (
-    <div style={themeVars(p.theme)} className={`print-area doc-page relative mx-auto max-w-[860px] print:max-w-none overflow-hidden rounded-2xl bg-white text-[13px] text-slate-700 shadow-lift ring-1 ring-slate-200/70 ${p.layout === 'classic' ? 'inv-classic' : ''}`}>
+    <div style={themeVars(p.theme)} className={`print-area doc-page inv-doc relative mx-auto max-w-[860px] print:max-w-none overflow-hidden rounded-2xl bg-white text-[13px] text-slate-700 shadow-lift ring-1 ring-slate-200/70 ${p.layout === 'classic' ? 'inv-classic' : ''}`}>
       {v.status === 'cancelled' && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
           <span className="-rotate-12 rounded-xl border-4 border-red-500/60 px-6 py-2 font-display text-5xl font-extrabold tracking-widest text-red-500/60">CANCELLED</span>
@@ -84,7 +84,18 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
       <div className="inv-band h-2 bg-gradient-to-r from-[var(--inv1)] to-[var(--inv2)]" />
       <MadeWith />
 
-      <div className="p-6 md:p-10 print:px-2 print:py-4">
+      <div className="inv-body p-6 md:p-10 print:px-2 print:py-4">
+        {einv?.irn && (
+          <div className="mb-4 flex items-start justify-between gap-4 rounded-xl border border-slate-300 px-3 py-2 print:mb-3">
+            <div className="min-w-0 text-[12px] text-slate-700">
+              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">e-Invoice{einv.status === 'CNL' && <span className="ml-2 text-red-600">IRN cancelled</span>}</p>
+              <p className="grid grid-cols-[72px_1fr] gap-x-1"><b className="text-slate-800">IRN</b><span className="break-all font-mono text-[11px]">: {einv.irn}</span></p>
+              {einv.ack_no && <p className="grid grid-cols-[72px_1fr] gap-x-1"><b className="text-slate-800">Ack No.</b><span className="num">: {einv.ack_no}</span></p>}
+              {einv.ack_date && <p className="grid grid-cols-[72px_1fr] gap-x-1"><b className="text-slate-800">Ack Date</b><span>: {date(einv.ack_date)}</span></p>}
+            </div>
+            {einv.signed_qr && <div className="shrink-0 text-center"><Qr text={einv.signed_qr} className="size-32 print:size-[30mm]" dark="#000000" /></div>}
+          </div>
+        )}
         {/* header */}
         <div className="flex flex-wrap items-start justify-between gap-6">
           <div className="flex items-start gap-4">
@@ -101,7 +112,6 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
           <div className="text-right">
             <p className="font-display text-[26px] font-extrabold uppercase leading-none tracking-tight text-[var(--inv1)]">{title}</p>
             {v.type === 'sales' && <p className="mt-1 text-[11px] font-semibold uppercase tracking-[.18em] text-[var(--inv2)]">Original for recipient</p>}
-            {einv?.signed_qr && <div className="mt-2 flex justify-end"><Qr text={einv.signed_qr} className="size-28" dark="#000000" /></div>}
           </div>
         </div>
 
@@ -120,10 +130,8 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
           ))}
         </div>
 
-        {(einv?.irn || eway?.ewb_no) && (
+        {eway?.ewb_no && (
           <div className="mt-3 grid gap-x-6 gap-y-1 rounded-xl border border-slate-200 px-4 py-2.5 text-[11.5px] md:grid-cols-2 print:grid-cols-2">
-            {einv?.irn && <p className="md:col-span-2 print:col-span-2 break-all"><b className="text-slate-800">IRN:</b> <span className="font-mono">{einv.irn}</span></p>}
-            {einv?.ack_no && <p><b className="text-slate-800">Ack no:</b> {einv.ack_no}{einv.ack_date && ` · ${date(einv.ack_date)}`}</p>}
             {eway?.ewb_no && <p><b className="text-slate-800">E-way bill:</b> <span className="font-mono">{eway.ewb_no}</span>{eway.ewb_date && ` · ${date(eway.ewb_date)}`}</p>}
             {(eway?.vehicle_no || eway?.transporter) && <p><b className="text-slate-800">Vehicle:</b> {[eway.vehicle_no, eway.transporter].filter(Boolean).join(' · ')}</p>}
           </div>
@@ -153,7 +161,7 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
         </div>
 
         {/* items */}
-        <div className="mt-6 overflow-x-auto rounded-xl ring-1 ring-slate-200">
+        <div className="inv-items mt-6 overflow-x-auto rounded-xl ring-1 ring-slate-200">
           <table className="no-grid w-full min-w-[640px]">
             <thead>
               <tr className="inv-head bg-[var(--inv1)] text-left text-[10.5px] font-semibold uppercase tracking-wider text-white">
