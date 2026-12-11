@@ -80,6 +80,33 @@ class TallyTest extends TestCase
         $this->withHeaders($h)->postJson('/api/v1/tally/step', ['upload_id' => 'abcdefgh12', 'step' => 0])->assertStatus(422);
     }
 
+    public function test_stock_journal_moves_stock_and_skips_explain_why(): void
+    {
+        $h = $this->company('sj@example.com');
+        $item = fn ($n, $open) => '<TALLYMESSAGE><STOCKITEM NAME="'.$n.'"><BASEUNITS>Nos</BASEUNITS><OPENINGBALANCE> '.$open.' Nos</OPENINGBALANCE><OPENINGRATE>100.00/Nos</OPENINGRATE><OPENINGVALUE>-'.($open * 100).'</OPENINGVALUE></STOCKITEM></TALLYMESSAGE>';
+        $xml = '<ENVELOPE><BODY><DATA>'.$item('Silver Bar', 50).$item('Silver Ring', 0)
+            .'<TALLYMESSAGE><VOUCHER VCHTYPE="Stock Journal"><GUID>sj-1</GUID><DATE>20260410</DATE><VOUCHERTYPENAME>Stock Journal</VOUCHERTYPENAME><VOUCHERNUMBER>1</VOUCHERNUMBER><NARRATION>Rings made</NARRATION>'
+            .'<INVENTORYENTRIESOUT.LIST><STOCKITEMNAME>Silver Bar</STOCKITEMNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><RATE>100.00/Nos</RATE><AMOUNT>1000.00</AMOUNT><ACTUALQTY> 10 Nos</ACTUALQTY></INVENTORYENTRIESOUT.LIST>'
+            .'<INVENTORYENTRIESIN.LIST><STOCKITEMNAME>Silver Ring</STOCKITEMNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><RATE>200.00/Nos</RATE><AMOUNT>-1000.00</AMOUNT><ACTUALQTY> 5 Nos</ACTUALQTY></INVENTORYENTRIESIN.LIST>'
+            .'</VOUCHER></TALLYMESSAGE>'
+            .'<TALLYMESSAGE><VOUCHER VCHTYPE="Sales"><GUID>s-53</GUID><DATE>20260411</DATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME><VOUCHERNUMBER>53</VOUCHERNUMBER><ISCANCELLED>Yes</ISCANCELLED></VOUCHER></TALLYMESSAGE>'
+            .'<TALLYMESSAGE><VOUCHER VCHTYPE="Payment"><GUID>p-289</GUID><DATE>20260411</DATE><VOUCHERTYPENAME>Payment</VOUCHERTYPENAME><VOUCHERNUMBER>289</VOUCHERNUMBER><ISOPTIONAL>Yes</ISOPTIONAL>'
+            .'<ALLLEDGERENTRIES.LIST><LEDGERNAME>Rent</LEDGERNAME><AMOUNT>-500</AMOUNT></ALLLEDGERENTRIES.LIST><ALLLEDGERENTRIES.LIST><LEDGERNAME>Cash</LEDGERNAME><AMOUNT>500</AMOUNT></ALLLEDGERENTRIES.LIST></VOUCHER></TALLYMESSAGE>'
+            .'</DATA></BODY></ENVELOPE>';
+        $res = $this->upload($h, $xml)->assertOk()->json();
+        $this->assertSame([], $res['errors']);
+        $this->assertSame(1, $res['vouchers']);
+        $this->assertSame(2, $res['skipped']);
+        $this->assertStringContainsString('cancelled in Tally', implode(' ', $res['notes']));
+        $this->assertStringContainsString('Optional', implode(' ', $res['notes']));
+
+        $stock = collect($this->withHeaders($h)->getJson('/api/v1/reports/stock?to=2027-03-31')->json());
+        $this->assertEquals(40, $stock->firstWhere('name', 'Silver Bar')['closing_qty']);
+        $this->assertEquals(5, $stock->firstWhere('name', 'Silver Ring')['closing_qty']);
+        $this->assertEquals(200, $stock->firstWhere('name', 'Silver Ring')['rate']);
+        $this->assertSame(0, $this->upload($h, $xml)->json('vouchers')); // no duplicates
+    }
+
     public function test_day_book_without_masters_creates_ledgers_and_keeps_same_numbers(): void
     {
         $h = $this->company('daybook@example.com');

@@ -448,12 +448,78 @@ class TallyService
         return preg_match('/^\d{8}$/', $value) ? Carbon::createFromFormat('Ymd', $value)->toDateString() : null;
     }
 
+    /** Stock Journal (and other stock-only vouchers such as Material In/Out): moves item stock, no accounts. */
+    private function importStockOnly(SimpleXMLElement $v, string $tallyType, string $number, string $date, string $guid): bool
+    {
+        if (str_contains(mb_strtolower($tallyType), 'physical')) {
+            $this->skipNotes[] = "{$tallyType} {$number}: a physical stock count, not imported. Check the stock in Items.";
+
+            return false;
+        }
+        $lines = [];
+        $missing = [];
+        $read = function (array $nodes, ?string $direction) use (&$lines, &$missing) {
+            foreach ($nodes as $inv) {
+                $name = trim((string) $inv->STOCKITEMNAME);
+                if ($name === '') {
+                    continue; // Tally writes an empty list when one side of the journal is not used
+                }
+                $item = $this->items[mb_strtolower($name)] ?? null;
+                [$qty] = $this->qty((string) ($inv->ACTUALQTY ?: $inv->BILLEDQTY));
+                if (! $item) {
+                    $missing[] = $name;
+
+                    continue;
+                }
+                if (abs($qty) < 0.0001) {
+                    continue;
+                }
+                $value = abs($this->amount((string) $inv->AMOUNT));
+                // Tally: positive (deemed positive) = stock coming in
+                $dir = $direction ?? ($this->yes($inv, 'ISDEEMEDPOSITIVE') ? 'in' : 'out');
+                $lines[] = ['item_id' => $item->id, 'direction' => $dir, 'qty' => abs($qty), 'rate' => $value > 0 ? round($value / abs($qty), 4) : null];
+            }
+        };
+        $read($v->xpath('INVENTORYENTRIESIN.LIST') ?: [], 'in');
+        $read($v->xpath('INVENTORYENTRIESOUT.LIST') ?: [], 'out');
+        $read(array_merge($v->xpath('ALLINVENTORYENTRIES.LIST') ?: [], $v->xpath('INVENTORYENTRIES.LIST') ?: []), null);
+        if ($missing) {
+            throw new \RuntimeException('item '.implode(', ', array_unique($missing)).' is not in the file. Export masters too.');
+        }
+        if (! $lines) {
+            $this->skipNotes[] = "{$tallyType} {$number}: no items or amounts in it, nothing to bring.";
+
+            return false;
+        }
+        if ($number !== '' && Voucher::where('type', 'stock_journal')->where('number', $number)->exists()) {
+            $base = $number;
+            for ($i = 2; Voucher::where('type', 'stock_journal')->where('number', $number)->exists(); $i++) {
+                $number = mb_substr($base, 0, 34).'-'.$i;
+            }
+        }
+        $narration = trim((string) $v->NARRATION);
+        $this->vouchers->create([
+            'type' => 'stock_journal', 'number' => $number, 'date' => $date,
+            'reference_no' => mb_substr(trim((string) $v->REFERENCE), 0, 50) ?: null,
+            'narration' => mb_substr(strcasecmp($tallyType, 'Stock Journal') === 0 ? $narration : trim($tallyType.'. '.$narration, '. '), 0, 500) ?: null,
+            'stock_lines' => $lines,
+            'meta' => ['source' => 'tally', 'tally_type' => $tallyType, 'guid' => $guid ?: null],
+        ]);
+
+        return true;
+    }
+
     private function importVoucher(SimpleXMLElement $v): bool
     {
         $tallyType = trim((string) ($v->VOUCHERTYPENAME ?: $v['VCHTYPE']));
         $number = mb_substr(trim((string) $v->VOUCHERNUMBER), 0, 40);
-        if ($this->yes($v, 'ISCANCELLED') || $this->yes($v, 'ISOPTIONAL') || strcasecmp((string) $v['ACTION'], 'Delete') === 0) {
-            $this->skipNotes[] = "{$tallyType} {$number}: cancelled or optional in Tally, not imported.";
+        if ($this->yes($v, 'ISCANCELLED') || strcasecmp((string) $v['ACTION'], 'Delete') === 0) {
+            $this->skipNotes[] = "{$tallyType} {$number}: cancelled in Tally (it has no amount there either), so nothing to bring.";
+
+            return false;
+        }
+        if ($this->yes($v, 'ISOPTIONAL')) {
+            $this->skipNotes[] = "{$tallyType} {$number}: marked Optional in Tally (it does not change Tally's balances either), so not imported. Make it regular in Tally (Ctrl+L) and export again if it is real.";
 
             return false;
         }
@@ -469,9 +535,7 @@ class TallyService
         $partyNameRaw = trim((string) $v->PARTYLEDGERNAME);
         $this->ctx = ['type' => $type, 'party' => mb_strtolower($partyNameRaw)];
         if (! $v->xpath('ALLLEDGERENTRIES.LIST') && ! $v->xpath('LEDGERENTRIES.LIST') && ! $v->xpath('.//ACCOUNTINGALLOCATIONS.LIST')) {
-            $this->skipNotes[] = "{$tallyType} {$number}: only moves stock (no accounts), not imported. Adjust stock in Items if needed.";
-
-            return false;
+            return $this->importStockOnly($v, $tallyType, $number, $date, $guid);
         }
         if ($number !== '' && Voucher::where('type', $type)->where('number', $number)->exists()) {
             // Tally allows the same number twice (e.g. a Stock Journal 1 and a Journal 1): keep both, mark the second
