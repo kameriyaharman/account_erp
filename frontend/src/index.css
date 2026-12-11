@@ -62,6 +62,10 @@ input, select, textarea { font-size: 16px; } /* stops iOS zoom on focus */
 
 @media print {
   @page { size: A4; margin: 10mm; }
+  /* bills and vouchers: no page margin, so the browser prints no date / URL / title; the page keeps its own white border */
+  @page doc { size: A4; margin: 0; }
+  .doc-page { page: doc; }
+  .print-area.doc-page { padding: 9mm 10mm !important; }
   .no-print { display: none !important; }
   html, body { background: white !important; }
   main { padding: 0 !important; max-width: none !important; }

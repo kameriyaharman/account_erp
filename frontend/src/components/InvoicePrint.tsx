@@ -72,14 +72,17 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
     : v.type === 'credit_note' || v.type === 'debit_note' ? ['Against invoice', [v.reference_no, v.reference_date && date(v.reference_date)].filter(Boolean).join(' · ') || '—']
     : v.due_date && !DOC_NO[v.type] ? ['Due date', date(v.due_date)] : v.due_date && (v.type === 'quotation' || v.type === 'proforma') ? ['Valid till', date(v.due_date)] : ['Reference', v.reference_no || '—']
 
+  usePrintPage([v.number, v.party_name ?? v.party?.name].filter(Boolean).join(' - '))
+
   return (
-    <div style={themeVars(p.theme)} className={`print-area relative mx-auto max-w-[860px] print:max-w-none overflow-hidden rounded-2xl bg-white text-[13px] text-slate-700 shadow-lift ring-1 ring-slate-200/70 ${p.layout === 'classic' ? 'inv-classic' : ''}`}>
+    <div style={themeVars(p.theme)} className={`print-area doc-page relative mx-auto max-w-[860px] print:max-w-none overflow-hidden rounded-2xl bg-white text-[13px] text-slate-700 shadow-lift ring-1 ring-slate-200/70 ${p.layout === 'classic' ? 'inv-classic' : ''}`}>
       {v.status === 'cancelled' && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
           <span className="-rotate-12 rounded-xl border-4 border-red-500/60 px-6 py-2 font-display text-5xl font-extrabold tracking-widest text-red-500/60">CANCELLED</span>
         </div>
       )}
       <div className="inv-band h-2 bg-gradient-to-r from-[var(--inv1)] to-[var(--inv2)]" />
+      <MadeWith />
 
       <div className="p-6 md:p-10 print:px-2 print:py-4">
         {/* header */}
@@ -285,8 +288,28 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
 
       <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-6 py-3 text-[11px] text-slate-500 md:px-10">
         <span>{sales && p.note ? p.note : 'This is a computer generated document.'}</span>
-        <span>Made with <b className="text-navy">Clear</b><b className="text-brand-700">Tally</b></span>
       </div>
+    </div>
+  )
+}
+
+/** While a bill is open: page margin 0 (Chrome then prints no date, URL or title around it) and the bill number as the PDF name. */
+function usePrintPage(title: string) {
+  useEffect(() => {
+    const old = document.title
+    if (title) document.title = title
+    const st = document.createElement('style')
+    st.textContent = '@media print { @page { size: A4; margin: 0; } }'
+    document.head.appendChild(st)
+    return () => { document.title = old; st.remove() }
+  }, [title])
+}
+
+/** Small brand line on top of every printed bill (the browser's own header / footer is switched off). */
+function MadeWith() {
+  return (
+    <div className="flex justify-end px-6 pt-2 text-[11px] text-slate-500 md:px-10 print:px-2 print:pt-0">
+      <span>Made with <b className="font-semibold text-navy">Clear</b><b className="font-semibold text-brand-700">Tally</b> · cleartally.in</span>
     </div>
   )
 }
@@ -301,8 +324,9 @@ export function VoucherDocument({ v, company: own }: { v: any; company: Company 
   const dr = v.entries.filter((e: any) => n(e.debit) > 0)
   const cr = v.entries.filter((e: any) => n(e.credit) > 0)
   const p: Print = v.print ?? {}
+  usePrintPage([VOUCHER_LABEL[v.type], v.number].filter(Boolean).join(' '))
   return (
-    <div style={themeVars(v.print?.theme)} className="print-area relative mx-auto max-w-[860px] print:max-w-none overflow-hidden rounded-2xl bg-white text-[13px] shadow-lift ring-1 ring-slate-200/70">
+    <div style={themeVars(v.print?.theme)} className="print-area doc-page relative mx-auto max-w-[860px] print:max-w-none overflow-hidden rounded-2xl bg-white text-[13px] shadow-lift ring-1 ring-slate-200/70">
       <div className="h-2 bg-gradient-to-r from-[var(--inv1)] to-[var(--inv2)]" />
       <div className="p-6 md:p-10 print:px-2 print:py-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
