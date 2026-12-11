@@ -106,12 +106,28 @@ export function DepFields({ d, set }: { d: Dep; set: (d: Dep) => void }) {
 }
 
 /** RCM default for an expense account: bills booked to it start with "RCM applies" ticked (can be changed on each bill). */
-function RcmToggle({ on, set }: { on: boolean; set: (v: boolean) => void }) {
+type RcmSet = { on: boolean; rate: string; igst: boolean }
+const RCM_RATES = ['5', '12', '18', '28']
+const rcmPayload = (r: RcmSet) => ({ rcm: r.on, rcm_rate: r.on && r.rate ? Number(r.rate) : null, rcm_igst: r.on && r.igst })
+
+function RcmToggle({ value: r, set }: { value: RcmSet; set: (v: RcmSet) => void }) {
   return (
-    <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm">
-      <input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} className="mt-0.5 size-4 accent-brand-700" />
-      <span><b className="text-slate-900">RCM applies (reverse charge)</b><br /><span className="text-slate-500">Bills booked to this account start with RCM ticked: you pay the GST to the government. Not all freight or rent is under RCM; check the GST law and change it on a bill when needed.</span></span>
-    </label>
+    <div className="rounded-xl border border-slate-200 p-3 text-sm">
+      <label className="flex items-start gap-3">
+        <input type="checkbox" checked={r.on} onChange={(e) => set({ ...r, on: e.target.checked })} className="mt-0.5 size-4 accent-brand-700" />
+        <span><b className="text-slate-900">RCM applies (reverse charge)</b><br /><span className="text-slate-500">You pay the GST on this expense to the government, not the supplier. Not all freight or rent is under RCM; check the GST law.</span></span>
+      </label>
+      {r.on && (
+        <div className="mt-3 space-y-2 border-t border-slate-100 pt-3 pl-7">
+          <p className="text-[12.5px] font-medium text-slate-800">RCM GST rate</p>
+          <div className="flex flex-wrap gap-1.5">
+            {RCM_RATES.map((x) => <button key={x} type="button" onClick={() => set({ ...r, rate: x })} className={`rounded-lg px-3 py-1.5 text-[13px] font-semibold ring-1 ${r.rate === x ? 'bg-brand-800 text-white ring-brand-800' : 'bg-white text-slate-700 ring-slate-200 hover:bg-slate-50'}`}>{x}%</button>)}
+          </div>
+          <label className="flex items-center gap-2 text-[12.5px] text-slate-700"><input type="checkbox" checked={r.igst} onChange={(e) => set({ ...r, igst: e.target.checked })} className="size-3.5 accent-brand-700" /> Supplier is in another state (IGST instead of CGST + SGST)</label>
+          <p className="text-[11.5px] text-slate-500">{r.rate ? `Payments and journals to this account count in GSTR-3B: ${r.rate}% of the amount as RCM tax.` : 'Pick a rate so that payments and journals to this account count in GSTR-3B. Purchase bills use the GST % on the bill line.'}</p>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -126,7 +142,7 @@ export function EditAccount({ ledger, onClose }: { ledger: Ledger; onClose: () =
   const isAsset = ledger.group?.name === 'Fixed Assets' || !!L.dep_method
   const [dep, setDep] = useState<Dep>({ asset_category: L.asset_category ?? '', dep_method: L.dep_method ?? 'wdv', dep_rate: L.dep_rate ? String(Number(L.dep_rate)) : '', dep_from: L.dep_from ? String(L.dep_from).slice(0, 10) : '', residual_value: L.residual_value ? String(Number(L.residual_value)) : '' })
   const isExpense = /expense/i.test(ledger.group?.name ?? '')
-  const [rcm, setRcm] = useState(!!ledger.rcm)
+  const [rcm, setRcm] = useState<RcmSet>({ on: !!ledger.rcm, rate: ledger.rcm_rate ? String(Number(ledger.rcm_rate)) : '', igst: !!ledger.rcm_igst })
   const [confirmDel, setConfirmDel] = useState(false)
   const [blocked, setBlocked] = useState('')
   const [error, setError] = useState<ApiError | null>(null)
@@ -141,7 +157,7 @@ export function EditAccount({ ledger, onClose }: { ledger: Ledger; onClose: () =
     setError(null)
     try {
       await put(`/ledgers/${ledger.id}`, { name: f.name, type: ledger.type, group_id: ledger.group_id, opening_balance: f.opening_balance || 0, opening_side: f.opening_side,
-        ...(isAsset ? depPayload(dep) : {}), ...(isExpense ? { rcm } : {}),
+        ...(isAsset ? depPayload(dep) : {}), ...(isExpense ? rcmPayload(rcm) : {}),
         ...(isBank ? { bank_account_no: f.bank_account_no.trim() || null, bank_ifsc: f.bank_ifsc.trim().toUpperCase() || null, bank_name: f.bank_name.trim() || null, bank_branch: f.bank_branch.trim() || null } : {}) })
       qc.invalidateQueries(); onClose()
     } catch (e) { setError(e as ApiError) }
@@ -168,7 +184,7 @@ export function EditAccount({ ledger, onClose }: { ledger: Ledger; onClose: () =
         )}
         {ledger.group?.name === 'Capital Account' && <p className="text-xs text-slate-500">Partnership or company? Add one capital account per partner / director (Add account → Capital) and give each its own opening balance.</p>}
         {isAsset && <DepFields d={dep} set={setDep} />}
-        {isExpense && <RcmToggle on={rcm} set={setRcm} />}
+        {isExpense && <RcmToggle value={rcm} set={setRcm} />}
         <Button className="w-full" onClick={save}>Save</Button>
         {!ledger.system_code && (
           <div className="border-t border-slate-100 pt-3">
@@ -196,7 +212,7 @@ export function AddAccount({ open, onClose, kind = 'bank' }: { open: boolean; on
   const qc = useQueryClient()
   const groups = useQuery({ queryKey: ['groups'], queryFn: () => api<{ id: number; name: string }[]>('/groups') })
   const [f, setF] = useState({ name: '', kind, opening_balance: '', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '' })
-  const [rcm, setRcm] = useState(false)
+  const [rcm, setRcm] = useState<RcmSet>({ on: false, rate: '', igst: false })
   const [dep, setDep] = useState<Dep>(emptyDep)
   const [error, setError] = useState<ApiError | null>(null)
 
@@ -206,8 +222,8 @@ export function AddAccount({ open, onClose, kind = 'bank' }: { open: boolean; on
     const group_id = kind.group ? groups.data?.find((g) => g.name === kind.group)?.id : undefined
     const credit = kind.credit
     try {
-      await post('/ledgers', { name: f.name, type: f.kind === 'bank' ? 'bank' : 'general', group_id, opening_balance: f.opening_balance || 0, opening_side: credit ? 'cr' : 'dr', bank_account_no: f.bank_account_no || null, bank_ifsc: f.bank_ifsc || null, bank_name: f.bank_name || null, bank_branch: f.bank_branch || null, ...(f.kind === 'fixed_asset' ? depPayload(dep) : {}), ...(f.kind.endsWith('_expense') ? { rcm } : {}) })
-      qc.invalidateQueries({ queryKey: ['ledgers'] }); setDep(emptyDep); setRcm(false)
+      await post('/ledgers', { name: f.name, type: f.kind === 'bank' ? 'bank' : 'general', group_id, opening_balance: f.opening_balance || 0, opening_side: credit ? 'cr' : 'dr', bank_account_no: f.bank_account_no || null, bank_ifsc: f.bank_ifsc || null, bank_name: f.bank_name || null, bank_branch: f.bank_branch || null, ...(f.kind === 'fixed_asset' ? depPayload(dep) : {}), ...(f.kind.endsWith('_expense') ? rcmPayload(rcm) : {}) })
+      qc.invalidateQueries({ queryKey: ['ledgers'] }); setDep(emptyDep); setRcm({ on: false, rate: '', igst: false })
       setF({ name: '', kind: 'bank', opening_balance: '', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '' })
       onClose()
     } catch (e) { setError(e as ApiError) }
@@ -224,7 +240,7 @@ export function AddAccount({ open, onClose, kind = 'bank' }: { open: boolean; on
         {f.kind === 'bank' && <div className="grid grid-cols-2 gap-3"><Field label="Account no."><Input value={f.bank_account_no} onChange={(e) => setF({ ...f, bank_account_no: e.target.value })} /></Field><IfscField value={f.bank_ifsc} onChange={(v) => setF((p) => ({ ...p, bank_ifsc: v }))} onResult={(r) => setF((p) => ({ ...p, bank_name: r.bank ?? '', bank_branch: r.branch ?? '' }))} /></div>}
         {!KINDS.find((k) => k.value === f.kind)?.noOpening && <Field label="Opening balance ₹"><Input inputMode="decimal" value={f.opening_balance} onChange={(e) => setF({ ...f, opening_balance: e.target.value })} /></Field>}
         {f.kind === 'fixed_asset' && <DepFields d={dep} set={setDep} />}
-        {f.kind.endsWith('_expense') && <RcmToggle on={rcm} set={setRcm} />}
+        {f.kind.endsWith('_expense') && <RcmToggle value={rcm} set={setRcm} />}
         <Button className="w-full" onClick={save}>Save account</Button>
       </div>
     </Modal>

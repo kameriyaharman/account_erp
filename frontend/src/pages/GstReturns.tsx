@@ -111,9 +111,9 @@ function RcmOutside({ rows }: { rows?: { ledger_id: number; name: string; amount
   if (!rows?.length) return null
   return (
     <Card className="border-amber-200 bg-amber-50/70 p-3 text-sm text-amber-900">
-      <p className="flex items-center gap-2 font-semibold"><AlertTriangle className="size-4" /> Some RCM expenses are not in the RCM tax</p>
+      <p className="flex items-center gap-2 font-semibold"><AlertTriangle className="size-4" /> RCM rate missing: these expenses are not in the RCM tax</p>
       <ul className="mt-1 list-disc pl-5">{rows.map((r) => <li key={r.ledger_id}><Link to={`/reports/ledger/${r.ledger_id}`} className="underline">{r.name}</Link>: ₹{money(r.amount)} in {r.entries} payment / journal {r.entries === 1 ? 'entry' : 'entries'}</li>)}</ul>
-      <p className="mt-1 text-[12.5px]">A payment or journal has no GST rate, so the reverse charge tax cannot be worked out. Enter these as a <Link to="/purchases/new" className="font-semibold underline">Purchase bill</Link> (pick the account on the line, RCM gets ticked) and pay the supplier from Payment.</p>
+      <p className="mt-1 text-[12.5px]">These accounts have RCM ticked but no RCM GST rate. Open the account (click its name, then Edit) and pick the rate (5%, 12%, 18%...). The tax then comes into GSTR-3B by itself.</p>
     </Card>
   )
 }

@@ -187,4 +187,38 @@ class GstReturnsTest extends TestCase
             ['item_id' => $plain, 'qty' => 1, 'rate' => 15, 'mfg_date' => '2026-12-01', 'exp_date' => '2026-11-01'],
         ]])->assertUnprocessable();
     }
+
+    public function test_rcm_on_payment_entry_uses_the_account_rate(): void
+    {
+        $group = collect($this->api('GET', 'groups')->json())->firstWhere('name', 'Indirect Expenses')['id'];
+        $rent = $this->api('POST', 'ledgers', ['name' => 'Rent Paid', 'type' => 'general', 'group_id' => $group, 'rcm' => true, 'rcm_rate' => 18, 'rcm_igst' => false])->assertCreated()->json('id');
+        $noRate = $this->api('POST', 'ledgers', ['name' => 'Legal fees', 'type' => 'general', 'group_id' => $group, 'rcm' => true])->assertCreated()->json('id');
+        $cash = Ledger::withoutGlobalScopes()->where('company_id', $this->companyId)->where('system_code', 'cash')->value('id');
+        $date = now()->startOfMonth()->addDays(1)->toDateString();
+        $this->api('POST', 'vouchers', ['type' => 'payment', 'date' => $date, 'from_ledger_id' => $cash, 'to_ledger_id' => $rent, 'amount' => 29000])->assertCreated();
+        $this->api('POST', 'vouchers', ['type' => 'payment', 'date' => $date, 'from_ledger_id' => $cash, 'to_ledger_id' => $noRate, 'amount' => 5000])->assertCreated();
+        $from = now()->startOfMonth()->toDateString();
+        $to = now()->endOfMonth()->toDateString();
+
+        $b = $this->api('GET', "reports/gstr3b?from={$from}&to={$to}")->assertOk()->json();
+        $this->assertEquals(29000, $b['s3_1']['d']['txval']);
+        $this->assertEquals(2610, $b['s3_1']['d']['cgst']);
+        $this->assertEquals(2610, $b['s3_1']['d']['sgst']);
+        $this->assertEquals(2610, $b['itc']['rcm']['cgst']);
+        $this->assertEquals(2610, $b['payment']['cgst']['rcm_cash']);
+        $this->assertCount(1, $b['rcm_outside']); // only the account without a rate
+        $this->assertSame('Legal fees', $b['rcm_outside'][0]['name']);
+
+        $r = $this->api('GET', "reports/rcm?from={$from}&to={$to}")->assertOk()->json();
+        $this->assertCount(1, $r['rows']);
+        $this->assertEquals(5220, $r['total']['cgst'] + $r['total']['sgst']);
+
+        $g = $this->api('GET', "reports/gst-summary?from={$from}&to={$to}")->assertOk()->json();
+        $this->assertEquals(2610, $g['rcm']['cgst']);
+
+        // IGST when the supplier is in another state
+        $this->api('PUT', "ledgers/{$rent}", ['name' => 'Rent Paid', 'type' => 'general', 'group_id' => $group, 'rcm' => true, 'rcm_rate' => 18, 'rcm_igst' => true])->assertOk();
+        $b = $this->api('GET', "reports/gstr3b?from={$from}&to={$to}")->assertOk()->json();
+        $this->assertEquals(5220, $b['s3_1']['d']['igst']);
+    }
 }

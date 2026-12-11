@@ -333,10 +333,12 @@ class ReportService
             ->whereIn('v.type', ['purchase', 'debit_note'])->whereBetween('v.date', [$from, $to])
             ->selectRaw("SUM(CASE WHEN v.type = 'debit_note' THEN -i.taxable_value ELSE i.taxable_value END) as taxable, SUM(CASE WHEN v.type = 'debit_note' THEN -i.cgst ELSE i.cgst END) as cgst, SUM(CASE WHEN v.type = 'debit_note' THEN -i.sgst ELSE i.sgst END) as sgst, SUM(CASE WHEN v.type = 'debit_note' THEN -i.igst ELSE i.igst END) as igst, SUM(CASE WHEN v.type = 'debit_note' THEN -i.cess ELSE i.cess END) as cess")
             ->first();
-        $rcmRow = ['taxable' => round((float) ($rcm->taxable ?? 0), 2)];
+        // plus RCM on payment / journal entries (accounts with an RCM rate)
+        $extra = app(GstReturnsService::class)->rcmEntryLines($from, $to);
+        $rcmRow = ['taxable' => round((float) ($rcm->taxable ?? 0) + $extra->sum('txval'), 2)];
         $net = [];
         foreach (['cgst', 'sgst', 'igst', 'cess'] as $h) {
-            $rcmRow[$h] = round((float) ($rcm->{$h} ?? 0), 2);
+            $rcmRow[$h] = round((float) ($rcm->{$h} ?? 0) + $extra->sum($h), 2);
             $net[$h] = round($outward->sum($h) + $rcmRow[$h] - $inward->sum($h), 2);
         }
 

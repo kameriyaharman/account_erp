@@ -42,7 +42,42 @@ class GstReturnsService
                     'txval' => $sign * (float) $i->taxable_value,
                     'igst' => $sign * (float) $i->igst, 'cgst' => $sign * (float) $i->cgst, 'sgst' => $sign * (float) $i->sgst, 'cess' => $sign * (float) $i->cess,
                 ]);
-            });
+            })->concat($this->rcmEntryLines($from, $to));
+    }
+
+    /**
+     * Reverse charge on payment / journal entries: an expense account marked RCM with a GST rate.
+     * The amount debited is the taxable value; the tax is worked out at the account's rate
+     * (IGST if the account says the supplier is in another state, else CGST + SGST).
+     */
+    public function rcmEntryLines(string $from, string $to): Collection
+    {
+        $rows = DB::table('ledger_entries as e')->join('vouchers as v', 'v.id', '=', 'e.voucher_id')->join('ledgers as l', 'l.id', '=', 'e.ledger_id')
+            ->where('e.company_id', $this->current->require()->id)->where('l.rcm', true)->where('l.rcm_rate', '>', 0)->where('v.status', 'posted')
+            ->whereNotIn('v.type', Voucher::INVOICE_TYPES)->whereBetween('v.date', [$from, $to])
+            ->groupBy('v.id', 'l.id', 'l.name', 'l.rcm_rate', 'l.rcm_igst')
+            ->selectRaw('v.id as voucher_id, l.name, l.rcm_rate, l.rcm_igst, SUM(e.debit) - SUM(e.credit) as amount')->get()
+            ->filter(fn ($r) => abs((float) $r->amount) >= 0.01);
+        if ($rows->isEmpty()) {
+            return collect();
+        }
+        $vouchers = Voucher::with('party:id,gst_type,gstin,name')->whereIn('id', $rows->pluck('voucher_id'))->get()->keyBy('id');
+
+        return $rows->map(function ($r) use ($vouchers) {
+            $v = $vouchers[$r->voucher_id];
+            $tx = round((float) $r->amount, 2);
+            $rate = (float) $r->rcm_rate;
+            $igst = (bool) $r->rcm_igst;
+            $tax = round($tx * $rate / 100, 2);
+            $half = round($tax / 2, 2);
+
+            return (object) [
+                'voucher' => $v, 'sales' => false, 'sign' => 1, 'item' => (object) ['description' => $r->name],
+                'export' => false, 'sez' => false, 'registered' => false, 'inter' => $igst, 'pos' => null,
+                'category' => 'taxable', 'rate' => $rate, 'rcm' => true, 'txval' => $tx,
+                'igst' => $igst ? $tax : 0.0, 'cgst' => $igst ? 0.0 : $half, 'sgst' => $igst ? 0.0 : $half, 'cess' => 0.0,
+            ];
+        })->values();
     }
 
     private function sum(Collection $rows): array
@@ -64,7 +99,8 @@ class GstReturnsService
         return DB::table('ledger_entries as e')
             ->join('vouchers as v', 'v.id', '=', 'e.voucher_id')->join('ledgers as l', 'l.id', '=', 'e.ledger_id')
             ->where('e.company_id', $this->current->require()->id)->where('l.rcm', true)->where('v.status', 'posted')
-            ->whereNotIn('v.type', ['purchase', 'debit_note'])->whereBetween('v.date', [$from, $to])
+            ->where(fn ($q) => $q->whereNull('l.rcm_rate')->orWhere('l.rcm_rate', '<=', 0))
+            ->whereNotIn('v.type', Voucher::INVOICE_TYPES)->whereBetween('v.date', [$from, $to])
             ->groupBy('l.id', 'l.name')->selectRaw('l.id as ledger_id, l.name, SUM(e.debit) - SUM(e.credit) as amount, COUNT(DISTINCT v.id) as entries')
             ->get()->filter(fn ($r) => abs((float) $r->amount) >= 0.01)
             ->map(fn ($r) => ['ledger_id' => $r->ledger_id, 'name' => $r->name, 'amount' => round((float) $r->amount, 2), 'entries' => (int) $r->entries])->values()->all();
