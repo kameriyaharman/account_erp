@@ -1,14 +1,14 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Ban, CheckCircle2, Coins, FlaskConical, KeyRound, Radio, Truck, Wallet, XCircle } from 'lucide-react'
+import { Ban, CheckCircle2, Coins, FileCheck2, FlaskConical, KeyRound, Radio, Truck, Wallet, XCircle } from 'lucide-react'
 import { ApiError, api, put } from '../lib/api'
 import { date } from '../lib/format'
 import { Badge, Button, Card, ErrorBox, Input, PageHeader, Spinner, Stat } from '../components/ui'
 
 type Usage = {
   from: string; to: string; key_set: boolean; key_hint: string | null; test_mode: boolean; credits_remaining: number | null; credits_seen_at: string | null
-  totals: { calls: number; made: number; cancelled: number; failed: number; credits: number }
-  companies: { company_id: number; company: string; account: string | null; owner_email: string | null; calls: number; made: number; cancelled: number; failed: number; credits: number; last_at: string | null }[]
+  totals: { calls: number; made: number; einvoices?: number; cancelled: number; failed: number; credits: number }
+  companies: { company_id: number; company: string; account: string | null; owner_email: string | null; calls: number; made: number; einvoices?: number; cancelled: number; failed: number; credits: number; last_at: string | null }[]
   recent: { at: string; company: string | null; user: string | null; bill: string | null; action: string; ok: boolean; test: boolean; credits: number; ref: string | null; message: string | null }[]
 }
 
@@ -17,7 +17,7 @@ const stamp = (iso: string | null) => {
   const d = new Date(iso)
   return `${date(iso.slice(0, 10))} ${d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`
 }
-const ACTION: Record<string, string> = { generate: 'Make e-way bill', cancel: 'Cancel', details: 'Check status' }
+const ACTION: Record<string, string> = { generate: 'Make e-way bill', cancel: 'Cancel e-way bill', details: 'Check status', einvoice: 'Make e-invoice', einvoice_cancel: 'Cancel e-invoice', ewb_irn: 'E-way bill from IRN' }
 const monthStart = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01` }
 const iso = (d: Date) => d.toLocaleDateString('en-CA')
 const today = () => iso(new Date())
@@ -50,7 +50,7 @@ export function AdminApi() {
 
   return (
     <div>
-      <PageHeader title="E-way bill API" subtitle="Your gstinapi.in plan: the key, the credits left, and how many credits each account used." />
+      <PageHeader title="E-way bill & e-invoice API" subtitle="Your gstinapi.in plan: the key, the credits left, and how many credits each account used." />
       <ErrorBox error={error} />
       {!data ? <Spinner /> : (
         <div className="space-y-4">
@@ -85,7 +85,7 @@ export function AdminApi() {
                     )
                   })}
                 </div>
-                <p className="mt-1.5 text-xs text-slate-500">{data.test_mode ? 'Test: practice e-way bills on the sandbox. No credits used.' : 'Live: real e-way bills on the government portal. Each one uses 3 credits.'}</p>
+                <p className="mt-1.5 text-xs text-slate-500">{data.test_mode ? 'Test: practice e-way bills and e-invoices on the sandbox. No credits used.' : 'Live: real e-way bills and e-invoices on the government portal. Each one uses 3 credits.'}</p>
               </div>
             </div>
             <ErrorBox error={saveErr} />
@@ -102,28 +102,29 @@ export function AdminApi() {
             <label className="flex flex-col gap-1 text-xs text-slate-500">From<Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="!h-9 !w-40" /></label>
             <label className="flex flex-col gap-1 text-xs text-slate-500">To<Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="!h-9 !w-40" /></label>
           </div>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
             <div className="col-span-2 md:col-span-1"><Stat label="Credits left" value={data.credits_remaining == null ? '—' : data.credits_remaining.toLocaleString('en-IN')} tone="text-emerald-700" icon={<Wallet />} accent="bg-emerald-50 text-emerald-700" sub={data.credits_seen_at ? `as of ${stamp(data.credits_seen_at)}` : 'shown after the first live call'} /></div>
             <Stat label="Credits used" value={data.totals.credits.toLocaleString('en-IN')} icon={<Coins />} sub="in this period" />
             <Stat label="E-way bills made" value={data.totals.made.toLocaleString('en-IN')} icon={<Truck />} accent="bg-sky-50 text-sky-700" sub="3 credits each" />
+            <Stat label="E-invoices made" value={(data.totals.einvoices ?? 0).toLocaleString('en-IN')} icon={<FileCheck2 />} accent="bg-indigo-50 text-indigo-700" sub="3 credits each, e-way bill included" />
             <Stat label="Cancelled" value={data.totals.cancelled.toLocaleString('en-IN')} icon={<Ban />} accent="bg-amber-50 text-amber-700" sub="2 credits each" />
             <Stat label="Failed tries" value={data.totals.failed.toLocaleString('en-IN')} icon={<XCircle />} accent="bg-red-50 text-red-600" sub="no credits used" />
           </div>
 
           <Card className="overflow-x-auto">
             <div className="border-b border-slate-100 px-4 py-2.5"><p className="font-semibold text-slate-900">Usage by account</p></div>
-            <table className="w-full min-w-[760px] text-[13px]">
-              <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-700"><tr><th className="px-4 py-2 text-left">Company</th><th className="text-left">Account / owner</th><th className="px-2 text-right">Made</th><th className="px-2 text-right">Cancelled</th><th className="px-2 text-right">Failed</th><th className="px-2 text-right">Credits</th><th className="px-4 text-right">Last used</th></tr></thead>
+            <table className="w-full min-w-[840px] text-[13px]">
+              <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-700"><tr><th className="px-4 py-2 text-left">Company</th><th className="text-left">Account / owner</th><th className="px-2 text-right">E-way</th><th className="px-2 text-right">E-invoice</th><th className="px-2 text-right">Cancelled</th><th className="px-2 text-right">Failed</th><th className="px-2 text-right">Credits</th><th className="px-4 text-right">Last used</th></tr></thead>
               <tbody>
                 {data.companies.map((c) => (
                   <tr key={c.company_id} className="border-t border-slate-100">
                     <td className="px-4 py-2 font-medium text-slate-800">{c.company}</td>
                     <td className="py-2"><p>{c.account ?? '—'}</p><p className="text-[11px] text-slate-500">{c.owner_email}</p></td>
-                    <td className="px-2 text-right num">{c.made}</td><td className="px-2 text-right num">{c.cancelled}</td><td className="px-2 text-right num">{c.failed}</td>
+                    <td className="px-2 text-right num">{c.made}</td><td className="px-2 text-right num">{c.einvoices ?? 0}</td><td className="px-2 text-right num">{c.cancelled}</td><td className="px-2 text-right num">{c.failed}</td>
                     <td className="px-2 text-right num font-semibold">{c.credits}</td><td className="px-4 text-right text-slate-600">{stamp(c.last_at)}</td>
                   </tr>
                 ))}
-                {data.companies.length === 0 && <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-500">No e-way bill API use in this period.</td></tr>}
+                {data.companies.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-500">No e-way bill API use in this period.</td></tr>}
               </tbody>
             </table>
           </Card>

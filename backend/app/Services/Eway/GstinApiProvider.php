@@ -22,7 +22,7 @@ class GstinApiProvider implements EwayProvider
     public const TEST = 'gstinapi_test_mode';
 
     /** Credits per call, as listed by gstinapi.in. */
-    private const COST = ['generate' => 3, 'cancel' => 2, 'details' => 1];
+    private const COST = ['generate' => 3, 'cancel' => 2, 'details' => 1, 'einvoice' => 3, 'einvoice_cancel' => 2, 'ewb_irn' => 3];
 
     public static function label(): string
     {
@@ -34,6 +34,8 @@ class GstinApiProvider implements EwayProvider
         return [
             'username' => ['E-way bill API username', false, 'Create it on ewaybillgst.gov.in: Registration > For GSP > select "Chartered Information Systems Private Limited"'],
             'password' => ['E-way bill API password', true, 'Use only letters and numbers'],
+            'einv_username' => ['E-invoice API username', false, 'Only for e-invoice: create it on einvoice1.gst.gov.in > API Registration > Through GSP > "Chartered Information Systems Private Limited"'],
+            'einv_password' => ['E-invoice API password', true, 'The password you set there'],
         ];
     }
 
@@ -48,8 +50,21 @@ class GstinApiProvider implements EwayProvider
     }
 
     /** No login step at this GSP: check what we can without spending credits. */
-    public function authenticate(EwayAccount $account): void
+    public function authenticate(EwayAccount $account, bool $einv = false): void
     {
+        if ($einv) {
+            if (! self::key()) {
+                throw new EwayException('The e-invoice service is not switched on yet. Please contact ClearTally support.');
+            }
+            if (! $account->gstin) {
+                throw new EwayException('Add your GSTIN in Settings > Company first.');
+            }
+            if (! self::einvoiceReady($account)) {
+                throw new EwayException('Enter the e-invoice API username and password in Settings > E-way bill / e-invoice API.');
+            }
+
+            return;
+        }
         if (! self::key()) {
             throw new EwayException('The e-way bill service is not switched on yet. Please contact ClearTally support.');
         }
@@ -90,11 +105,59 @@ class GstinApiProvider implements EwayProvider
         return null;
     }
 
-    private function call(EwayAccount $account, string $action, string $path, array $body, ?string $ref): array
+    /** E-invoice (IRN). With EwbDtls in the payload the same call also makes the e-way bill (billed once). */
+    public function einvoice(EwayAccount $account, array $payload): array
     {
-        $this->authenticate($account);
+        $d = $this->call($account, 'einvoice', '/v1/einvoice', ['payload' => $payload], $payload['DocDtls']['No'] ?? null, true);
+        $x = isset($d['data']) && is_array($d['data']) ? [...$d, ...$d['data']] : $d;
+        $get = function (array $keys) use ($x) {
+            foreach ($keys as $k) {
+                if (isset($x[$k]) && $x[$k] !== '' && is_scalar($x[$k])) {
+                    return (string) $x[$k];
+                }
+            }
+
+            return null;
+        };
+
+        return [
+            'irn' => $get(['irn', 'Irn']), 'ack_no' => $get(['ack_no', 'AckNo', 'ackno']), 'ack_date' => $get(['ack_date', 'AckDt', 'ack_dt']),
+            'signed_qr' => $get(['signed_qr_code', 'SignedQRCode', 'signed_qr']),
+            'ewb_no' => $get(['ewaybill_no', 'EwbNo', 'ewb_no']), 'ewb_date' => $get(['ewaybill_date', 'EwbDt']), 'valid_upto' => $get(['ewaybill_valid_upto', 'valid_upto', 'EwbValidTill']),
+            'ewb_error' => $get(['ewaybill_error']), 'ewb_status' => $get(['ewaybill_status']), 'already' => (bool) ($x['already_existed'] ?? false),
+        ];
+    }
+
+    public function einvoiceCancel(EwayAccount $account, string $irn, int $reason, string $remark): void
+    {
+        $this->call($account, 'einvoice_cancel', '/v1/einvoice/cancel', ['irn' => $irn, 'cancel_reason_code' => (string) $reason, 'cancel_remark' => $remark,
+            'payload' => ['Irn' => $irn, 'CnlRsn' => (string) $reason, 'CnlRem' => $remark]], $irn, true);
+    }
+
+    /** E-way bill for a bill that already has an IRN: built from the registered e-invoice. */
+    public function ewbFromIrn(EwayAccount $account, string $irn, array $t): array
+    {
+        $d = $this->call($account, 'ewb_irn', '/v1/ewaybill/from-irn', array_filter([
+            'irn' => $irn, 'distance' => (int) ($t['distance_km'] ?? 0), 'trans_mode' => '1', 'vehicle_no' => $t['vehicle_no'] ?? null,
+            'vehicle_type' => ($t['vehicle_no'] ?? null) ? 'R' : null, 'trans_id' => $t['transporter_id'] ?? null, 'trans_name' => $t['transporter'] ?? null,
+            'trans_doc_no' => $t['lr_no'] ?? null,
+        ], fn ($v) => $v !== null && $v !== ''), $irn, true);
+
+        return ['ewb_no' => (string) ($d['ewaybill_no'] ?? $d['EwbNo'] ?? ''), 'ewb_date' => (string) ($d['ewaybill_date'] ?? $d['EwbDt'] ?? now()->format('d/m/Y')), 'valid_upto' => $d['valid_upto'] ?? $d['EwbValidTill'] ?? null];
+    }
+
+    public static function einvoiceReady(EwayAccount $account): bool
+    {
+        return ! empty($account->extra['einv_username']) && ! empty($account->extra['einv_password']);
+    }
+
+    private function call(EwayAccount $account, string $action, string $path, array $body, ?string $ref, bool $einv = false): array
+    {
+        $this->authenticate($account, $einv);
         $test = self::testMode();
-        $payload = ['gstin' => strtoupper($account->gstin), 'gstin_username' => $account->username, 'password' => $account->password, ...$body, ...($test ? ['test_mode' => true] : [])];
+        $login = $einv ? ['einv_username' => $account->extra['einv_username'], 'password' => $account->extra['einv_password']]
+            : ['gstin_username' => $account->username, 'password' => $account->password];
+        $payload = ['gstin' => strtoupper($account->gstin), ...$login, ...$body, ...($test ? ['test_mode' => true] : [])];
         $url = rtrim((string) config('services.gstinapi.url', 'https://gstinapi.in'), '/').$path;
         try {
             $res = Http::timeout(45)->acceptJson()->withHeaders(['x-api-key' => self::key()])->post($url, $payload);
@@ -111,9 +174,17 @@ class GstinApiProvider implements EwayProvider
             $this->log($account, $action, false, $test, $charged, $d['credits_remaining'] ?? null, $ref, $msg);
             throw new EwayException($msg, null, $res->serverError());
         }
-        $note = $action === 'generate' ? (($d['already_existed'] ?? false) ? 'Already made: '.$d['ewaybill_no'] : 'Made '.$d['ewaybill_no']) : ucfirst($action).' done';
-        $charged = $test || ($action === 'generate' && ($d['already_existed'] ?? false)) ? 0 : self::COST[$action];
-        $this->log($account, $action, true, $test, $charged, $d['credits_remaining'] ?? null, $d['ewaybill_no'] ?? $ref, $note);
+        $already = (bool) ($d['already_existed'] ?? $d['data']['already_existed'] ?? false);
+        $irn = $d['irn'] ?? $d['Irn'] ?? $d['data']['irn'] ?? $d['data']['Irn'] ?? null;
+        $ewb = $d['ewaybill_no'] ?? $d['data']['ewaybill_no'] ?? null;
+        $note = match ($action) {
+            'generate', 'ewb_irn' => ($already ? 'Already made: ' : 'Made ').$ewb,
+            'einvoice' => ($already ? 'IRN already made' : 'IRN made').($ewb ? ", e-way bill {$ewb}" : '').(($d['ewaybill_error'] ?? null) ? ', e-way bill refused: '.$d['ewaybill_error'] : ''),
+            'einvoice_cancel' => 'IRN cancelled',
+            default => ucfirst($action).' done',
+        };
+        $charged = $test || ($already && in_array($action, ['generate', 'einvoice', 'ewb_irn'], true)) ? 0 : self::COST[$action];
+        $this->log($account, $action, true, $test, $charged, $d['credits_remaining'] ?? null, $action === 'einvoice' ? ($irn ? substr((string) $irn, 0, 40) : $ref) : ($ewb ?? $ref), $note);
 
         return $d;
     }
@@ -139,6 +210,9 @@ class GstinApiProvider implements EwayProvider
         $text = trim((string) $raw);
         $known = [
             '108' => 'The e-way bill API username or password is wrong. It must be created for "Chartered Information Systems Private Limited" on the e-way bill portal.',
+            '2150' => 'An e-invoice (IRN) was already made for this bill number.', '2172' => 'Cancel of an IRN is allowed only within 24 hours.',
+            '2270' => 'This IRN is already cancelled.', '2283' => 'An IRN was already made for this bill number.',
+            '1005' => 'The e-invoice API username or password is wrong. It must be created for "Chartered Information Systems Private Limited" on the e-invoice portal.',
             '604' => 'An e-way bill was already made for this bill.', '728' => 'Cancel is allowed only within 24 hours.',
             '658' => 'Too many requests. Wait 15 minutes and try again.', '301' => 'Invalid e-way bill number.', '325' => 'No e-way bill found with this number.',
         ];

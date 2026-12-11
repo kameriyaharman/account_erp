@@ -61,6 +61,46 @@ class GstinApiEwayTest extends TestCase
         return $u->createToken('t')->plainTextToken;
     }
 
+    public function test_einvoice_with_eway_in_one_call_cancel_and_usage(): void
+    {
+        $admin = $this->admin();
+        $this->app['auth']->forgetGuards();
+        $this->withHeaders(['Authorization' => "Bearer {$admin}"])->putJson('/api/v1/admin/api-settings', ['key' => 'gak_test_123456', 'test_mode' => false])->assertOk();
+        $this->app['auth']->forgetGuards();
+
+        // only e-invoice switched on: the e-way login is not needed
+        $this->api('PUT', 'eway-settings', ['provider' => 'gstinapi', 'extra' => ['use_eway' => '0', 'use_einvoice' => '1']])->assertOk()->assertJsonPath('ok', false);
+        $this->api('PUT', 'eway-settings', ['provider' => 'gstinapi', 'extra' => ['einv_username' => 'ravi_einv', 'einv_password' => 'Pass9876']])
+            ->assertOk()->assertJsonPath('ok', true)->assertJsonPath('account.extra.einv_password', 'saved');
+        $this->assertSame(['eway' => false, 'einvoice' => true], $this->api('GET', 'eway-settings')->json('switches'));
+        $v = $this->bill();
+
+        Http::fake([
+            'gstinapi.in/v1/einvoice/cancel' => Http::response(['success' => true, 'credits_remaining' => 92]),
+            'gstinapi.in/v1/einvoice' => Http::response(['success' => true, 'irn' => str_repeat('ab', 32), 'ack_no' => '112610000012345', 'ack_date' => '2026-12-11 10:15:00',
+                'signed_qr_code' => 'x.y.z', 'ewaybill_no' => '351234567890', 'ewaybill_date' => '11/12/2026 10:16:00 AM', 'ewaybill_valid_upto' => '12/12/2026 11:59:00 PM', 'credits_remaining' => 94]),
+        ]);
+        $this->api('POST', "vouchers/{$v['id']}/einvoice/generate", ['with_eway' => true])->assertStatus(422)->assertJsonPath('message', 'For the e-way bill, enter the vehicle no. or the transporter ID.');
+        $meta = $this->api('POST', "vouchers/{$v['id']}/einvoice/generate", ['with_eway' => true, 'vehicle_no' => 'mh12 ab 1234'])->assertOk()->json('meta');
+        $this->assertSame(str_repeat('ab', 32), $meta['einvoice']['irn']);
+        $this->assertSame('2026-12-11', $meta['einvoice']['ack_date']);
+        $this->assertSame('351234567890', $meta['eway']['ewb_no']);
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/v1/einvoice') && $r['einv_username'] === 'ravi_einv' && $r['payload']['EwbDtls']['VehNo'] === 'MH12AB1234' && $r['payload']['DocDtls']['No'] === $v['number']);
+        // a second press never makes a second IRN
+        $this->api('POST', "vouchers/{$v['id']}/einvoice/generate", [])->assertStatus(422);
+
+        $meta = $this->api('POST', "vouchers/{$v['id']}/einvoice/cancel", ['reason' => 2, 'remark' => 'Order cancelled'])->assertOk()->json('meta');
+        $this->assertSame('CNL', $meta['einvoice']['status']);
+        $this->assertSame('CNL', $meta['eway']['status']);
+
+        $this->app['auth']->forgetGuards();
+        $u = $this->withHeaders(['Authorization' => "Bearer {$admin}"])->getJson('/api/v1/admin/api-usage')->assertOk()->json();
+        $this->assertSame(1, $u['totals']['einvoices']);
+        $this->assertSame(1, $u['totals']['cancelled']);
+        $this->assertSame(5, $u['totals']['credits']);
+        $this->assertSame(92, $u['credits_remaining']);
+    }
+
     public function test_master_admin_key_generate_cancel_and_usage(): void
     {
         $admin = $this->admin();

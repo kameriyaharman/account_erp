@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\EwayAccount;
 use App\Models\Voucher;
+use App\Services\Eway\EInvoiceService;
 use App\Services\Eway\EwayException;
 use App\Services\Eway\EwayService;
 use App\Support\CurrentCompany;
@@ -21,6 +22,7 @@ class EwayController extends Controller
 
         return [
             'account' => $this->service->account()?->masked(),
+            'switches' => EInvoiceService::switches($this->service->account()),
             'providers' => collect(EwayService::PROVIDERS)->map(fn ($c, $k) => ['key' => $k, 'label' => $c::label(), 'fields' => $c::fields()])->values(),
         ];
     }
@@ -49,10 +51,20 @@ class EwayController extends Controller
         $a->verified_at = null;
         $a->save();
         try {
-            $this->service->provider($a)->authenticate($a);
+            $sw = EInvoiceService::switches($a);
+            if ($a->provider === 'gstinapi') {
+                if ($sw['eway']) {
+                    $this->service->provider($a)->authenticate($a);
+                }
+                if ($sw['einvoice']) {
+                    $this->service->provider($a)->authenticate($a, true);
+                }
+            } else {
+                $this->service->provider($a)->authenticate($a);
+            }
             $a->forceFill(['verified_at' => now()])->save();
 
-            $msg = $a->provider === 'gstinapi' ? 'Saved. The portal checks this login when you make your first e-way bill.' : 'Connected. Login worked.';
+            $msg = $a->provider === 'gstinapi' ? 'Saved. The portal checks this login when you make your first '.($sw['einvoice'] ? 'e-invoice' : 'e-way bill').'.' : 'Connected. Login worked.';
 
             return ['account' => $a->masked(), 'ok' => true, 'message' => $msg];
         } catch (EwayException $e) {
@@ -94,6 +106,44 @@ class EwayController extends Controller
         $this->ensureCan($request, 'vouchers.view');
 
         return $this->wrap(fn () => $this->service->status($voucher));
+    }
+
+    /** E-invoice (IRN), with the e-way bill in the same call when with_eway is on. */
+    public function einvoiceGenerate(Request $request, Voucher $voucher, EInvoiceService $einv)
+    {
+        $this->ensureCan($request, 'vouchers.edit');
+        abort_unless(in_array($voucher->type, ['sales', 'credit_note', 'debit_note'], true) && $voucher->status !== 'cancelled', 422, 'E-invoice is only for live sales bills, credit notes and debit notes.');
+        $t = $this->transport($request);
+        $with = $request->boolean('with_eway');
+
+        return $this->wrap(fn () => $einv->generate(app(CurrentCompany::class)->require(), $voucher, $t, $with));
+    }
+
+    public function einvoiceCancel(Request $request, Voucher $voucher, EInvoiceService $einv)
+    {
+        $this->ensureCan($request, 'vouchers.edit');
+        $d = $request->validate(['reason' => 'required|integer|in:1,2,3,4', 'remark' => 'required|string|max:100']);
+
+        return $this->wrap(fn () => $einv->cancel($voucher, (int) $d['reason'], $d['remark']));
+    }
+
+    public function ewayFromIrn(Request $request, Voucher $voucher, EInvoiceService $einv)
+    {
+        $this->ensureCan($request, 'vouchers.edit');
+        $t = $this->transport($request);
+
+        return $this->wrap(fn () => $einv->ewayFromIrn($voucher, $t));
+    }
+
+    private function transport(Request $request): array
+    {
+        $t = $request->validate([
+            'vehicle_no' => 'nullable|string|max:15', 'transporter' => 'nullable|string|max:100', 'transporter_id' => 'nullable|string|max:15',
+            'distance_km' => 'nullable|integer|min:0|max:4000', 'lr_no' => 'nullable|string|max:15',
+        ]);
+        $t['vehicle_no'] = isset($t['vehicle_no']) ? strtoupper(preg_replace('/\s+/', '', $t['vehicle_no'])) : null;
+
+        return $t;
     }
 
     private function wrap(callable $fn)

@@ -144,6 +144,9 @@ Route::prefix('v1')->group(function () {
             Route::post('vouchers/{voucher}/eway/generate', [EwayController::class, 'generate']);
             Route::post('vouchers/{voucher}/eway/cancel', [EwayController::class, 'cancel']);
             Route::get('vouchers/{voucher}/eway/status', [EwayController::class, 'status']);
+            Route::post('vouchers/{voucher}/einvoice/generate', [EwayController::class, 'einvoiceGenerate']);
+            Route::post('vouchers/{voucher}/einvoice/cancel', [EwayController::class, 'einvoiceCancel']);
+            Route::post('vouchers/{voucher}/eway/from-irn', [EwayController::class, 'ewayFromIrn']);
             Route::get('eway-settings', [EwayController::class, 'settings']);
             Route::put('eway-settings', [EwayController::class, 'save']);
             Route::delete('eway-settings', [EwayController::class, 'remove']);

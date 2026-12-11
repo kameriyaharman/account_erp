@@ -32,7 +32,11 @@ class EwayAccount extends Model
             'provider' => $this->provider, 'gstin' => $this->gstin,
             'username' => $this->username ? mb_substr($this->username, 0, 2).str_repeat('•', max(0, mb_strlen($this->username) - 2)) : null,
             'password_set' => (bool) $this->password, 'client_id' => $mask($this->client_id), 'client_secret_set' => (bool) $this->client_secret,
-            'extra' => collect($this->extra ?? [])->map(fn ($v, $k) => str_contains($k, 'key') || str_contains($k, 'secret') ? ($v ? 'saved' : null) : $v)->all(),
+            'extra' => collect($this->extra ?? [])->map(fn ($v, $k) => match (true) {
+                str_contains($k, 'key') || str_contains($k, 'secret') || str_contains($k, 'password') => $v ? 'saved' : null,
+                str_contains($k, 'username') => $v ? mb_substr($v, 0, 2).str_repeat('•', max(0, mb_strlen($v) - 2)) : null,
+                default => $v,
+            })->all(),
             'verified_at' => $this->verified_at?->toIso8601String(),
         ];
     }

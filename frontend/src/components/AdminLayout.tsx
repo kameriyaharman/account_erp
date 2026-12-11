@@ -16,7 +16,7 @@ const NAV = [
   { to: '/admin/legal', label: 'Partner agreements', icon: FileText, end: true },
   { to: '/admin/tickets', label: 'Partner support', icon: Ticket, end: true },
   { to: '/admin/partner-reports', label: 'Partner reports', icon: FileBarChart, end: true },
-  { to: '/admin/api', label: 'E-way bill API', icon: Truck, end: true },
+  { to: '/admin/api', label: 'E-way & e-invoice API', icon: Truck, end: true },
   { to: '/admin/password', label: 'Login and password', icon: KeyRound, end: true },
 ]
 
