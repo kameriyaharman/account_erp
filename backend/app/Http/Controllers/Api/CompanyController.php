@@ -50,6 +50,7 @@ class CompanyController extends Controller
 
     public function store(Request $request, CompanySetupService $setup)
     {
+        abort_if($request->user()->partner()->exists(), 403, 'A partner login cannot keep books. Add the client from the partner portal.');
         $data = $request->validate($this->rules());
 
         return response()->json($setup->create($request->user(), $data), 201);
