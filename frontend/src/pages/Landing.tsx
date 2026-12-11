@@ -67,7 +67,7 @@ export function Landing() {
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-5 md:px-8">
           <Link to="/" className="flex items-center gap-2"><img src="/icon.svg" className="size-9" alt="" /><Wordmark className="text-xl" /></Link>
           <nav className="hidden items-center gap-6 text-sm font-medium text-slate-600 md:flex">
-            <a href="#features" className="hover:text-brand-800">Features</a><a href="#tally" className="hover:text-brand-800">For Tally users</a><a href="#how" className="hover:text-brand-800">How it works</a><a href="#faq" className="hover:text-brand-800">FAQ</a>
+            <a href="#features" className="hover:text-brand-800">Features</a><a href="#tally" className="hover:text-brand-800">For Tally users</a><a href="#how" className="hover:text-brand-800">How it works</a><a href="#faq" className="hover:text-brand-800">FAQ</a><Link to="/partner/signup" className="hover:text-brand-800">Partners</Link>
           </nav>
           <div className="ml-auto flex items-center gap-2">
             <Link to="/login" className="hidden h-10 items-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100 sm:flex"><LogIn className="size-4" /> Log in</Link>
@@ -174,7 +174,7 @@ export function Landing() {
       <footer className="border-t border-slate-200">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 md:px-8 py-6 text-sm text-slate-500">
           <span className="flex items-center gap-2"><img src="/icon.svg" className="size-6" alt="" /> © {new Date().getFullYear()} ClearTally · Powered by H.P. Associates</span>
-          <span className="flex gap-4"><Link to="/login" className="hover:text-brand-800">Log in</Link><Link to="/signup" className="hover:text-brand-800">Sign up</Link></span>
+          <span className="flex gap-4"><Link to="/login" className="hover:text-brand-800">Log in</Link><Link to="/signup" className="hover:text-brand-800">Sign up</Link><Link to="/partner/signup" className="hover:text-brand-800">Become a partner</Link></span>
         </div>
       </footer>
     </div>
