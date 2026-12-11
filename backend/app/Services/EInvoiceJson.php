@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Company;
 use App\Models\Voucher;
+use App\Support\IndianStates;
 use App\Support\Uqc;
 
 /**
@@ -104,12 +105,12 @@ class EInvoiceJson
             'DocDtls' => ['Typ' => self::DOC[$v->type] ?? 'INV', 'No' => mb_substr($v->number, 0, 16), 'Dt' => $v->date->format('d/m/Y')],
             'SellerDtls' => array_filter([
                 'Gstin' => $company->gstin, 'LglNm' => $company->legal_name ?: $company->name, 'TrdNm' => $company->name,
-                'Addr1' => $this->addr($company->address), 'Addr2' => $this->addr2($company->address), 'Loc' => $company->city ?: 'NA',
+                'Addr1' => $this->addr($company->address), 'Addr2' => $this->addr2($company->address), 'Loc' => $this->loc($company->city, $company->address, $company->state_code),
                 'Pin' => $sellerPin, 'Stcd' => $company->state_code, 'Ph' => $this->phone($company->phone), 'Em' => $company->email,
             ], fn ($x) => $x !== null && $x !== ''),
             'BuyerDtls' => array_filter([
                 'Gstin' => $buyerGstin, 'LglNm' => $v->party_name ?: $v->party?->name, 'TrdNm' => $v->party?->name, 'Pos' => $pos,
-                'Addr1' => $this->addr($v->party?->address), 'Addr2' => $this->addr2($v->party?->address), 'Loc' => $v->party?->city ?: 'NA',
+                'Addr1' => $this->addr($v->party?->address), 'Addr2' => $this->addr2($v->party?->address), 'Loc' => $this->loc($v->party?->city, $v->party?->address, $v->party?->state_code ?: ($buyerGstin ? substr($buyerGstin, 0, 2) : $pos)),
                 'Pin' => $buyerPin, 'Stcd' => $v->party?->state_code ?: ($buyerGstin ? substr($buyerGstin, 0, 2) : $pos),
                 'Ph' => $this->phone($v->party?->phone), 'Em' => $v->party?->email,
             ], fn ($x) => $x !== null && $x !== ''),
@@ -130,7 +131,7 @@ class EInvoiceJson
         if ($ship && ($ship['address'] ?? '')) {
             $json['ShipDtls'] = array_filter([
                 'Gstin' => $ship['gstin'] ?: null, 'LglNm' => $ship['name'] ?: ($v->party?->name), 'Addr1' => $this->addr($ship['address']),
-                'Loc' => $ship['city'] ?: 'NA', 'Pin' => $this->pin($ship['pincode'] ?? null), 'Stcd' => $ship['state_code'] ?: $pos,
+                'Loc' => $this->loc($ship['city'] ?? null, $ship['address'] ?? null, $ship['state_code'] ?: $pos), 'Pin' => $this->pin($ship['pincode'] ?? null), 'Stcd' => $ship['state_code'] ?: $pos,
             ], fn ($x) => $x !== null && $x !== '');
         }
         $eway = $v->meta['eway'] ?? null;
@@ -293,6 +294,27 @@ class EInvoiceJson
         $a = trim(preg_replace('/\s+/', ' ', (string) $a));
 
         return mb_substr($a, 0, 100) ?: 'NA';
+    }
+
+    /**
+     * Location (city): the portal wants 3 to 100 letters. Use the city; if it is empty or too short,
+     * the last part of the address that is a place name; else the state name.
+     */
+    private function loc(?string $city, ?string $address, ?string $stateCode): string
+    {
+        $city = trim(preg_replace('/\s+/', ' ', (string) $city));
+        if (mb_strlen($city) >= 3) {
+            return mb_substr($city, 0, 100);
+        }
+        $parts = array_reverse(array_map('trim', preg_split('/[,\n\r]+/', (string) $address) ?: []));
+        foreach ($parts as $part) {
+            $part = trim(preg_replace('/\b\d{6}\b|\s+/', ' ', $part));
+            if (mb_strlen($part) >= 3 && preg_match('/\p{L}{3}/u', $part) && mb_strlen($part) <= 50) {
+                return mb_substr($part, 0, 100);
+            }
+        }
+
+        return IndianStates::STATES[$stateCode] ?? 'India';
     }
 
     private function addr2(?string $a): ?string
