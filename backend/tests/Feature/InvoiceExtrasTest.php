@@ -73,6 +73,17 @@ class InvoiceExtrasTest extends TestCase
         $this->assertEquals($dr, $cr);
     }
 
+    public function test_bill_can_have_own_terms_or_none(): void
+    {
+        $p = $this->party();
+        $def = $this->sale($p)->json('id');
+        $this->assertStringContainsString('Goods once sold', $this->api('GET', "vouchers/{$def}")->json('print.terms'));
+        $own = $this->sale($p, ['meta' => ['terms' => "50% advance.\nDelivery in 7 days."]])->json('id');
+        $this->api('GET', "vouchers/{$own}")->assertJsonPath('print.terms', "50% advance.\nDelivery in 7 days.");
+        $none = $this->sale($p, ['meta' => ['terms_hide' => true]])->json('id');
+        $this->api('GET', "vouchers/{$none}")->assertJsonPath('print.terms', null);
+    }
+
     public function test_composition_business_makes_bill_of_supply_without_gst(): void
     {
         $this->api('PUT', 'company', ['name' => 'Ravi Traders', 'state_code' => '27', 'gstin' => $this->gstin('27'), 'gst_type' => 'composition'])->assertOk();

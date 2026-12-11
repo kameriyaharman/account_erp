@@ -99,7 +99,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       setVDate(v.date); setRefNo(v.reference_no ?? ''); setRefDate(v.reference_date ?? ''); setNumber(v.number ?? '')
     }
     const { converted_to: _c, source: _s, einvoice: _e, ...m } = v.meta ?? {}
-    setMeta(copy ? { ship_to: m.ship_to, bank_ledger_id: m.bank_ledger_id } : (v.meta ?? {}))
+    setMeta(copy ? { ship_to: m.ship_to, bank_ledger_id: m.bank_ledger_id, ...(m.terms !== undefined ? { terms: m.terms } : {}), ...(m.terms_hide ? { terms_hide: true } : {}) } : (v.meta ?? {}))
     setShowBal(!!m.show_balance)
     if (m.tds) { setTdsOn(true); setTdsAmt(String(m.tds.amount)); if (m.tds.section) setTdsSection(m.tds.section) }
     if (m.ship_to) { setShipOn(true); setShip({ ...noShip, ...noNulls(m.ship_to) }) }
@@ -465,6 +465,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
               </Select>
             </Field>
           )}
+          {!['purchase', 'debit_note', 'purchase_order'].includes(type) && <TermsBox meta={meta} setMeta={setMeta} fallback={company?.settings?.invoice_terms ?? DEFAULT_TERMS} />}
           {type === 'sales' && <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={showBal} onChange={(e) => setShowBal(e.target.checked)} className="size-4 accent-brand-700" /> Show customer's total outstanding on this bill</label>}
           {(type === 'sales' || type === 'purchase') && (
             <div className="rounded-xl border border-slate-200 bg-white p-3">
@@ -524,6 +525,33 @@ function Row({ label, value }: { label: string; value: number }) {
 }
 
 /** Under an item line: second unit, GST-inside, description, RCM / account (purchase) and batch / expiry fields. */
+const DEFAULT_TERMS = 'Goods once sold will not be taken back.\nInterest @18% p.a. will be charged if payment is delayed beyond the due date.\nSubject to local jurisdiction.'
+
+/** Terms & conditions for this bill: the default from Settings, own text, or none. Kept in meta.terms / meta.terms_hide. */
+function TermsBox({ meta, setMeta, fallback }: { meta: Record<string, any>; setMeta: (m: Record<string, any>) => void; fallback: string }) {
+  const mode = meta.terms_hide ? 'none' : typeof meta.terms === 'string' ? 'custom' : 'default'
+  const set = (m: string) => {
+    const { terms: _t, terms_hide: _h, ...rest } = meta
+    setMeta(m === 'default' ? rest : m === 'none' ? { ...rest, terms_hide: true } : { ...rest, terms: meta.terms ?? fallback })
+  }
+  const opt = (k: string, label: string) => (
+    <button type="button" onClick={() => set(k)} className={`rounded-lg px-2.5 py-1 text-[12.5px] font-medium ring-1 ${mode === k ? 'bg-brand-800 text-white ring-brand-800' : 'bg-white text-slate-700 ring-slate-200 hover:bg-slate-50'}`}>{label}</button>
+  )
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-3">
+      <p className="mb-2 text-sm font-medium text-slate-800">Terms & conditions on this bill</p>
+      <div className="flex flex-wrap gap-1.5">{opt('default', 'Default')}{opt('custom', 'Change for this bill')}{opt('none', "Don't print")}</div>
+      {mode === 'custom' && (
+        <textarea rows={4} value={meta.terms} onChange={(e) => setMeta({ ...meta, terms: e.target.value })} placeholder="One term per line" maxLength={3000}
+          className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-[13px] outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-100" />
+      )}
+      {mode === 'default' && <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-[12px] text-slate-500">{fallback.split('\n').filter(Boolean).map((t, i) => <li key={i}>{t}</li>)}</ol>}
+      {mode === 'none' && <p className="mt-2 text-[12px] text-slate-500">No terms will be printed on this bill.</p>}
+      {mode === 'default' && <p className="mt-1 text-[11px] text-slate-400">Change the default for all bills in Settings &gt; Invoice.</p>}
+    </div>
+  )
+}
+
 function LineExtras({ l, item, priceField, noGst, onChange, purchaseSide, salesSide, bookUnder }: { l: Line; item?: Item; priceField: 'sale_price' | 'purchase_price'; noGst: boolean; onChange: (p: Partial<Line>) => void; purchaseSide: boolean; salesSide: boolean; bookUnder: Ledger[] }) {
   if (!l.item_id && !l.description) return null
   const base = item?.unit?.name ?? ''

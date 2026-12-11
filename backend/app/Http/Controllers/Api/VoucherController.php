@@ -73,7 +73,9 @@ class VoucherController extends Controller
             'amount_in_words_inr' => $fx ? AmountInWords::rupees((float) $voucher->total) : null,
             'place_of_supply' => $voucher->place_of_supply ? $voucher->place_of_supply.'-'.IndianStates::name($voucher->place_of_supply) : null,
             'bank' => $bank ? ['name' => $bank->bank_name ?: $bank->name, 'branch' => $bank->bank_branch, 'account_no' => $bank->bank_account_no, 'ifsc' => $bank->bank_ifsc] : null,
-            'terms' => $settings['invoice_terms'] ?? "Goods once sold will not be taken back.\nInterest @18% p.a. will be charged if payment is delayed beyond the due date.\nSubject to local jurisdiction.",
+            // a bill can carry its own terms (meta.terms) or print none (meta.terms_hide)
+            'terms' => ! empty($voucher->meta['terms_hide']) ? null : (trim((string) ($voucher->meta['terms'] ?? '')) !== '' ? (string) $voucher->meta['terms']
+                : ($settings['invoice_terms'] ?? "Goods once sold will not be taken back.\nInterest @18% p.a. will be charged if payment is delayed beyond the due date.\nSubject to local jurisdiction.")),
             'note' => $settings['invoice_note'] ?? 'Thank you for your business!',
             'upi' => $settings['upi_id'] ?? null,
             'hsn_summary' => $hsn,
