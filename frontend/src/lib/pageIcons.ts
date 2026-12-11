@@ -17,7 +17,7 @@ const MAP: [string, LucideIcon][] = [
   ['/partner/profile', UserRound], ['/partner/terms', ScrollText], ['/partner/support', LifeBuoy], ['/partner/notifications', Bell], ['/partner', Handshake],
   ['/admin/partners', Handshake], ['/admin/customers', Building2], ['/admin/commission', BadgeIndianRupee], ['/admin/withdrawals', HandCoins], ['/admin/incentives', Plane],
   ['/admin/legal', ScrollText], ['/admin/tickets', Ticket], ['/admin/partner-reports', FileBarChart], ['/admin/password', KeyRound],
-  ['/admin', ShieldCheck], ['/settings/new-company', Building2], ['/settings', Settings], ['/', Home],
+  ['/admin/api', Truck], ['/admin', ShieldCheck], ['/settings/new-company', Building2], ['/settings', Settings], ['/', Home],
 ]
 
 export function pageIcon(path: string): LucideIcon {
