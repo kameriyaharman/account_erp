@@ -34,8 +34,10 @@ class TallyTest extends TestCase
 
         $this->assertSame([], $res['errors']);
         $this->assertSame(4, $res['vouchers']);
-        $this->assertSame(1, $res['skipped']); // the cancelled payment
+        $this->assertSame(1, $res['cancelled']); // the cancelled payment comes in as a cancelled record
+        $this->assertSame(0, $res['skipped']);
         $this->assertSame(1, $res['items']);
+        $this->assertSame(1, $res['by_type']['Payment']['cancelled']);
 
         $tb = $this->withHeaders($h)->getJson('/api/v1/reports/trial-balance?to=2027-03-31')->json();
         $this->assertEquals(0, $tb['difference']);
@@ -64,7 +66,7 @@ class TallyTest extends TestCase
                 'file' => UploadedFile::fake()->createWithContent('part', $part)], ['Accept' => 'application/json'])->assertOk();
         }
         $plan = $this->withHeaders($h)->postJson('/api/v1/tally/prepare', ['upload_id' => 'abcdefgh12', 'gzip' => true])->assertOk()->json();
-        $sum = ['vouchers' => 0, 'skipped' => 0, 'items' => 0];
+        $sum = ['vouchers' => 0, 'cancelled' => 0, 'items' => 0];
         for ($n = 0; $n < $plan['steps']; $n++) {
             $r = $this->withHeaders($h)->postJson('/api/v1/tally/step', ['upload_id' => 'abcdefgh12', 'step' => $n])->assertOk()->json();
             $this->assertSame([], $r['errors']);
@@ -72,7 +74,7 @@ class TallyTest extends TestCase
                 $sum[$k] += $r[$k];
             }
         }
-        $this->assertSame(['vouchers' => 4, 'skipped' => 1, 'items' => 1], $sum);
+        $this->assertSame(['vouchers' => 4, 'cancelled' => 1, 'items' => 1], $sum);
         $this->assertEquals(0, $this->withHeaders($h)->getJson('/api/v1/reports/trial-balance?to=2027-03-31')->json('difference'));
         $stock = collect($this->withHeaders($h)->getJson('/api/v1/reports/stock?to=2027-03-31')->json())->firstWhere('name', 'Steel Bottle');
         $this->assertEquals(58, $stock['closing_qty']);
@@ -96,15 +98,34 @@ class TallyTest extends TestCase
         $res = $this->upload($h, $xml)->assertOk()->json();
         $this->assertSame([], $res['errors']);
         $this->assertSame(1, $res['vouchers']);
-        $this->assertSame(2, $res['skipped']);
-        $this->assertStringContainsString('cancelled in Tally', implode(' ', $res['notes']));
+        $this->assertSame(1, $res['cancelled']);
+        $this->assertSame(1, $res['skipped']);
+        $this->assertSame(['imported' => 0, 'cancelled' => 1, 'skipped' => 0, 'failed' => 0], $res['by_type']['Sales']);
         $this->assertStringContainsString('Optional', implode(' ', $res['notes']));
+        // the cancelled sale is listed (as cancelled) but has no amount
+        $sale = collect($this->withHeaders($h)->getJson('/api/v1/vouchers?type=sales')->json('data'))->firstWhere('number', '53');
+        $this->assertSame('cancelled', $sale['status']);
+        $this->assertEquals(0, $sale['total']);
 
         $stock = collect($this->withHeaders($h)->getJson('/api/v1/reports/stock?to=2027-03-31')->json());
         $this->assertEquals(40, $stock->firstWhere('name', 'Silver Bar')['closing_qty']);
         $this->assertEquals(5, $stock->firstWhere('name', 'Silver Ring')['closing_qty']);
         $this->assertEquals(200, $stock->firstWhere('name', 'Silver Ring')['rate']);
-        $this->assertSame(0, $this->upload($h, $xml)->json('vouchers')); // no duplicates
+        $again = $this->upload($h, $xml)->json();
+        $this->assertSame([0, 0], [$again['vouchers'], $again['cancelled']]); // no duplicates
+    }
+
+    public function test_item_missing_from_masters_is_created_and_batch_kept(): void
+    {
+        $h = $this->company('autoitem@example.com');
+        $xml = '<ENVELOPE><BODY><DATA><TALLYMESSAGE><VOUCHER VCHTYPE="Stock Journal"><GUID>sj-9</GUID><DATE>20260410</DATE><VOUCHERTYPENAME>Stock Journal</VOUCHERTYPENAME><VOUCHERNUMBER>9</VOUCHERNUMBER>'
+            .'<INVENTORYENTRIESIN.LIST><STOCKITEMNAME>Gold Coin</STOCKITEMNAME><AMOUNT>-5000.00</AMOUNT><ACTUALQTY> 5 Nos</ACTUALQTY><BATCHALLOCATIONS.LIST><BATCHNAME>B-77</BATCHNAME></BATCHALLOCATIONS.LIST></INVENTORYENTRIESIN.LIST>'
+            .'</VOUCHER></TALLYMESSAGE></DATA></BODY></ENVELOPE>';
+        $res = $this->upload($h, $xml)->assertOk()->json();
+        $this->assertSame([], $res['errors']);
+        $this->assertSame(1, $res['vouchers']);
+        $this->assertContains('Gold Coin', $res['auto_items']);
+        $this->assertDatabaseHas('stock_movements', ['batch_no' => 'B-77']);
     }
 
     public function test_day_book_without_masters_creates_ledgers_and_keeps_same_numbers(): void

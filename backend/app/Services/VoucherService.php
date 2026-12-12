@@ -159,6 +159,20 @@ class VoucherService
         });
     }
 
+    /**
+     * Keeps a voucher that is cancelled at its source (e.g. Tally) as a cancelled record: number, date and party only,
+     * no ledger or stock postings, so registers and GSTR-1 document counts match the source.
+     */
+    public function createCancelledRecord(array $header): Voucher
+    {
+        return DB::transaction(function () use ($header) {
+            $voucher = Voucher::create([...$header, 'status' => 'cancelled', 'taxable_amount' => 0, 'subtotal' => 0, 'total' => 0, 'created_by' => auth()->id()]);
+            AuditLog::record('created', $voucher, null, $this->snapshot($voucher));
+
+            return $voucher;
+        });
+    }
+
     /** Builds the ledger lines without saving, so the UI can preview totals and postings. */
     public function preview(array $data): array
     {

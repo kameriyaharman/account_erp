@@ -65,7 +65,7 @@ export default function DataTools() {
       // 3. read it on the server, then import in small steps
       setProgress({ text: 'Reading the file…', pct: 42 })
       const plan = await post<{ steps: number; counts: Record<string, number>; labels: [string, number][] }>('/tally/prepare', { upload_id: id, gzip: canPack && !zipped })
-      const total: any = { groups: 0, ledgers: 0, units: 0, items: 0, vouchers: 0, skipped: 0, errors: [], auto_ledgers: [], notes: [] }
+      const total: any = { groups: 0, ledgers: 0, units: 0, items: 0, vouchers: 0, cancelled: 0, skipped: 0, failed: 0, errors: [], problems: [], by_type: {}, auto_ledgers: [], auto_items: [], notes: [] }
       const entries = plan.counts.VOUCHER ?? 0
       let doneEntries = 0
       for (let n = 0; n < plan.steps; n++) {
@@ -73,10 +73,16 @@ export default function DataTools() {
         setProgress({ text: kind === 'VOUCHER' ? `Importing entries: ${(doneEntries).toLocaleString('en-IN')} of ${entries.toLocaleString('en-IN')}` : `Importing ${KIND[kind] ?? 'masters'}…`, pct: 45 + Math.round((n / plan.steps) * 54) })
         const r = await retry(() => post<any>('/tally/step', { upload_id: id, step: n }))
         if (kind === 'VOUCHER') doneEntries += count
-        for (const k of ['groups', 'ledgers', 'units', 'items', 'vouchers', 'skipped']) total[k] += r[k] ?? 0
+        for (const k of ['groups', 'ledgers', 'units', 'items', 'vouchers', 'cancelled', 'skipped', 'failed']) total[k] += r[k] ?? 0
         total.errors = [...total.errors, ...(r.errors ?? [])].slice(0, 50)
+        total.problems = [...total.problems, ...(r.problems ?? [])].slice(0, 2000)
         total.notes = [...total.notes, ...(r.notes ?? [])].slice(0, 50)
         total.auto_ledgers = [...total.auto_ledgers, ...(r.auto_ledgers ?? [])].slice(0, 200)
+        total.auto_items = [...total.auto_items, ...(r.auto_items ?? [])].slice(0, 200)
+        for (const [t, c] of Object.entries<any>(r.by_type ?? {})) {
+          const row = (total.by_type[t] ??= { imported: 0, cancelled: 0, skipped: 0, failed: 0 })
+          for (const k of ['imported', 'cancelled', 'skipped', 'failed']) row[k] += c[k] ?? 0
+        }
       }
       setResult(total)
       qc.invalidateQueries()
@@ -109,19 +115,7 @@ export default function DataTools() {
           </div>
         )}
         {error && <div className="mt-4"><ErrorBox error={error} /></div>}
-        {result && (
-          <div className="mt-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-            Imported {result.ledgers} accounts, {result.groups} groups, {result.items} items, {result.units} units and {result.vouchers} entries{result.skipped ? ` (${result.skipped} skipped: cancelled, stock-only or already imported)` : ''}.
-            {result.notes?.length > 0 && <ul className="mt-2 list-disc pl-5 text-slate-600">{result.notes.map((n: string, i: number) => <li key={i}>{n}</li>)}</ul>}
-            {result.auto_ledgers?.length > 0 && (
-              <details className="mt-2 text-slate-700"><summary className="cursor-pointer font-medium">{result.auto_ledgers.length} accounts were created from the entries. Check their group in Accounts.</summary>
-                <ul className="mt-1 columns-1 list-disc pl-5 md:columns-2">{result.auto_ledgers.map((n: string, i: number) => <li key={i}>{n}</li>)}</ul></details>
-            )}
-            {result.errors.length > 0 && (
-              <div className="mt-2 text-amber-800"><p className="font-medium">{result.errors.length} could not be imported:</p><ul className="list-disc pl-5">{result.errors.map((e: string, i: number) => <li key={i}>{e}</li>)}</ul></div>
-            )}
-          </div>
-        )}
+        {result && <ImportResult result={result} />}
       </Card>
 
       <Card className="p-5">
@@ -137,6 +131,81 @@ export default function DataTools() {
           <Button variant="secondary" onClick={() => download('/tally/export', { from, to, masters: '0' }, 'cleartally-entries.xml').catch((e) => setError(e))}>Entries only</Button>
         </div>
       </Card>
+    </div>
+  )
+}
+
+/** What the Tally import did: totals, a count per voucher type (to match with Tally), and a report of what failed. */
+function ImportResult({ result }: { result: any }) {
+  const types = Object.entries<any>(result.by_type ?? {}).sort((a, b) => a[0].localeCompare(b[0]))
+  const problems: any[] = result.problems ?? []
+  const failed = result.failed ?? problems.length
+  const csv = () => {
+    const q = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
+    const rows = [['Voucher', 'Date', 'Problem', 'How to fix'], ...problems.map((p) => [p.voucher, p.date ? p.date.split('-').reverse().join('-') : '', p.problem, p.fix])]
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([rows.map((r) => r.map(q).join(',')).join('\n')], { type: 'text/csv' }))
+    a.download = 'tally-import-errors.csv'
+    a.click()
+    URL.revokeObjectURL(a.href)
+  }
+  const stat = (label: string, value: number, cls: string) => (
+    <div className={`rounded-lg border bg-white px-3 py-2 ${cls}`}><p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">{label}</p><p className="num text-lg font-semibold">{(value ?? 0).toLocaleString('en-IN')}</p></div>
+  )
+  return (
+    <div className="mt-4 space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-3 text-sm text-slate-800">
+      <p className="font-medium text-emerald-800">Import finished. {result.ledgers} accounts, {result.groups} groups, {result.items} items and {result.units} units are in.</p>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {stat('Entries imported', result.vouchers, 'border-emerald-200 text-emerald-800')}
+        {stat('Cancelled (kept as cancelled)', result.cancelled, 'border-slate-200 text-slate-700')}
+        {stat('Skipped', result.skipped, 'border-slate-200 text-slate-700')}
+        {stat('Failed', failed, failed ? 'border-amber-300 text-amber-800' : 'border-slate-200 text-slate-700')}
+      </div>
+      {types.length > 0 && (
+        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-3 py-2">Voucher type (as in Tally)</th><th className="px-3 py-2 text-right">Imported</th><th className="px-3 py-2 text-right">Cancelled</th><th className="px-3 py-2 text-right">Skipped</th><th className="px-3 py-2 text-right">Failed</th></tr></thead>
+            <tbody>
+              {types.map(([t, c]) => (
+                <tr key={t} className="border-t border-slate-100"><td className="px-3 py-1.5">{t}</td><td className="num px-3 py-1.5 text-right">{c.imported}</td><td className="num px-3 py-1.5 text-right">{c.cancelled}</td><td className="num px-3 py-1.5 text-right">{c.skipped}</td><td className={`num px-3 py-1.5 text-right ${c.failed ? 'font-semibold text-amber-700' : ''}`}>{c.failed}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="border-t border-slate-100 px-3 py-1.5 text-[11px] text-slate-500">Match these with Tally: Display More Reports → Statistics. Cancelled entries show in registers with a line through them and do not count in any total, GST or stock.</p>
+        </div>
+      )}
+      {result.notes?.length > 0 && (
+        <details className="text-slate-700"><summary className="cursor-pointer font-medium">Why some entries were skipped ({result.notes.length})</summary>
+          <ul className="mt-1 list-disc pl-5 text-slate-600">{result.notes.map((n: string, i: number) => <li key={i}>{n}</li>)}</ul></details>
+      )}
+      {result.auto_ledgers?.length > 0 && (
+        <details className="text-slate-700"><summary className="cursor-pointer font-medium">{result.auto_ledgers.length} accounts were created from the entries. Check their group in Accounts.</summary>
+          <ul className="mt-1 columns-1 list-disc pl-5 md:columns-2">{result.auto_ledgers.map((n: string, i: number) => <li key={i}>{n}</li>)}</ul></details>
+      )}
+      {result.auto_items?.length > 0 && (
+        <details className="text-slate-700"><summary className="cursor-pointer font-medium">{result.auto_items.length} stock items were not in the file, so they were created. Check their unit, HSN and GST rate in Items.</summary>
+          <ul className="mt-1 columns-1 list-disc pl-5 md:columns-2">{result.auto_items.map((n: string, i: number) => <li key={i}>{n}</li>)}</ul></details>
+      )}
+      {failed > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-medium">{failed} {failed === 1 ? 'entry' : 'entries'} could not be imported</p>
+            {problems.length > 0 && <Button variant="secondary" onClick={csv}><Download className="size-4" /> Error report (CSV)</Button>}
+          </div>
+          {problems.length > 0 ? (
+            <div className="mt-2 max-h-72 overflow-auto rounded border border-amber-200 bg-white text-slate-800">
+              <table className="w-full text-xs">
+                <thead className="sticky top-0 bg-amber-50 text-left text-amber-900"><tr><th className="px-2 py-1.5">Voucher</th><th className="px-2 py-1.5">Problem</th><th className="px-2 py-1.5">How to fix</th></tr></thead>
+                <tbody>{problems.slice(0, 200).map((p, i) => <tr key={i} className="border-t border-amber-100 align-top"><td className="whitespace-nowrap px-2 py-1.5 font-medium">{p.voucher}</td><td className="px-2 py-1.5">{p.problem}</td><td className="px-2 py-1.5 text-slate-600">{p.fix}</td></tr>)}</tbody>
+              </table>
+            </div>
+          ) : <ul className="mt-1 list-disc pl-5">{result.errors.map((e: string, i: number) => <li key={i}>{e}</li>)}</ul>}
+          <p className="mt-2 text-[11px]">After fixing, upload the same file again. What is already in is not duplicated.</p>
+        </div>
+      )}
+      {result.errors?.length > 0 && failed === 0 && (
+        <ul className="list-disc pl-5 text-amber-800">{result.errors.map((e: string, i: number) => <li key={i}>{e}</li>)}</ul>
+      )}
     </div>
   )
 }

@@ -46,6 +46,12 @@ class TallyService
 
     private array $skipNotes = [];
 
+    /** Stock items created on the fly because a voucher names an item the file has no master for. */
+    private array $autoItems = [];
+
+    /** Masters made while importing the current voucher; forgotten again if that voucher rolls back. */
+    private array $madeNow = [];
+
     /** Voucher being imported: our type and the lower-case party name, used to place auto-created ledgers. */
     private array $ctx = [];
 
@@ -80,8 +86,10 @@ class TallyService
             $byKind[$node->getName()][] = $node;
         }
 
-        $summary = ['groups' => 0, 'ledgers' => 0, 'units' => 0, 'items' => 0, 'vouchers' => 0, 'skipped' => 0, 'errors' => [], 'auto_ledgers' => [], 'notes' => []];
+        $summary = ['groups' => 0, 'ledgers' => 0, 'units' => 0, 'items' => 0, 'vouchers' => 0, 'cancelled' => 0, 'skipped' => 0, 'failed' => 0,
+            'errors' => [], 'problems' => [], 'by_type' => [], 'auto_ledgers' => [], 'auto_items' => [], 'notes' => []];
         $this->autoCreated = [];
+        $this->autoItems = [];
         $this->skipNotes = [];
         $this->loadExisting();
 
@@ -105,12 +113,29 @@ class TallyService
 
             $this->widenBooks($voucherDates ?? array_map(fn ($v) => (string) $v->DATE, $byKind['VOUCHER']));
             foreach ($byKind['VOUCHER'] as $v) {
+                $vt = trim((string) ($v->VOUCHERTYPENAME ?: $v['VCHTYPE'])) ?: 'Voucher';
+                $summary['by_type'][$vt] ??= ['imported' => 0, 'cancelled' => 0, 'skipped' => 0, 'failed' => 0];
+                $this->madeNow = [];
                 try {
                     $result = DB::transaction(fn () => $this->importVoucher($v));
-                    $summary[$result ? 'vouchers' : 'skipped']++;
+                    $key = $result === true ? 'imported' : ($result === 'cancelled' ? 'cancelled' : 'skipped');
+                    $summary[$key === 'imported' ? 'vouchers' : $key]++;
+                    $summary['by_type'][$vt][$key]++;
                 } catch (Throwable $e) {
-                    $summary['errors'][] = sprintf('Voucher %s %s: %s', (string) $v->VOUCHERTYPENAME, (string) $v->VOUCHERNUMBER,
-                        $e instanceof ValidationException ? collect($e->errors())->flatten()->first() : $e->getMessage());
+                    $msg = $e instanceof ValidationException ? collect($e->errors())->flatten()->first() : $e->getMessage();
+                    foreach ($this->madeNow as [$cache, $k]) {
+                        $made = $this->{$cache}[$k] ?? null;
+                        unset($this->{$cache}[$k]);
+                        if ($cache === 'items') {
+                            $this->autoItems = array_values(array_diff($this->autoItems, [$made?->name]));
+                        } else {
+                            $this->autoCreated = array_values(array_filter($this->autoCreated, fn ($t) => ! str_starts_with($t, ($made?->name ?? "\0").' (')));
+                        }
+                    }
+                    $summary['failed']++;
+                    $summary['by_type'][$vt]['failed']++;
+                    $summary['errors'][] = sprintf('Voucher %s %s: %s', $vt, (string) $v->VOUCHERNUMBER, $msg);
+                    $summary['problems'][] = ['voucher' => trim($vt.' '.(string) $v->VOUCHERNUMBER), 'date' => $this->date((string) $v->DATE), 'problem' => $msg, 'fix' => $this->fixFor($msg)];
                 }
             }
         });
@@ -119,6 +144,9 @@ class TallyService
         $summary['auto_ledgers'] = array_slice($this->autoCreated, 0, 200);
         $summary['ledgers'] += count($this->autoCreated);
         $summary['notes'] = array_slice($this->skipNotes, 0, 50);
+        $summary['problems'] = array_slice($summary['problems'], 0, 500);
+        $summary['auto_items'] = array_slice($this->autoItems, 0, 200);
+        $summary['items'] += count($this->autoItems);
 
         return $summary;
     }
@@ -457,35 +485,26 @@ class TallyService
             return false;
         }
         $lines = [];
-        $missing = [];
-        $read = function (array $nodes, ?string $direction) use (&$lines, &$missing) {
+        $read = function (array $nodes, ?string $direction) use (&$lines) {
             foreach ($nodes as $inv) {
                 $name = trim((string) $inv->STOCKITEMNAME);
                 if ($name === '') {
                     continue; // Tally writes an empty list when one side of the journal is not used
                 }
-                $item = $this->items[mb_strtolower($name)] ?? null;
-                [$qty] = $this->qty((string) ($inv->ACTUALQTY ?: $inv->BILLEDQTY));
-                if (! $item) {
-                    $missing[] = $name;
-
-                    continue;
-                }
+                [$qty, $unitName] = $this->qty((string) ($inv->ACTUALQTY ?: $inv->BILLEDQTY));
+                $item = $this->items[mb_strtolower($name)] ?? $this->autoItem($name, $unitName);
                 if (abs($qty) < 0.0001) {
                     continue;
                 }
                 $value = abs($this->amount((string) $inv->AMOUNT));
                 // Tally: positive (deemed positive) = stock coming in
                 $dir = $direction ?? ($this->yes($inv, 'ISDEEMEDPOSITIVE') ? 'in' : 'out');
-                $lines[] = ['item_id' => $item->id, 'direction' => $dir, 'qty' => abs($qty), 'rate' => $value > 0 ? round($value / abs($qty), 4) : null];
+                $lines[] = ['item_id' => $item->id, 'direction' => $dir, 'qty' => abs($qty), 'rate' => $value > 0 ? round($value / abs($qty), 4) : null, 'batch_no' => $this->batchOf($inv, $item)];
             }
         };
         $read($v->xpath('INVENTORYENTRIESIN.LIST') ?: [], 'in');
         $read($v->xpath('INVENTORYENTRIESOUT.LIST') ?: [], 'out');
         $read(array_merge($v->xpath('ALLINVENTORYENTRIES.LIST') ?: [], $v->xpath('INVENTORYENTRIES.LIST') ?: []), null);
-        if ($missing) {
-            throw new \RuntimeException('item '.implode(', ', array_unique($missing)).' is not in the file. Export masters too.');
-        }
         if (! $lines) {
             $this->skipNotes[] = "{$tallyType} {$number}: no items or amounts in it, nothing to bring.";
 
@@ -509,14 +528,91 @@ class TallyService
         return true;
     }
 
-    private function importVoucher(SimpleXMLElement $v): bool
+    /** A voucher cancelled in Tally comes in as a cancelled record (same type, number, date, party), with no amounts. */
+    private function importCancelled(SimpleXMLElement $v, string $tallyType, string $number): string|false
+    {
+        $guid = trim((string) ($v->GUID ?: $v['REMOTEID']));
+        $type = mb_strtolower($tallyType) === 'stock journal' ? 'stock_journal' : (self::TYPE_FROM_TALLY[mb_strtolower($tallyType)] ?? $this->guessType($tallyType));
+        $date = $this->date((string) $v->DATE) ?? throw new \RuntimeException('Missing date');
+        if ($guid !== '' && Voucher::where('meta->guid', $guid)->exists()) {
+            return false;
+        }
+        if ($guid === '' && $number !== '' && Voucher::where('type', $type)->where('number', $number)->where('date', $date)->exists()) {
+            return false;
+        }
+        if ($number !== '' && Voucher::where('type', $type)->where('number', $number)->exists()) {
+            $base = $number;
+            for ($i = 2; Voucher::where('type', $type)->where('number', $number)->exists(); $i++) {
+                $number = mb_substr($base, 0, 34).'-'.$i;
+            }
+        }
+        $partyName = trim((string) $v->PARTYLEDGERNAME);
+        $party = $this->ledgers[mb_strtolower($partyName)] ?? null;
+        $this->vouchers->createCancelledRecord([
+            'type' => $type, 'number' => $number, 'date' => $date,
+            'party_ledger_id' => $party?->id, 'party_name' => $party?->name ?? ($partyName ?: null), 'party_gstin' => $party?->gstin,
+            'reference_no' => mb_substr(trim((string) $v->REFERENCE), 0, 50) ?: null,
+            'narration' => mb_substr(trim((string) $v->NARRATION), 0, 500) ?: null,
+            'meta' => ['source' => 'tally', 'tally_type' => $tallyType, 'guid' => $guid ?: null, 'cancel_reason' => 'Cancelled in Tally'],
+        ]);
+
+        return 'cancelled';
+    }
+
+    /** An item named in a voucher but missing from the file's masters: made here so no line is dropped. */
+    private function autoItem(string $name, string $unitName): Item
+    {
+        $key = mb_strtolower($name);
+        if (isset($this->items[$key])) {
+            return $this->items[$key];
+        }
+        $unit = $this->units[mb_strtolower($unitName)] ?? null;
+        $this->autoItems[] = $name;
+        $this->madeNow[] = ['items', $key];
+
+        return $this->items[$key] = Item::create(['name' => mb_substr($name, 0, 150), 'type' => 'goods', 'unit_id' => $unit?->id, 'gst_rate' => 0])->refresh();
+    }
+
+    /** Batch name of an inventory line (Tally's default "Primary Batch" is no batch). */
+    private function batchOf(SimpleXMLElement $inv, Item $item): ?string
+    {
+        $b = trim((string) ($inv->xpath('BATCHALLOCATIONS.LIST/BATCHNAME')[0] ?? ''));
+        if ($b === '' || strcasecmp($b, 'Primary Batch') === 0 || str_starts_with($b, "\u{4}")) {
+            return null;
+        }
+        if (! in_array('batch', $item->batch_fields ?? [], true)) {
+            $item->update(['batch_fields' => [...($item->batch_fields ?? []), 'batch']]);
+        }
+
+        return mb_substr($b, 0, 50);
+    }
+
+    /** A plain next step for the import error report. */
+    private function fixFor(string $msg): string
+    {
+        $m = mb_strtolower($msg);
+
+        return match (true) {
+            str_contains($m, 'locked') || str_contains($m, 'period') => 'Unlock this period in Settings, then upload the file again.',
+            str_contains($m, 'date') => 'Check the voucher date in Tally and export again.',
+            str_contains($m, 'balance') || str_contains($m, 'debit') => 'Debit and credit of this voucher do not match in the file. Open it in Tally, save it again and export again.',
+            str_contains($m, 'ledger') => 'Export Masters + Transactions together from Tally, so every account is in the file.',
+            str_contains($m, 'item') => 'Export Masters + Transactions together from Tally, so every stock item is in the file.',
+            default => 'Fix this voucher in Tally (or enter it here by hand), then upload the same file again. Nothing is duplicated.',
+        };
+    }
+
+    private function importVoucher(SimpleXMLElement $v): bool|string
     {
         $tallyType = trim((string) ($v->VOUCHERTYPENAME ?: $v['VCHTYPE']));
         $number = mb_substr(trim((string) $v->VOUCHERNUMBER), 0, 40);
-        if ($this->yes($v, 'ISCANCELLED') || strcasecmp((string) $v['ACTION'], 'Delete') === 0) {
-            $this->skipNotes[] = "{$tallyType} {$number}: cancelled in Tally (it has no amount there either), so nothing to bring.";
+        if (strcasecmp((string) $v['ACTION'], 'Delete') === 0) {
+            $this->skipNotes[] = "{$tallyType} {$number}: marked for delete in the file, not imported.";
 
             return false;
+        }
+        if ($this->yes($v, 'ISCANCELLED')) {
+            return $this->importCancelled($v, $tallyType, $number);
         }
         if ($this->yes($v, 'ISOPTIONAL')) {
             $this->skipNotes[] = "{$tallyType} {$number}: marked Optional in Tally (it does not change Tally's balances either), so not imported. Make it regular in Tally (Ctrl+L) and export again if it is real.";
@@ -557,8 +653,8 @@ class TallyService
         $lines = [];
         foreach (array_merge($v->xpath('ALLINVENTORYENTRIES.LIST') ?: [], $v->xpath('INVENTORYENTRIES.LIST') ?: []) as $inv) {
             $itemName = trim((string) $inv->STOCKITEMNAME);
-            $item = $this->items[mb_strtolower($itemName)] ?? null;
             [$qty, $unit] = $this->qty((string) ($inv->BILLEDQTY ?: $inv->ACTUALQTY));
+            $item = $itemName === '' ? null : ($this->items[mb_strtolower($itemName)] ?? $this->autoItem($itemName, $unit));
             $value = abs($this->amount((string) $inv->AMOUNT));
             $ledgerId = null;
             foreach ($inv->xpath('ACCOUNTINGALLOCATIONS.LIST') ?: [] as $alloc) {
@@ -569,6 +665,7 @@ class TallyService
                 'qty' => abs($qty) ?: 1, 'unit' => $unit ?: null, 'rate' => abs($this->amount((string) $inv->RATE)),
                 'taxable_value' => $value, 'gst_rate' => (float) ($item?->gst_rate ?? 0),
                 'track_stock' => $item && $item->track_stock,
+                'batch_no' => $item ? $this->batchOf($inv, $item) : null,
             ];
         }
 
@@ -686,6 +783,7 @@ class TallyService
         ]);
         $this->ledgers[$n] = $ledger;
         $this->autoCreated[] = "{$ledger->name} ({$group->name})";
+        $this->madeNow[] = ['ledgers', $n];
 
         return $ledger;
     }
