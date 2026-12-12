@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLedgers, type Ledger } from '../lib/hooks'
 import { EditAccount } from './Accounts'
 import { useAuth } from '../lib/auth'
@@ -8,6 +8,7 @@ import { BookOpen, Calendar, Pencil, Download, FileJson, FileSpreadsheet, Landma
 import { ApiError, api, post } from '../lib/api'
 import { date, drcr, fyStart, money, today, VOUCHER_LABEL, voucherPath } from '../lib/format'
 import { Badge, Button, Card, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner } from '../components/ui'
+import { LineToolbar, RowTick, useRemovedLines, useRowNav } from '../components/LineTools'
 
 const REPORTS = [
   { to: '/reports/profit-loss', label: 'Profit & loss', text: 'Did I make money this year?', icon: TrendingUp },
@@ -363,16 +364,41 @@ export function LedgerReport() {
   const [flt, setFlt] = useState({ q: '', type: '', side: '', min: '', max: '' })
   const filtering = Object.values(flt).some(Boolean)
   const types: string[] = data ? [...new Set<string>(data.rows.map((r: any) => r.type))] : []
-  const rows: any[] = !data ? [] : data.rows.filter((r: any) => {
+  // Tally "Remove line": hidden from this view only; running balance and totals are worked out without those lines
+  const lines = useRemovedLines(`ledger:${id}`)
+  const [showRemoved, setShowRemoved] = useState(false)
+  const [ask, setAsk] = useState<number[] | null>(null)
+  const anyRemoved = !!data && data.rows.some((r: any) => lines.removed.has(r.voucher_id))
+  let run = data ? Number(data.opening) : 0
+  const all: any[] = !data ? [] : data.rows.map((r: any) => {
+    const off = lines.removed.has(r.voucher_id)
+    if (!off) run += Number(r.debit) - Number(r.credit)
+    return off ? { ...r, removed: true } : anyRemoved ? { ...r, balance: Math.round(run * 100) / 100 } : r
+  })
+  const kept = all.filter((r) => !r.removed)
+  const tDr = anyRemoved ? kept.reduce((t, r) => t + Number(r.debit), 0) : Number(data?.total_debit ?? 0)
+  const tCr = anyRemoved ? kept.reduce((t, r) => t + Number(r.credit), 0) : Number(data?.total_credit ?? 0)
+  const closing = anyRemoved ? Math.round(run * 100) / 100 : Number(data?.closing ?? 0)
+  const removedCount = all.length - kept.length
+  const rows: any[] = all.filter((r: any) => {
     const amt = Number(r.debit) || Number(r.credit)
     const q = flt.q.trim().toLowerCase()
-    return (!q || [r.particulars, r.number, r.narration, r.reference].some((t) => String(t ?? '').toLowerCase().includes(q)))
+    return (showRemoved || !r.removed)
+      && (!q || [r.particulars, r.number, r.narration, r.reference].some((t) => String(t ?? '').toLowerCase().includes(q)))
       && (!flt.type || r.type === flt.type)
       && (!flt.side || (flt.side === 'dr' ? Number(r.debit) > 0 : Number(r.credit) > 0))
       && (!flt.min || amt >= Number(flt.min)) && (!flt.max || amt <= Number(flt.max))
   })
-  const fDr = rows.reduce((t, r) => t + Number(r.debit), 0), fCr = rows.reduce((t, r) => t + Number(r.credit), 0)
-  const csv = () => exportCsv(`ledger-${data.ledger.name}`, [['Date', 'Type', 'Number', 'Particulars', 'Narration', 'Debit', 'Credit', 'Balance'], ...rows.map((r: any) => [r.date, VOUCHER_LABEL[r.type], r.number, r.particulars, r.narration ?? '', r.debit, r.credit, r.balance])])
+  const navigate = useNavigate()
+  const doRemove = async (ids: number[]) => { await lines.remove(ids.length ? ids : [...nav.selected]); nav.setSelected(new Set()); setAsk(null) }
+  const nav = useRowNav(rows.map((r) => r.voucher_id), {
+    onOpen: (i) => rows[i] && navigate(`/${voucherPath(rows[i].type)}/${rows[i].voucher_id}`),
+    onRemove: (ids) => setAsk(ids),
+    onRestoreLast: () => { const last = lines.list[lines.list.length - 1]; if (last) lines.restore([last]) },
+  })
+  const live = rows.filter((r) => !r.removed)
+  const fDr = live.reduce((t, r) => t + Number(r.debit), 0), fCr = live.reduce((t, r) => t + Number(r.credit), 0)
+  const csv = () => exportCsv(`ledger-${data.ledger.name}`, [['Date', 'Type', 'Number', 'Particulars', 'Narration', 'Debit', 'Credit', 'Balance'], ...live.map((r: any) => [r.date, VOUCHER_LABEL[r.type], r.number, r.particulars, r.narration ?? '', r.debit, r.credit, r.balance])])
   return (
     <div>
       <div className="no-print"><PageHeader title={data?.ledger.name ?? 'Account statement'} subtitle={data ? `${date(from)} to ${date(to)}` : ''} back="/reports" actions={data && <>{data.ledger.type === 'party' ? <Link to={`/parties/${id}/edit`}><Button variant="secondary"><Pencil className="size-4" /> Edit</Button></Link> : data.ledger.type !== 'tax' && <Button variant="secondary" onClick={edit}><Pencil className="size-4" /> Edit</Button>}{data.share_path && <ShareLedger path={data.share_path} name={data.ledger.name} phone={data.ledger.phone} />}<Actions onCsv={csv} /></>} /></div>
@@ -383,9 +409,9 @@ export function LedgerReport() {
         <>
           <div className="no-print mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
             <Card className="p-3"><p className="text-xs text-slate-500">Opening</p><p className="font-semibold num">{drcr(data.opening)}</p></Card>
-            <Card className="p-3"><p className="text-xs text-slate-500">Debit{inout ? ' (money in)' : ''}</p><p className="font-semibold num">{money(data.total_debit)}</p></Card>
-            <Card className="p-3"><p className="text-xs text-slate-500">Credit{inout ? ' (money out)' : ''}</p><p className="font-semibold num">{money(data.total_credit)}</p></Card>
-            <Card className="p-3"><p className="text-xs text-slate-500">Closing</p><p className="font-semibold num">{drcr(data.closing)}</p></Card>
+            <Card className="p-3"><p className="text-xs text-slate-500">Debit{inout ? ' (money in)' : ''}</p><p className="font-semibold num">{money(tDr)}</p></Card>
+            <Card className="p-3"><p className="text-xs text-slate-500">Credit{inout ? ' (money out)' : ''}</p><p className="font-semibold num">{money(tCr)}</p></Card>
+            <Card className={`p-3 ${anyRemoved ? 'ring-1 ring-amber-300' : ''}`}><p className="text-xs text-slate-500">Closing{anyRemoved ? ' (without removed lines)' : ''}</p><p className="font-semibold num">{drcr(closing)}</p>{anyRemoved && <p className="text-[11px] text-slate-500">In books: {drcr(data.closing)}</p>}</Card>
           </div>
           <Card className="no-print mb-3 p-3">
             <div className="grid grid-cols-2 gap-2 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_110px_110px_auto] md:items-end">
@@ -396,8 +422,10 @@ export function LedgerReport() {
               <label className="text-xs text-slate-500">Amount to<Input inputMode="decimal" value={flt.max} onChange={(e) => setFlt({ ...flt, max: e.target.value })} className="!h-9" /></label>
               {filtering ? <Button variant="ghost" className="!h-9" onClick={() => setFlt({ q: '', type: '', side: '', min: '', max: '' })}>Clear</Button> : <span />}
             </div>
-            {filtering && <p className="mt-2 text-xs text-slate-600">Showing {rows.length} of {data.rows.length} entries · Debit {money(fDr)} · Credit {money(fCr)}. Print and Excel use this filtered list.</p>}
+            {filtering && <p className="mt-2 text-xs text-slate-600">Showing {live.length} of {kept.length} entries · Debit {money(fDr)} · Credit {money(fCr)}. Print and Excel use this filtered list.</p>}
           </Card>
+          <LineToolbar selected={nav.selected.size} removedCount={removedCount} showRemoved={showRemoved} setShowRemoved={setShowRemoved} ask={ask} setAsk={setAsk}
+            onRemove={doRemove} onRestoreAll={() => lines.restore(undefined)} busy={lines.busy} />
           <Card className="print-area print-black overflow-x-auto">
             <div className="border-b border-slate-100 px-4 pb-4 pt-5 text-center">
               <p className="font-display text-lg font-extrabold uppercase text-slate-900">{company?.name}</p>
@@ -407,27 +435,28 @@ export function LedgerReport() {
               <p className="text-xs text-slate-600">Ledger Account</p>
               <p className="mt-1 text-xs text-slate-500">{date(from)} to {date(to)}</p>
             </div>
-            <table className="w-full min-w-[660px] text-[13px] [&_td]:py-2 [&_td:not(:last-child)]:pr-2 [&_td:not(:nth-child(2)):not(:nth-child(3))]:whitespace-nowrap">
-              <thead className="text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500"><tr className="border-b border-slate-200"><th className="px-4 py-2">Date</th><th>Particulars</th><th>Vch type</th><th>Vch no.</th><th className="text-right">Debit{inout ? ' (in)' : ''}</th><th className="text-right">Credit{inout ? ' (out)' : ''}</th><th className="px-4 text-right">Balance</th></tr></thead>
-              <tbody>
+            <table className="w-full min-w-[660px] text-[13px] [&_td]:py-2 [&_td:not(:last-child)]:pr-2 [&_td:not(:nth-child(3)):not(:nth-child(4))]:whitespace-nowrap">
+              <thead className="text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500"><tr className="border-b border-slate-200"><th className="no-print w-8 pl-3" /><th className="px-4 py-2">Date</th><th>Particulars</th><th>Vch type</th><th>Vch no.</th><th className="text-right">Debit{inout ? ' (in)' : ''}</th><th className="text-right">Credit{inout ? ' (out)' : ''}</th><th className="px-4 text-right">Balance</th></tr></thead>
+              <tbody ref={nav.bodyRef}>
                 {Number(data.opening) !== 0 && !filtering && (
                   <tr className="border-b border-slate-50">
-                    <td className="px-4">{date(from)}</td><td><span className="inline-block w-7 text-slate-500">{data.opening > 0 ? 'To' : 'By'}</span><b>Opening Balance</b></td><td /><td />
+                    <td className="no-print" /><td className="px-4">{date(from)}</td><td><span className="inline-block w-7 text-slate-500">{data.opening > 0 ? 'To' : 'By'}</span><b>Opening Balance</b></td><td /><td />
                     <td className="text-right num">{data.opening > 0 ? money(data.opening) : ''}</td><td className="text-right num">{data.opening < 0 ? money(-data.opening) : ''}</td><td className="px-4 text-right num">{drcr(data.opening)}</td>
                   </tr>
                 )}
                 {rows.map((r: any, i: number) => (
-                  <tr key={i} className="border-b border-slate-50 hover:bg-slate-50">
+                  <tr key={i} data-row={i} onClick={() => nav.setActive(i)} className={`border-b border-slate-50 hover:bg-slate-50 ${r.removed ? 'row-removed' : ''} ${nav.rowClass(i, r.voucher_id)}`}>
+                    <td className="no-print pl-3">{r.removed ? <button type="button" onClick={() => lines.restore([r.voucher_id])} className="rounded px-1 text-[11px] font-semibold not-italic text-amber-800 underline">Restore</button> : <RowTick checked={nav.selected.has(r.voucher_id)} onChange={() => nav.toggle(r.voucher_id)} label="Select line" />}</td>
                     <td className="px-4">{date(r.date)}</td><td><span className="inline-block w-7 text-slate-500">{Number(r.debit) ? 'To' : 'By'}</span>{r.particulars}{r.narration && flt.q && <span className="block pl-7 text-[11px] italic text-slate-500">{r.narration}</span>}</td><td className="text-slate-600">{VCH_TYPE[r.type] ?? VOUCHER_LABEL[r.type]}</td>
                     <td><Link to={`/${voucherPath(r.type)}/${r.voucher_id}`} className="text-brand-700">{r.number}</Link></td>
-                    <td className="text-right num">{r.debit ? money(r.debit) : ''}</td><td className="text-right num">{r.credit ? money(r.credit) : ''}</td><td className="px-4 text-right num">{drcr(r.balance)}</td>
+                    <td className="text-right num">{r.debit ? money(r.debit) : ''}</td><td className="text-right num">{r.credit ? money(r.credit) : ''}</td><td className="px-4 text-right num">{r.removed ? <span className="text-[11px] font-semibold">Removed</span> : drcr(r.balance)}</td>
                   </tr>
                 ))}
               </tbody>
               <tfoot className="font-semibold text-slate-900">
-                {filtering ? <tr className="border-t-2 border-slate-300"><td className="px-4 py-2" colSpan={4}>Total of filtered entries</td><td className="text-right num">{money(fDr)}</td><td className="text-right num">{money(fCr)}</td><td /></tr> : <>
-                <tr className="border-t-2 border-slate-300"><td className="px-4 py-2" colSpan={4}>Current total</td><td className="text-right num">{money(Number(data.total_debit) + Math.max(Number(data.opening), 0))}</td><td className="text-right num">{money(Number(data.total_credit) + Math.max(-Number(data.opening), 0))}</td><td /></tr>
-                <tr><td className="px-4 pb-3" colSpan={4}>Closing balance</td><td colSpan={3} className="px-4 pb-3 text-right num">{drcr(data.closing)}</td></tr></>}
+                {filtering ? <tr className="border-t-2 border-slate-300"><td className="no-print" /><td className="px-4 py-2" colSpan={4}>Total of filtered entries</td><td className="text-right num">{money(fDr)}</td><td className="text-right num">{money(fCr)}</td><td /></tr> : <>
+                <tr className="border-t-2 border-slate-300"><td className="no-print" /><td className="px-4 py-2" colSpan={4}>Current total</td><td className="text-right num">{money(tDr + Math.max(Number(data.opening), 0))}</td><td className="text-right num">{money(tCr + Math.max(-Number(data.opening), 0))}</td><td /></tr>
+                <tr><td className="no-print" /><td className="px-4 pb-3" colSpan={4}>Closing balance{anyRemoved && <span className="no-print ml-1 text-xs font-normal text-amber-700">(without {removedCount} removed)</span>}</td><td colSpan={3} className="px-4 pb-3 text-right num">{drcr(closing)}</td></tr></>}
               </tfoot>
             </table>
           </Card>
@@ -565,8 +594,8 @@ export function StockItemReport() {
               <p className="mt-2 text-base font-bold text-slate-900">{data.item.name}</p>
               <p className="text-xs text-slate-600">Stock Item Vouchers · {date(from)} to {date(to)}</p>
             </div>
-            <table className="w-full min-w-[660px] text-[13px] [&_td]:py-2 [&_td:not(:last-child)]:pr-2 [&_td:not(:nth-child(2)):not(:nth-child(3))]:whitespace-nowrap">
-              <thead className="text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500"><tr className="border-b border-slate-200"><th className="px-4 py-2">Date</th><th>Particulars</th><th>Vch type</th><th>Vch no.</th><th className="text-right">In</th><th className="text-right">Out</th><th className="text-right">Rate</th><th className="px-4 text-right">Balance</th></tr></thead>
+            <table className="w-full min-w-[660px] text-[13px] [&_td]:py-2 [&_td:not(:last-child)]:pr-2 [&_td:not(:nth-child(3)):not(:nth-child(4))]:whitespace-nowrap">
+              <thead className="text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500"><tr className="border-b border-slate-200"><th className="no-print w-8 pl-3" /><th className="px-4 py-2">Date</th><th>Particulars</th><th>Vch type</th><th>Vch no.</th><th className="text-right">In</th><th className="text-right">Out</th><th className="text-right">Rate</th><th className="px-4 text-right">Balance</th></tr></thead>
               <tbody>
                 <tr className="border-b border-slate-50"><td className="px-4">{date(from)}</td><td className="font-semibold">Opening balance</td><td /><td /><td /><td /><td /><td className="px-4 text-right num">{qty(data.opening_qty)}</td></tr>
                 {data.rows.map((r: any, i: number) => (
@@ -625,25 +654,45 @@ export function Register() {
   const { from, to, bar } = usePeriod()
   const { data } = useQuery({ queryKey: ['register', type, from, to], queryFn: () => api(`/reports/register/${type}`, { query: { from, to } }) })
   const [detail, setDetail] = useState(false)
+  const lines = useRemovedLines(`register:${type}`)
+  const [showRemoved, setShowRemoved] = useState(false)
+  const [ask, setAsk] = useState<number[] | null>(null)
+  const navigate = useNavigate()
+  const billWise = !!data && !detail && !['journal', 'receipt', 'payment', 'contra', 'stock_journal'].includes(type)
+  const all: any[] = Array.isArray(data) ? data : []
+  const shown = all.filter((v) => showRemoved || !lines.removed.has(v.id))
+  const nav = useRowNav(billWise ? shown.map((v) => v.id) : [], {
+    onOpen: (i) => shown[i] && navigate(`/${voucherPath(shown[i].type)}/${shown[i].id}`),
+    onRemove: (ids) => setAsk(ids),
+    onRestoreLast: () => { const last = lines.list[lines.list.length - 1]; if (last) lines.restore([last]) },
+  })
   if (['journal', 'receipt', 'payment', 'contra'].includes(type)) return <EntryRegister type={type} data={data} bar={bar} />
   if (type === 'stock_journal') return <StockJournalRegister data={data} bar={bar} />
+  const counted = all.filter((v) => v.status !== 'cancelled' && !lines.removed.has(v.id))
+  const removedCount = all.filter((v) => lines.removed.has(v.id)).length
+  const sum = (k: string) => counted.reduce((t, v) => t + Number(v[k] ?? 0), 0)
+  const tax = (v: any) => Number(v.cgst) + Number(v.sgst) + Number(v.igst) + Number(v.cess)
+  const doRemove = async (ids: number[]) => { await lines.remove(ids.length ? ids : [...nav.selected]); nav.setSelected(new Set()); setAsk(null) }
+  const csvRows = all.filter((v) => !lines.removed.has(v.id))
   const csv = () => detail
     ? exportCsv(`${type}-register-items`, [['Date', 'Number', 'Party', 'GSTIN', 'Item', 'HSN/SAC', 'Qty', 'Unit', 'Rate', 'Disc %', 'Taxable', 'GST %', 'CGST', 'SGST', 'IGST', 'Cess', 'Total', 'Status'],
-      ...data.flatMap((v: any) => (v.items ?? []).map((i: any) => [v.date, v.number, v.party_name, v.party_gstin ?? '', i.description, i.hsn_sac ?? '', i.qty, i.unit ?? '', i.rate, i.discount_percent, i.taxable_value, i.gst_rate, i.cgst, i.sgst, i.igst, i.cess, i.total, v.status]))])
+      ...csvRows.flatMap((v: any) => (v.items ?? []).map((i: any) => [v.date, v.number, v.party_name, v.party_gstin ?? '', i.description, i.hsn_sac ?? '', i.qty, i.unit ?? '', i.rate, i.discount_percent, i.taxable_value, i.gst_rate, i.cgst, i.sgst, i.igst, i.cess, i.total, v.status]))])
     : exportCsv(`${type}-register`, [['Date', 'Number', 'Party', 'GSTIN', 'Place of supply', 'Taxable', 'CGST', 'SGST', 'IGST', 'Cess', 'Total', 'Status'],
-      ...data.map((v: any) => [v.date, v.number, v.party_name, v.party_gstin ?? '', v.place_of_supply ?? '', v.taxable_amount, v.cgst, v.sgst, v.igst, v.cess, v.total, v.status])])
+      ...csvRows.map((v: any) => [v.date, v.number, v.party_name, v.party_gstin ?? '', v.place_of_supply ?? '', v.taxable_amount, v.cgst, v.sgst, v.igst, v.cess, v.total, v.status])])
   return (
     <div>
-      <PageHeader title={`${VOUCHER_LABEL[type] ?? type} register`} back="/reports" actions={data && <Actions onCsv={csv} />} />
+      <PageHeader title={`${VOUCHER_LABEL[type] ?? type} register`} subtitle={data ? `${counted.length} bills · total ₹${money(sum('total'))}` : undefined} back="/reports" actions={data && <Actions onCsv={csv} />} />
       {bar}
       <div className="mb-3 inline-grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm no-print">
         <button type="button" onClick={() => setDetail(false)} className={`rounded-lg px-3 py-1.5 font-medium ${!detail ? 'bg-white shadow-sm' : 'text-slate-500'}`}>Bill-wise</button>
         <button type="button" onClick={() => setDetail(true)} className={`rounded-lg px-3 py-1.5 font-medium ${detail ? 'bg-white shadow-sm' : 'text-slate-500'}`}>With items (qty, HSN, rate, tax)</button>
       </div>
+      {data && <LineToolbar selected={nav.selected.size} removedCount={removedCount} showRemoved={showRemoved} setShowRemoved={setShowRemoved} ask={ask} setAsk={setAsk}
+        onRemove={doRemove} onRestoreAll={() => lines.restore(undefined)} busy={lines.busy} what="bills" />}
       {!data ? <Spinner /> : detail ? (
         <Table head={<tr><th className="px-4 py-2">Date</th><th>Number</th><th>Party</th><th>Item</th><th>HSN</th><th className="text-right">Qty</th><th className="text-right">Rate</th><th className="text-right">Taxable</th><th className="text-right">GST %</th><th className="text-right">Tax</th><th className="px-4 text-right">Total</th></tr>}>
-          {data.flatMap((v: any) => (v.items ?? []).map((i: any, k: number) => (
-            <tr key={`${v.id}-${i.id}`} className={`${k === 0 ? 'border-t border-slate-100' : ''} ${v.status === 'cancelled' ? 'text-slate-400 line-through' : ''}`}>
+          {shown.flatMap((v: any) => (v.items ?? []).map((i: any, k: number) => (
+            <tr key={`${v.id}-${i.id}`} className={`${k === 0 ? 'border-t border-slate-100' : ''} ${v.status === 'cancelled' ? 'text-slate-400 line-through' : ''} ${lines.removed.has(v.id) ? 'row-removed' : ''}`}>
               <td className="px-4 py-1.5">{k === 0 && date(v.date)}</td><td>{k === 0 && <Link to={`/${voucherPath(v.type)}/${v.id}`} className="text-brand-700">{v.number}</Link>}</td><td>{k === 0 && v.party_name}</td>
               <td>{i.description}</td><td className="font-mono text-xs">{i.hsn_sac}</td><td className="text-right num">{Number(i.qty)} {i.unit}</td><td className="text-right num">{money(i.rate)}</td>
               <td className="text-right num">{money(i.taxable_value)}</td><td className="text-right num">{Number(i.gst_rate)}%</td><td className="text-right num">{money(Number(i.cgst) + Number(i.sgst) + Number(i.igst) + Number(i.cess))}</td><td className="px-4 text-right num">{money(i.total)}</td>
@@ -651,14 +700,27 @@ export function Register() {
           )))}
         </Table>
       ) : (
-        <Table head={<tr><th className="px-4 py-2">Date</th><th>Number</th><th>Party</th><th>GSTIN</th><th className="text-right">Taxable</th><th className="text-right">Tax</th><th className="px-4 text-right">Total</th></tr>}>
-          {data.map((v: any) => (
-            <tr key={v.id} className={`border-b border-slate-50 ${v.status === 'cancelled' ? 'text-slate-400 line-through' : ''}`}>
-              <td className="px-4 py-2">{date(v.date)}</td><td><Link to={`/${voucherPath(v.type)}/${v.id}`} className="text-brand-700">{v.number}</Link></td><td>{v.party_name}</td><td>{v.party_gstin}</td>
-              <td className="text-right num">{money(v.taxable_amount)}</td><td className="text-right num">{money(Number(v.cgst) + Number(v.sgst) + Number(v.igst) + Number(v.cess))}</td><td className="px-4 text-right num">{money(v.total)}</td>
-            </tr>
-          ))}
-        </Table>
+        <Card className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-sm [&_td]:py-2.5">
+            <thead className="bg-slate-50/80 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500 [&_th]:py-3"><tr><th className="no-print w-8 pl-3" /><th className="px-3">Date</th><th>Number</th><th>Party</th><th>GSTIN</th><th className="text-right">Taxable</th><th className="text-right">Tax</th><th className="px-4 text-right">Total</th></tr></thead>
+            <tbody ref={nav.bodyRef}>
+              {shown.map((v: any, i: number) => {
+                const off = lines.removed.has(v.id)
+                return (
+                  <tr key={v.id} data-row={i} onClick={() => nav.setActive(i)} className={`border-t border-slate-100 hover:bg-slate-50/70 ${v.status === 'cancelled' ? 'text-slate-400 line-through' : ''} ${off ? 'row-removed' : ''} ${nav.rowClass(i, v.id)}`}>
+                    <td className="no-print pl-3">{off ? <button type="button" onClick={() => lines.restore([v.id])} className="rounded px-1 text-[11px] font-semibold not-italic text-amber-800 underline">Restore</button> : <RowTick checked={nav.selected.has(v.id)} onChange={() => nav.toggle(v.id)} label="Select bill" />}</td>
+                    <td className="px-3">{date(v.date)}</td><td><Link to={`/${voucherPath(v.type)}/${v.id}`} className="text-brand-700">{v.number}</Link>{v.status === 'cancelled' && <span className="ml-1.5 text-[10px] font-semibold uppercase no-underline">Cancelled</span>}</td><td>{v.party_name}</td><td>{v.party_gstin}</td>
+                    <td className="text-right num">{money(v.taxable_amount)}</td><td className="text-right num">{money(tax(v))}</td><td className="px-4 text-right num">{off ? <span className="text-[11px] font-semibold">Removed</span> : money(v.total)}</td>
+                  </tr>
+                )
+              })}
+              {shown.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-500">No bills in this period.</td></tr>}
+            </tbody>
+            <tfoot className="border-t-2 border-slate-200 bg-slate-50/60 font-bold text-slate-900 [&_td]:py-3">
+              <tr><td className="no-print" /><td className="px-3" colSpan={4}>Total ({counted.length} bills{removedCount ? `, ${removedCount} removed left out` : ''})</td><td className="text-right num">{money(sum('taxable_amount'))}</td><td className="text-right num">{money(counted.reduce((t, v) => t + tax(v), 0))}</td><td className="px-4 text-right num">{money(sum('total'))}</td></tr>
+            </tfoot>
+          </table>
+        </Card>
       )}
     </div>
   )

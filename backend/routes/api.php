@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\PartnerAdminController;
 use App\Http\Controllers\Api\PartnerAuthController;
 use App\Http\Controllers\Api\PartnerPortalController;
 use App\Http\Controllers\Api\PublicInvoiceController;
+use App\Http\Controllers\Api\RemovedLineController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\SeriesController;
 use App\Http\Controllers\Api\TallyController;
@@ -153,6 +154,9 @@ Route::prefix('v1')->group(function () {
             Route::delete('eway-settings', [EwayController::class, 'remove']);
             Route::apiResource('vouchers', VoucherController::class);
 
+            Route::get('removed-lines', [RemovedLineController::class, 'index']);
+            Route::post('removed-lines', [RemovedLineController::class, 'store']);
+            Route::delete('removed-lines', [RemovedLineController::class, 'destroy']);
             Route::prefix('reports')->group(function () {
                 Route::get('dashboard', [ReportController::class, 'dashboard']);
                 Route::get('ledger/{ledger}', [ReportController::class, 'ledger']);

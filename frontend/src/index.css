@@ -118,3 +118,10 @@ input, select, textarea { font-size: 16px; } /* stops iOS zoom on focus */
 .inv-classic .inv-words, .inv-classic [class*="bg-slate-50"], .inv-classic [class*="bg-[var(--inv3)]"] { background: #fff !important; }
 .inv-classic [class*="text-[var(--inv"] { color: #000 !important; }
 .inv-mono .text-navy, .inv-mono .text-brand-700 { color: #000 !important; }
+
+/* Ledger / register keyboard lines (LineTools) */
+tr.row-active > td { background: #e8eefb !important; }
+tr.row-active > td:first-child { box-shadow: inset 3px 0 0 #12245a; }
+tr.row-selected > td { background: #f1f5fd; }
+tr.row-removed > td { background: repeating-linear-gradient(135deg, #fffbeb 0 8px, #fef3c7 8px 9px); color: #92400e; font-style: italic; }
+@media print { tr.row-removed { display: none; } tr.row-active > td, tr.row-selected > td { background: none !important; box-shadow: none !important; } }
