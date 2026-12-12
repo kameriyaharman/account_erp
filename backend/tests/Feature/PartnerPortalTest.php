@@ -3,8 +3,11 @@
 namespace Tests\Feature;
 
 use App\Models\Partner;
+use App\Models\PartnerActivity;
+use App\Models\Plan;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\PartnerReports;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -52,7 +55,7 @@ class PartnerPortalTest extends TestCase
         ], ['Accept' => 'application/json'])->assertOk()->assertJsonPath('partner.kyc_status', 'submitted');
         $this->as($tok)->post('/api/v1/partner/bank', ['bank_holder' => 'Raj Partner', 'bank_account' => '123456789012', 'bank_ifsc' => 'SBIN0001234', 'bank_name' => 'SBI',
             'bank_doc' => UploadedFile::fake()->image('cheque.jpg')], ['Accept' => 'application/json'])->assertOk();
-        $this->as($this->admin)->postJson("/api/v1/admin/partners/{$p->id}/kyc", ["decision" => "approved"])->assertOk()->assertJsonPath('status', 'active');
+        $this->as($this->admin)->postJson("/api/v1/admin/partners/{$p->id}/kyc", ['decision' => 'approved'])->assertOk()->assertJsonPath('status', 'active');
         $this->as($this->admin)->postJson("/api/v1/admin/partners/{$p->id}/bank", ['decision' => 'verified'])->assertOk();
     }
 
@@ -65,7 +68,7 @@ class PartnerPortalTest extends TestCase
 
         // pending partner cannot add clients
         $this->as($this->admin)->postJson('/api/v1/admin/plans', ['name' => 'Yearly', 'price' => 5000, 'months' => 12, 'is_active' => true])->assertCreated();
-        $plan = \App\Models\Plan::first();
+        $plan = Plan::first();
         $client = ['company_name' => 'Gupta Stores', 'owner_name' => 'Amit Gupta', 'mobile' => '9123456780', 'email' => 'amit@example.com', 'state_code' => '27', 'plan_id' => $plan->id, 'periods' => 1];
         $this->as($tok)->postJson('/api/v1/partner/clients', $client)->assertForbidden();
 
@@ -79,6 +82,12 @@ class PartnerPortalTest extends TestCase
         $tenant = Tenant::where('name', 'Gupta Stores')->first();
         $this->assertSame($p->id, $tenant->partner_id);
         $this->assertSame('CT'.str_pad((string) $tenant->id, 6, '0', STR_PAD_LEFT), $tenant->customer_code);
+
+        // plan is optional: the client just starts on the free trial; the address is kept on the company
+        $r2 = $this->as($tok)->postJson('/api/v1/partner/clients', ['company_name' => 'Nil Plan Co', 'owner_name' => 'N', 'mobile' => '9123456781', 'email' => 'nil@example.com', 'state_code' => '27',
+            'address' => '12 MG Road', 'city' => 'Pune', 'pincode' => '411001'])->assertCreated()->json();
+        $this->assertNull($r2['client']['pending_subscription']);
+        $this->assertDatabaseHas('companies', ['name' => 'Nil Plan Co', 'address' => '12 MG Road', 'city' => 'Pune', 'pincode' => '411001']);
 
         // duplicate customer blocked
         $this->as($tok)->postJson('/api/v1/partner/clients', ['email' => 'other@example.com'] + $client)->assertStatus(422)->assertJsonValidationErrors('mobile');
@@ -107,7 +116,7 @@ class PartnerPortalTest extends TestCase
         // payment received: commission 20% of 5000, held for 7 days
         $sub = $tenant->subscriptions()->first();
         $this->as($this->admin)->postJson("/api/v1/admin/subscriptions/{$sub->id}/paid", ['payment_ref' => 'UPI123'])->assertOk()->assertJsonPath('status', 'active');
-        $this->assertSame('active', $this->as($tok)->getJson('/api/v1/partner/clients')->json('clients.0.status'));
+        $this->assertSame('active', collect($this->as($tok)->getJson('/api/v1/partner/clients')->json('clients'))->firstWhere('company_name', 'Gupta Stores')['status']);
         $w = $this->as($tok)->getJson('/api/v1/partner/withdrawals')->json('wallet');
         $this->assertEquals(1000, $w['total_earned']);
         $this->assertEquals(1000, $w['pending']);
@@ -137,12 +146,12 @@ class PartnerPortalTest extends TestCase
 
         // admin manual adjustment is logged
         $this->as($this->admin)->postJson('/api/v1/admin/commissions/adjust', ['partner_id' => $p->id, 'amount' => 250, 'note' => 'Diwali bonus'])->assertCreated();
-        $this->assertTrue(\App\Models\PartnerActivity::where('action', 'commission_adjusted')->exists());
+        $this->assertTrue(PartnerActivity::where('action', 'commission_adjusted')->exists());
 
         // reports
         $this->as($tok)->getJson('/api/v1/partner/reports/commission?format=json')->assertOk()->assertJsonPath('title', 'Commission statement - '.$p->code);
         $this->as($tok)->get('/api/v1/partner/reports/customers')->assertOk()->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        foreach (array_keys(\App\Services\PartnerReports::ADMIN) as $k) {
+        foreach (array_keys(PartnerReports::ADMIN) as $k) {
             $this->as($this->admin)->getJson("/api/v1/admin/partner-reports/{$k}?format=json")->assertOk();
         }
         $this->as($tok)->getJson('/api/v1/partner/dashboard')->assertOk();

@@ -140,7 +140,7 @@ export function Signup() {
   const { signup } = useAuth()
   const navigate = useNavigate()
   const { data: states = [] } = useStates()
-  const [f, setF] = useState({ name: '', email: '', phone: '', password: '', business_name: '', gstin: '', state_code: '' })
+  const [f, setF] = useState({ name: '', email: '', phone: '', password: '', business_name: '', gstin: '', state_code: '', address: '', city: '', pincode: '' })
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value })
@@ -164,8 +164,13 @@ export function Signup() {
     <Shell title="Start your free trial" sub="14 days free. No card needed. Takes one minute.">
       <form onSubmit={submit} className="space-y-4">
         <GstinField value={f.gstin} error={error?.field('gstin')} onChange={(v) => setF((p) => ({ ...p, gstin: v }))}
-          onResult={(r) => setF((p) => fillFromGstin(p, r, { name: 'business_name' }))} />
+          onResult={(r) => setF((p) => fillFromGstin(p, r, { name: 'business_name', address: 'address', city: 'city', pincode: 'pincode' }))} />
         <Field label="Business name" error={error?.field('business_name')}><Input value={f.business_name} onChange={set('business_name')} placeholder="e.g. Sharma Traders" required /></Field>
+        <Field label="Address (optional)" hint={f.gstin ? 'Filled from the GSTIN when found.' : undefined} error={error?.field('address')}><Input value={f.address} onChange={set('address')} placeholder="Shop / building, street, area" /></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="City" error={error?.field('city')}><Input value={f.city} onChange={set('city')} /></Field>
+          <Field label="PIN code" error={error?.field('pincode')}><Input value={f.pincode} onChange={(e) => setF({ ...f, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) })} inputMode="numeric" /></Field>
+        </div>
         {!f.gstin && (
           <Field label="State" error={error?.field('state_code')}>
             <Select value={f.state_code} onChange={set('state_code')} required>

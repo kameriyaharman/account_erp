@@ -3,8 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Company;
 use App\Models\CommissionEntry;
+use App\Models\Company;
 use App\Models\IncentiveProgram;
 use App\Models\LegalAcceptance;
 use App\Models\Partner;
@@ -236,9 +236,13 @@ class PartnerPortalController extends Controller
                 }
             }],
             'state_code' => ['required_without:gstin', 'nullable', Rule::in(array_keys(IndianStates::STATES))],
-            'plan_id' => ['required', Rule::exists('plans', 'id')->where('is_active', true)],
-            'periods' => 'required|integer|min:1|max:5',
-        ], ['mobile.regex' => 'Enter a 10-digit Indian mobile number.']);
+            'address' => 'nullable|string|max:255',
+            'city' => 'nullable|string|max:100',
+            'pincode' => ['nullable', 'regex:/^\d{6}$/'],
+            // optional: without a plan the client simply starts on the free trial; a subscription can be raised later
+            'plan_id' => ['nullable', Rule::exists('plans', 'id')->where('is_active', true)],
+            'periods' => 'nullable|integer|min:1|max:5',
+        ], ['mobile.regex' => 'Enter a 10-digit Indian mobile number.', 'pincode.regex' => 'PIN code has 6 digits.']);
         $gstin = ! empty($data['gstin']) ? strtoupper($data['gstin']) : null;
 
         // duplicate customer check: email, mobile or GSTIN already with ClearTally
@@ -259,21 +263,23 @@ class PartnerPortalController extends Controller
                 : 'This customer is already registered with ClearTally. Ask ClearTally admin if it should be mapped to you.']);
         }
 
-        $plan = Plan::findOrFail($data['plan_id']);
+        $plan = ! empty($data['plan_id']) ? Plan::findOrFail($data['plan_id']) : null;
         [$tenant, $sub, $link] = DB::transaction(function () use ($data, $p, $plan, $gstin, $setup) {
             $tenant = Tenant::create(['name' => $data['company_name'], 'plan' => 'trial', 'trial_ends_at' => now()->addDays((int) $this->svc->setting('trial_days'))->endOfDay(), 'partner_id' => $p->id, 'partner_mapped_at' => now()]);
             $user = User::create(['tenant_id' => $tenant->id, 'name' => $data['owner_name'], 'email' => $data['email'], 'phone' => $data['mobile'], 'password' => Str::random(40)]);
             $setup->create($user, [
                 'name' => $data['company_name'], 'gstin' => $gstin, 'pan' => $gstin ? Gstin::pan($gstin) : null, 'gst_type' => $gstin ? 'regular' : 'unregistered',
                 'state_code' => $gstin ? Gstin::stateCode($gstin) : $data['state_code'], 'phone' => $data['mobile'], 'email' => $data['email'],
+                'address' => $data['address'] ?? null, 'city' => $data['city'] ?? null, 'pincode' => $data['pincode'] ?? null,
             ]);
-            $sub = $this->newSubscription($tenant, $p, $plan, (int) $data['periods'], $p->user_id);
+            $sub = $plan ? $this->newSubscription($tenant, $p, $plan, (int) ($data['periods'] ?? 1), $p->user_id) : null;
 
             return [$tenant, $sub, PartnerAuthController::linkFor($user)];
         });
 
-        $this->svc->log($p, 'client_created', "{$tenant->customer_code} {$tenant->name}, plan {$sub->plan_name} ₹{$sub->amount}", $tenant->id);
-        $this->svc->notify($p, 'client', 'New customer created: '.$tenant->name, "Customer ID {$tenant->customer_code}. Free trial till ".$tenant->trial_ends_at->format('d-m-Y').". Subscription {$sub->ref} ({$sub->plan_name}, ₹".number_format($sub->amount, 2).') is waiting for payment.');
+        $this->svc->log($p, 'client_created', "{$tenant->customer_code} {$tenant->name}, ".($sub ? "plan {$sub->plan_name} ₹{$sub->amount}" : 'free trial, no plan yet'), $tenant->id);
+        $this->svc->notify($p, 'client', 'New customer created: '.$tenant->name, "Customer ID {$tenant->customer_code}. Free trial till ".$tenant->trial_ends_at->format('d-m-Y').'. '
+            .($sub ? "Subscription {$sub->ref} ({$sub->plan_name}, ₹".number_format($sub->amount, 2).') is waiting for payment.' : 'No plan chosen yet: raise a subscription from My Clients when the client is ready.'));
         $emailed = false;
         if ($mail->configured()) {
             try {

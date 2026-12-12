@@ -34,7 +34,10 @@ class AuthController extends Controller
                 }
             }],
             'state_code' => ['required_without:gstin', 'nullable', Rule::in(array_keys(IndianStates::STATES))],
-        ]);
+            'address' => 'nullable|string|max:255',
+            'city' => 'nullable|string|max:100',
+            'pincode' => ['nullable', 'regex:/^\d{6}$/'],
+        ], ['pincode.regex' => 'PIN code has 6 digits.']);
 
         [$user, $company] = DB::transaction(function () use ($data, $setup) {
             $tenant = Tenant::create(['name' => $data['business_name'], 'plan' => 'trial', 'trial_ends_at' => now()->addDays(14)]);
@@ -51,6 +54,7 @@ class AuthController extends Controller
                 'state_code' => $gstin ? Gstin::stateCode($gstin) : $data['state_code'],
                 'phone' => $data['phone'] ?? null,
                 'email' => $data['email'],
+                'address' => $data['address'] ?? null, 'city' => $data['city'] ?? null, 'pincode' => $data['pincode'] ?? null,
             ]);
 
             return [$user, $company];

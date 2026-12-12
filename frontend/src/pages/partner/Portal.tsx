@@ -204,21 +204,21 @@ export function MyClients({ renewals = false }: { renewals?: boolean }) {
   )
 }
 
-function PlanPicker({ plans, planId, periods, onPlan, onPeriods }: { plans: Plan[]; planId: string; periods: number; onPlan: (v: string) => void; onPeriods: (n: number) => void }) {
+function PlanPicker({ plans, planId, periods, onPlan, onPeriods, optional }: { plans: Plan[]; planId: string; periods: number; onPlan: (v: string) => void; onPeriods: (n: number) => void; optional?: boolean }) {
   const plan = plans.find((p) => String(p.id) === planId)
   return (
     <>
-      <Field label="Subscription plan">
-        <Select value={planId} onChange={(e) => onPlan(e.target.value)} required>
-          <option value="">Select plan</option>
+      <Field label={optional ? 'Subscription plan (optional)' : 'Subscription plan'} hint={optional && !planId ? 'Leave empty to start on the free trial. You can raise a subscription later from My Clients.' : undefined}>
+        <Select value={planId} onChange={(e) => onPlan(e.target.value)} required={!optional}>
+          <option value="">{optional ? 'No plan now (free trial only)' : 'Select plan'}</option>
           {plans.map((p) => <option key={p.id} value={p.id}>{p.name} · {inr(p.price)} for {months(p.months)}</option>)}
         </Select>
       </Field>
-      <Field label="Subscription duration">
+      {(!optional || planId) && <Field label="Subscription duration">
         <Select value={String(periods)} onChange={(e) => onPeriods(Number(e.target.value))}>
           {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{plan ? months(plan.months * n) : `${n} × plan`}{plan ? ` · ${inr(plan.price * n)}` : ''}</option>)}
         </Select>
-      </Field>
+      </Field>}
     </>
   )
 }
@@ -254,7 +254,7 @@ export function AddClient() {
   const { data: me } = usePartnerMe()
   const { data: states = [] } = useStates()
   const { data: plans } = useQuery({ queryKey: ['partner-plans'], queryFn: () => api<Plan[]>('/partner/plans') })
-  const [f, setF] = useState({ company_name: '', owner_name: '', mobile: '', email: '', gstin: '', state_code: '', plan_id: '', periods: 1 })
+  const [f, setF] = useState({ company_name: '', owner_name: '', mobile: '', email: '', gstin: '', state_code: '', address: '', city: '', pincode: '', plan_id: '', periods: 1 })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ApiError | null>(null)
   const [done, setDone] = useState<{ client: Client; invite_path: string; emailed: boolean } | null>(null)
@@ -265,7 +265,7 @@ export function AddClient() {
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setError(null)
     try {
-      const r = await post('/partner/clients', { ...f, gstin: f.gstin || null, state_code: f.state_code || null })
+      const r = await post('/partner/clients', { ...f, gstin: f.gstin || null, state_code: f.state_code || null, plan_id: f.plan_id || null, periods: f.plan_id ? f.periods : null })
       setDone(r); qc.invalidateQueries({ queryKey: ['partner-clients'] }); qc.invalidateQueries({ queryKey: ['partner-dash'] })
     } catch (err) { setError(err as ApiError) } finally { setBusy(false) }
   }
@@ -279,7 +279,7 @@ export function AddClient() {
         {done.emailed && <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">A welcome email with the login link was sent to {done.client.email}.</p>}
         <ShareLogin c={done.client} path={done.invite_path} />
         {done.client.pending_subscription && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Subscription {done.client.pending_subscription.ref} ({done.client.pending_subscription.plan}, {inr(done.client.pending_subscription.amount)}) is waiting for payment. Your commission is credited when ClearTally receives it.</p>}
-        <div className="flex gap-2"><Button onClick={() => { setDone(null); setF({ company_name: '', owner_name: '', mobile: '', email: '', gstin: '', state_code: '', plan_id: '', periods: 1 }) }}>Add another client</Button><Button variant="secondary" onClick={() => navigate('/partner/clients')}>My clients</Button></div>
+        <div className="flex gap-2"><Button onClick={() => { setDone(null); setF({ company_name: '', owner_name: '', mobile: '', email: '', gstin: '', state_code: '', address: '', city: '', pincode: '', plan_id: '', periods: 1 }) }}>Add another client</Button><Button variant="secondary" onClick={() => navigate('/partner/clients')}>My clients</Button></div>
       </Card>
     </div>
   )
@@ -287,18 +287,21 @@ export function AddClient() {
   return (
     <div className="max-w-3xl">
       <PageHeader title="Add New Client" subtitle="The client gets a free trial and their own login. You see only their contact and subscription details." />
-      {plans && plans.length === 0 && <p className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">ClearTally has not published any subscription plan yet. Please try again later.</p>}
+      {plans && plans.length === 0 && <p className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">ClearTally has not published any subscription plan yet. You can still add the client on the free trial.</p>}
       <Card className="p-5 md:p-6">
         <form onSubmit={submit} className="space-y-4">
           {error && !Object.keys(error.errors ?? {}).length && <ErrorBox error={error} />}
-          <GstinField value={f.gstin} error={error?.field('gstin')} onChange={(v) => setF((p) => ({ ...p, gstin: v }))} onResult={(r) => setF((p) => fillFromGstin(p, r, { name: 'company_name' }))} />
+          <GstinField value={f.gstin} error={error?.field('gstin')} onChange={(v) => setF((p) => ({ ...p, gstin: v }))} onResult={(r) => setF((p) => fillFromGstin(p, r, { name: 'company_name', address: 'address', city: 'city', pincode: 'pincode' }))} />
           <div className="grid gap-4 md:grid-cols-2">
             <Field label="Company name" error={error?.field('company_name')}><Input value={f.company_name} onChange={set('company_name')} required /></Field>
             <Field label="Owner name" error={error?.field('owner_name')}><Input value={f.owner_name} onChange={set('owner_name')} required /></Field>
             <Field label="Mobile number" error={error?.field('mobile')}><Input value={f.mobile} onChange={(e) => setF({ ...f, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })} inputMode="tel" required /></Field>
             <Field label="Email ID (login)" error={error?.field('email')}><Input type="email" value={f.email} onChange={set('email')} required /></Field>
+            <Field label="Address" hint={f.gstin ? 'Filled from the GSTIN when found. You can change it.' : undefined} error={error?.field('address')} className="md:col-span-2"><Input value={f.address} onChange={set('address')} placeholder="Shop / building, street, area" /></Field>
+            <Field label="City" error={error?.field('city')}><Input value={f.city} onChange={set('city')} /></Field>
+            <Field label="PIN code" error={error?.field('pincode')}><Input value={f.pincode} onChange={(e) => setF({ ...f, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) })} inputMode="numeric" /></Field>
             {!f.gstin && <Field label="State" error={error?.field('state_code')}><Select value={f.state_code} onChange={set('state_code')} required><option value="">Select state</option>{states.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}</Select></Field>}
-            <PlanPicker plans={plans ?? []} planId={f.plan_id} periods={f.periods} onPlan={(v) => setF({ ...f, plan_id: v })} onPeriods={(n) => setF({ ...f, periods: n })} />
+            <PlanPicker optional plans={plans ?? []} planId={f.plan_id} periods={f.periods} onPlan={(v) => setF({ ...f, plan_id: v })} onPeriods={(n) => setF({ ...f, periods: n })} />
           </div>
           {error?.field('plan_id') && <p className="text-sm text-red-600">{error.field('plan_id')}</p>}
           <Button size="lg" className="w-full md:w-auto" loading={busy}><UserPlus className="size-4" /> Create client</Button>
