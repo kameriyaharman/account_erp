@@ -191,4 +191,32 @@ class TallyTest extends TestCase
         $this->assertStringContainsString('PDF', $this->upload($h, '%PDF-1.4 something')->assertUnprocessable()->json('errors.file.0'));
         $this->assertStringContainsString('printed report', $this->upload($h, '<ENVELOPE><DSPVCHDATE>1-Apr</DSPVCHDATE></ENVELOPE>')->assertUnprocessable()->json('errors.file.0'));
     }
+
+    public function test_stock_journal_with_empty_ledger_tags_and_orders_left_out(): void
+    {
+        $h = $this->company('sj2@example.com');
+        $item = fn ($n, $open) => '<TALLYMESSAGE><STOCKITEM NAME="'.$n.'"><BASEUNITS>MT</BASEUNITS><OPENINGBALANCE> '.$open.' MT</OPENINGBALANCE><OPENINGRATE>100.00/MT</OPENINGRATE><OPENINGVALUE>-'.($open * 100).'</OPENINGVALUE></STOCKITEM></TALLYMESSAGE>';
+        // Tally Prime writes empty ledger lists in a stock journal
+        $sj = '<TALLYMESSAGE><VOUCHER VCHTYPE="Stock Journal" ACTION="Create"><GUID>sj-e1</GUID><DATE>20260410</DATE><VOUCHERTYPENAME>Stock Journal</VOUCHERTYPENAME><VOUCHERNUMBER>1</VOUCHERNUMBER>'
+            .'<ALLLEDGERENTRIES.LIST>      </ALLLEDGERENTRIES.LIST><LEDGERENTRIES.LIST></LEDGERENTRIES.LIST>'
+            .'<INVENTORYENTRIESOUT.LIST><STOCKITEMNAME>Lime Stone</STOCKITEMNAME><AMOUNT>4000.00</AMOUNT><ACTUALQTY> 40 MT</ACTUALQTY><ACCOUNTINGALLOCATIONS.LIST></ACCOUNTINGALLOCATIONS.LIST></INVENTORYENTRIESOUT.LIST>'
+            .'<INVENTORYENTRIESIN.LIST><STOCKITEMNAME>Quick Lime</STOCKITEMNAME><AMOUNT>-4000.00</AMOUNT><ACTUALQTY> 20 MT</ACTUALQTY><ACCOUNTINGALLOCATIONS.LIST></ACCOUNTINGALLOCATIONS.LIST></INVENTORYENTRIESIN.LIST>'
+            .'</VOUCHER></TALLYMESSAGE>';
+        $order = fn ($type) => '<TALLYMESSAGE><VOUCHER VCHTYPE="'.$type.'"><GUID>so-1</GUID><DATE>20260411</DATE><VOUCHERTYPENAME>'.$type.'</VOUCHERTYPENAME><VOUCHERNUMBER>SO1</VOUCHERNUMBER><PARTYLEDGERNAME>Asha</PARTYLEDGERNAME>'
+            .'<ALLLEDGERENTRIES.LIST><LEDGERNAME>Asha</LEDGERNAME><AMOUNT>-483000</AMOUNT></ALLLEDGERENTRIES.LIST><ALLLEDGERENTRIES.LIST><LEDGERNAME>Sales</LEDGERNAME><AMOUNT>483000</AMOUNT></ALLLEDGERENTRIES.LIST></VOUCHER></TALLYMESSAGE>';
+        $wrap = fn ($body) => '<ENVELOPE><BODY><DATA>'.$body.'</DATA></BODY></ENVELOPE>';
+
+        // an earlier (older) upload brought the order in as a sale; simulate that by importing it under a sales type name
+        $this->upload($h, $wrap($order('Sales')))->assertOk();
+        $this->assertCount(1, $this->withHeaders($h)->getJson('/api/v1/vouchers?type=sales')->json('data'));
+
+        $res = $this->upload($h, $wrap($item('Lime Stone', 100).$item('Quick Lime', 0).$sj.$order('Sales Order')))->assertOk()->json();
+        $this->assertSame([], $res['errors']);
+        $this->assertSame(1, $res['vouchers']);
+        $this->assertStringContainsString('an order in Tally', implode(' ', $res['notes']));
+        $this->assertCount(0, $this->withHeaders($h)->getJson('/api/v1/vouchers?type=sales')->json('data')); // the wrong sale is taken out
+        $stock = collect($this->withHeaders($h)->getJson('/api/v1/reports/stock?to=2027-03-31')->json());
+        $this->assertEquals(60, $stock->firstWhere('name', 'Lime Stone')['closing_qty']);
+        $this->assertEquals(20, $stock->firstWhere('name', 'Quick Lime')['closing_qty']);
+    }
 }

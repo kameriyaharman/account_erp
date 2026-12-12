@@ -606,22 +606,36 @@ class TallyService
     {
         $tallyType = trim((string) ($v->VOUCHERTYPENAME ?: $v['VCHTYPE']));
         $number = mb_substr(trim((string) $v->VOUCHERNUMBER), 0, 40);
-        if (strcasecmp((string) $v['ACTION'], 'Delete') === 0) {
-            $this->skipNotes[] = "{$tallyType} {$number}: marked for delete in the file, not imported.";
+        $guid = trim((string) ($v->GUID ?: $v['REMOTEID']));
+        $old = $guid !== '' ? Voucher::where('meta->guid', $guid)->first() : null;
+        $why = match (true) {
+            strcasecmp((string) $v['ACTION'], 'Delete') === 0 || $this->yes($v, 'ISDELETED') => 'deleted in Tally',
+            $this->yes($v, 'ISOPTIONAL') => 'marked Optional in Tally (it does not change Tally\'s balances either). Make it regular in Tally (Ctrl+L) and export again if it is real',
+            $this->yes($v, 'ISPOSTDATED') => 'post-dated in Tally, so Tally leaves it out of its reports too',
+            ($nonAcc = $this->nonAccounting($tallyType)) !== null => $nonAcc,
+            default => null,
+        };
+        if ($why !== null) {
+            // a re-upload also takes out what an earlier upload brought in by mistake
+            if ($old && ($old->meta['source'] ?? null) === 'tally') {
+                $this->vouchers->delete($old);
+                $why .= '. It was in ClearTally from an earlier upload and is now taken out';
+            }
+            $this->skipNotes[] = "{$tallyType} {$number}: {$why}.";
 
             return false;
         }
         if ($this->yes($v, 'ISCANCELLED')) {
+            if ($old && $old->status !== 'cancelled') {
+                $this->vouchers->cancel($old, 'Cancelled in Tally');
+
+                return 'cancelled';
+            }
+
             return $this->importCancelled($v, $tallyType, $number);
         }
-        if ($this->yes($v, 'ISOPTIONAL')) {
-            $this->skipNotes[] = "{$tallyType} {$number}: marked Optional in Tally (it does not change Tally's balances either), so not imported. Make it regular in Tally (Ctrl+L) and export again if it is real.";
-
-            return false;
-        }
         $type = self::TYPE_FROM_TALLY[mb_strtolower($tallyType)] ?? $this->guessType($tallyType);
-        $guid = trim((string) ($v->GUID ?: $v['REMOTEID']));
-        if ($guid !== '' && Voucher::where('meta->guid', $guid)->exists()) {
+        if ($old) {
             return false; // same Tally voucher imported before (e.g. from another export)
         }
         $date = $this->date((string) $v->DATE) ?? throw new \RuntimeException('Missing date');
@@ -630,7 +644,9 @@ class TallyService
         }
         $partyNameRaw = trim((string) $v->PARTYLEDGERNAME);
         $this->ctx = ['type' => $type, 'party' => mb_strtolower($partyNameRaw)];
-        if (! $v->xpath('ALLLEDGERENTRIES.LIST') && ! $v->xpath('LEDGERENTRIES.LIST') && ! $v->xpath('.//ACCOUNTINGALLOCATIONS.LIST')) {
+        // Tally writes empty <ALLLEDGERENTRIES.LIST> / <ACCOUNTINGALLOCATIONS.LIST> tags in stock journals: only lists that name a ledger count
+        $named = fn (string $path) => (bool) array_filter($v->xpath($path) ?: [], fn ($e) => trim((string) $e->LEDGERNAME) !== '' && abs($this->amount((string) $e->AMOUNT)) > 0.0001);
+        if (! $named('ALLLEDGERENTRIES.LIST') && ! $named('LEDGERENTRIES.LIST') && ! $named('.//ACCOUNTINGALLOCATIONS.LIST')) {
             return $this->importStockOnly($v, $tallyType, $number, $date, $guid);
         }
         if ($number !== '' && Voucher::where('type', $type)->where('number', $number)->exists()) {
@@ -646,6 +662,9 @@ class TallyService
         $tax = ['cgst' => 0.0, 'sgst' => 0.0, 'igst' => 0.0, 'cess' => 0.0];
         $lineLedgers = [];
         foreach (array_merge($v->xpath('ALLLEDGERENTRIES.LIST') ?: [], $v->xpath('LEDGERENTRIES.LIST') ?: []) as $e) {
+            if (trim((string) $e->LEDGERNAME) === '' && abs($this->amount((string) $e->AMOUNT)) < 0.0001) {
+                continue; // empty list Tally writes as a placeholder
+            }
             $this->addEntry($entries, $tax, $lineLedgers, (string) $e->LEDGERNAME, $this->amount((string) $e->AMOUNT));
         }
 
@@ -658,6 +677,9 @@ class TallyService
             $value = abs($this->amount((string) $inv->AMOUNT));
             $ledgerId = null;
             foreach ($inv->xpath('ACCOUNTINGALLOCATIONS.LIST') ?: [] as $alloc) {
+                if (trim((string) $alloc->LEDGERNAME) === '' && abs($this->amount((string) $alloc->AMOUNT)) < 0.0001) {
+                    continue;
+                }
                 $ledgerId = $this->addEntry($entries, $tax, $lineLedgers, (string) $alloc->LEDGERNAME, $this->amount((string) $alloc->AMOUNT), false);
             }
             $lines[] = [
@@ -786,6 +808,21 @@ class TallyService
         $this->madeNow[] = ['ledgers', $n];
 
         return $ledger;
+    }
+
+    /** Tally voucher types that never touch the accounts (orders, notes, memorandum…): why we leave them out, or null. */
+    private function nonAccounting(string $tallyType): ?string
+    {
+        $n = mb_strtolower($tallyType);
+
+        return match (true) {
+            str_contains($n, 'order') => 'an order in Tally (it does not change any account balance), so not imported as a bill',
+            str_contains($n, 'quotation') => 'a quotation in Tally (no effect on accounts), so not imported',
+            str_contains($n, 'memorandum') || str_contains($n, 'memo ') => 'a memorandum voucher in Tally (kept out of Tally\'s books), so not imported',
+            str_contains($n, 'reversing') => 'a reversing journal in Tally (kept out of Tally\'s books), so not imported',
+            str_contains($n, 'delivery note') || str_contains($n, 'receipt note') || str_contains($n, 'rejection') => 'a goods note in Tally (no effect on accounts), so not imported',
+            default => null,
+        };
     }
 
     private function guessType(string $name): string
