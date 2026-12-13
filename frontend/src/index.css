@@ -61,11 +61,11 @@ input, select, textarea { font-size: 16px; } /* stops iOS zoom on focus */
 .animate-rise { animation: rise .35s ease-out both; }
 
 @media print {
-  @page { size: A4; margin: 10mm; }
+  @page { size: A4; margin: 12mm 14mm; }
   /* bills and vouchers: no page margin, so the browser prints no date / URL / title; the page keeps its own white border */
   @page doc { size: A4; margin: 0; }
   .doc-page { page: doc; }
-  .print-area.doc-page { padding: 9mm 10mm !important; }
+  .print-area.doc-page { padding: 9mm 14mm !important; } /* side margin: most printers cannot print the last few mm */
   /* a bill fills the whole A4 page: the items box grows, totals and signatory sit at the bottom */
   .inv-doc { display: flex; flex-direction: column; min-height: 296mm; }
   .inv-doc > .inv-body { flex: 1 0 auto; display: flex; flex-direction: column; }
@@ -125,3 +125,4 @@ tr.row-active > td:first-child { box-shadow: inset 3px 0 0 #12245a; }
 tr.row-selected > td { background: #f1f5fd; }
 tr.row-removed > td { background: repeating-linear-gradient(135deg, #fffbeb 0 8px, #fef3c7 8px 9px); color: #92400e; font-style: italic; }
 @media print { tr.row-removed { display: none; } tr.row-active > td, tr.row-selected > td { background: none !important; box-shadow: none !important; } }
+@media print { .ewb-page { break-before: page; page-break-before: always; } }

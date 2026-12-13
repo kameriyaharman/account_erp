@@ -48,6 +48,7 @@ export async function api<T = any>(path: string, options: { method?: string; bod
       session.token = null
       if (!location.pathname.startsWith('/login')) location.href = '/login'
     }
+    if (res.status === 423 && data.company_locked) window.dispatchEvent(new CustomEvent('company-locked', { detail: data.company_id }))
     throw new ApiError(res.status, data.message ?? 'Something went wrong. Please try again.', data.errors)
   }
   return data as T

@@ -309,7 +309,7 @@ class VoucherService
             }
             $hasGst = isset($c['gst_rate']) && $c['gst_rate'] !== '' && $c['gst_rate'] !== null;
             $lines[] = [
-                'line_kind' => 'charge', 'item_id' => null, 'ledger_id' => $defaultLedger,
+                'line_kind' => 'charge', 'item_id' => null, 'ledger_id' => ! $isSalesSide && ! empty($c['ledger_id']) ? (int) $c['ledger_id'] : $defaultLedger,
                 'description' => trim((string) ($c['name'] ?? '')) ?: ($amount < 0 ? 'Discount' : 'Other charges'),
                 'hsn_sac' => $c['hsn_sac'] ?? null, 'unit' => null, 'qty' => 1, 'rate' => $amount, 'discount_percent' => 0,
                 'gst_rate' => $hasGst ? (float) $c['gst_rate'] : 0, 'cess_rate' => 0,

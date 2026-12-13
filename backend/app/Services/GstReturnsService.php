@@ -61,13 +61,21 @@ class GstReturnsService
         if ($rows->isEmpty()) {
             return collect();
         }
-        $vouchers = Voucher::with('party:id,gst_type,gstin,name')->whereIn('id', $rows->pluck('voucher_id'))->get()->keyBy('id');
+        $vouchers = Voucher::with('party:id,gst_type,gstin,name,state_code')->whereIn('id', $rows->pluck('voucher_id'))->get()->keyBy('id');
+        $home = $this->current->require()->state_code;
+        // the supplier's state decides the tax: the entry's party, else a party account in the same entry
+        $partyState = DB::table('ledger_entries as e')->join('ledgers as l', 'l.id', '=', 'e.ledger_id')
+            ->whereIn('e.voucher_id', $rows->pluck('voucher_id'))->where('l.type', 'party')
+            ->where(fn ($q) => $q->whereNotNull('l.state_code')->orWhereNotNull('l.gstin'))
+            ->get(['e.voucher_id', 'l.state_code', 'l.gstin'])
+            ->mapWithKeys(fn ($x) => [$x->voucher_id => $x->state_code ?: substr((string) $x->gstin, 0, 2)]);
 
-        return $rows->map(function ($r) use ($vouchers) {
+        return $rows->map(function ($r) use ($vouchers, $home, $partyState) {
             $v = $vouchers[$r->voucher_id];
             $tx = round((float) $r->amount, 2);
             $rate = (float) $r->rcm_rate;
-            $igst = (bool) $r->rcm_igst;
+            $state = $v->party?->state_code ?: ($v->party?->gstin ? substr($v->party->gstin, 0, 2) : null) ?: ($partyState[$r->voucher_id] ?? null);
+            $igst = $state ? $state !== $home : (bool) $r->rcm_igst;
             $tax = round($tx * $rate / 100, 2);
             $half = round($tax / 2, 2);
 

@@ -65,6 +65,7 @@ export function Admin() {
     <div>
       <PageHeader title="Master admin" subtitle="Every ClearTally account, its companies and how much it is used. Open books shows that user's dashboard, as them." />
       <ErrorBox error={error ?? actError} />
+      <LockExpired />
       {!data ? <Spinner /> : (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
@@ -134,5 +135,20 @@ export function Admin() {
         </div>
       )}
     </div>
+  )
+}
+
+/** Master admin switch: stop new entries for accounts whose plan or trial has ended. */
+function LockExpired() {
+  const qc = useQueryClient()
+  const { data } = useQuery({ queryKey: ['lock-expired'], queryFn: () => api<{ on: boolean }>('/admin/lock-expired') })
+  const [busy, setBusy] = useState(false)
+  if (!data) return null
+  const flip = async () => { setBusy(true); try { qc.setQueryData(['lock-expired'], await put('/admin/lock-expired', { on: !data.on })) } finally { setBusy(false) } }
+  return (
+    <Card className="mb-4 flex flex-wrap items-center justify-between gap-3 p-4">
+      <div className="text-sm"><b className="text-slate-900">Stop new entries when a plan or trial ends</b><p className="text-slate-500">The customer can still see and print the books, but cannot add or change entries until the plan is renewed.</p></div>
+      <button type="button" disabled={busy} onClick={flip} className={`rounded-xl px-4 py-2 text-sm font-semibold ring-1 ${data.on ? 'bg-brand-800 text-white ring-brand-800' : 'bg-white text-slate-700 ring-slate-300'}`}>{data.on ? 'On' : 'Off'}</button>
+    </Card>
   )
 }

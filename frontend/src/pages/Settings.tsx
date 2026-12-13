@@ -52,8 +52,8 @@ export function Settings() {
   const [inv, setInv] = useState({ invoice_terms: '', invoice_note: '', upi_id: '', invoice_bank_ledger_id: '', invoice_theme: 'navy', invoice_layout: 'modern', logo: '', signature: '', udyam_no: '', udyam_type: '', udyam_activity: '' })
   const [imgErr, setImgErr] = useState('')
   useEffect(() => { if (window.location.hash === '#series') setTimeout(() => document.getElementById('series')?.scrollIntoView({ behavior: 'smooth' }), 400) }, [])
-  const [opts, setOpts] = useState({ einvoice_on: false, wa_after_sale: false })
-  useEffect(() => { const st = company?.settings ?? {}; setOpts({ einvoice_on: !!st.einvoice_on, wa_after_sale: !!st.wa_after_sale }) }, [company])
+  const [opts, setOpts] = useState({ einvoice_on: false, wa_after_sale: false, show_dispatch: false, ship_same_print: false })
+  useEffect(() => { const st = company?.settings ?? {}; setOpts({ einvoice_on: !!st.einvoice_on, wa_after_sale: !!st.wa_after_sale, show_dispatch: !!st.show_dispatch, ship_same_print: !!st.ship_same_print }) }, [company])
   useEffect(() => { const st = company?.settings ?? {}; setInv({ invoice_terms: st.invoice_terms ?? DEFAULT_TERMS, invoice_note: st.invoice_note ?? 'Thank you for your business!', upi_id: st.upi_id ?? '', invoice_bank_ledger_id: st.invoice_bank_ledger_id ? String(st.invoice_bank_ledger_id) : '',
     invoice_theme: st.invoice_theme ?? 'navy', invoice_layout: st.invoice_layout ?? 'modern', logo: st.logo ?? '', signature: st.signature ?? '', udyam_no: st.udyam_no ?? '', udyam_type: st.udyam_type ?? '', udyam_activity: st.udyam_activity ?? '' }) }, [company])
   const pick = (k: 'logo' | 'signature') => async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -65,7 +65,10 @@ export function Settings() {
   const save = async () => {
     setError(null); setSaved(false)
     const settings = { ...company?.settings, ...inv, ...opts, upi_id: inv.upi_id || null, invoice_bank_ledger_id: inv.invoice_bank_ledger_id ? Number(inv.invoice_bank_ledger_id) : null, logo: inv.logo || null, signature: inv.signature || null, udyam_no: inv.udyam_no.trim().toUpperCase() || null, udyam_type: inv.udyam_type || null, udyam_activity: inv.udyam_activity || null }
-    try { await put('/company', { ...clean(f), settings }); await refresh(); setSaved(true) } catch (e) { setError(e as ApiError) }
+    // send only the settings that changed: the server keeps the rest (smaller request, logo not sent again)
+    const before: Record<string, unknown> = company?.settings ?? {}
+    const changed = Object.fromEntries(Object.entries(settings).filter(([k, val]) => JSON.stringify(val ?? null) !== JSON.stringify(before[k] ?? null)))
+    try { await put('/company', { ...clean(f), settings: changed }); await refresh(); setSaved(true) } catch (e) { setError(e as ApiError) }
   }
   return (
     <div>
@@ -130,14 +133,20 @@ export function Settings() {
           </div>
         </div>
       </Card>
+      <CompanyPassword />
       <h2 className="mb-3 mt-8 text-lg font-bold text-slate-900">Sales options</h2>
       <Card className="space-y-3 p-5">
         <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-0.5 size-4 accent-brand-700" checked={opts.einvoice_on} onChange={(e) => setOpts({ ...opts, einvoice_on: e.target.checked })} />
           <span><b className="text-slate-900">I use e-way bill / e-invoice</b><br /><span className="text-slate-500">Shows the e-way bill and e-invoice (IRN, QR) section on sale bills. Leave off if you don't need it.</span></span></label>
         <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-0.5 size-4 accent-brand-700" checked={opts.wa_after_sale} onChange={(e) => setOpts({ ...opts, wa_after_sale: e.target.checked })} />
           <span><b className="text-slate-900">Send sale invoice on WhatsApp after saving</b><br /><span className="text-slate-500">WhatsApp opens by itself with the invoice link, ready to send to the customer's number.</span></span></label>
+        <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-0.5 size-4 accent-brand-700" checked={opts.show_dispatch} onChange={(e) => setOpts({ ...opts, show_dispatch: e.target.checked })} />
+          <span><b className="text-slate-900">Show "Dispatched through" and "Destination" on invoices</b><br /><span className="text-slate-500">Adds these two boxes on sale bills (like Tally), and prints them on the invoice.</span></span></label>
+        <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-0.5 size-4 accent-brand-700" checked={opts.ship_same_print} onChange={(e) => setOpts({ ...opts, ship_same_print: e.target.checked })} />
+          <span><b className="text-slate-900">Always print "Ship to" on invoices</b><br /><span className="text-slate-500">When the customer's ship-to is the same as billing (ticked in their account), the billing address prints under Ship to too. A different ship-to address saved in the customer's account always comes on new bills by itself, and the e-way bill uses it.</span></span></label>
       </Card>
-      <div className="mt-4 flex items-center gap-3"><Button size="lg" onClick={save}>Save changes</Button>{saved && <span className="text-sm text-emerald-700">Saved</span>}</div>
+      {error && <div className="mt-4"><ErrorBox error={error} /></div>}
+      <div className="mt-4 flex items-center gap-3"><Button size="lg" onClick={save}>Save changes</Button>{saved && <span className="text-sm text-emerald-700">Saved. New bills use these settings.</span>}</div>
 
       <div id="eway"><EwaySettings /></div>
       <BankAccounts />
@@ -281,6 +290,37 @@ function BankAccounts() {
       </Card>
       {editing && <EditAccount ledger={editing} onClose={() => setEditing(null)} />}
       <AddAccount open={adding} onClose={() => setAdding(false)} kind="bank" />
+    </>
+  )
+}
+
+/** Optional password that must be typed to open this company (asked once per login, for 12 hours). */
+function CompanyPassword() {
+  const { company, refresh } = useAuth()
+  const has = !!(company as any)?.has_password
+  const [on, setOn] = useState(has)
+  const [pw, setPw] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [error, setError] = useState<ApiError | null>(null)
+  useEffect(() => setOn(has), [has])
+  const save = async () => {
+    setBusy(true); setError(null); setMsg('')
+    try { await put('/company/lock', { enabled: on, password: on ? pw : null }); await refresh(); setPw(''); setMsg(on ? 'Password set. It is asked when this company is opened.' : 'Password removed.') } catch (e) { setError(e as ApiError) } finally { setBusy(false) }
+  }
+  return (
+    <>
+      <h2 className="mb-3 mt-8 text-lg font-bold text-slate-900">Company password</h2>
+      <Card className="space-y-3 p-5">
+        <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-0.5 size-4 accent-brand-700" checked={on} onChange={(e) => setOn(e.target.checked)} />
+          <span><b className="text-slate-900">Ask a password to open this company</b><br /><span className="text-slate-500">Anyone opening {company?.name} (also from the company list) must type it first. Asked once per login.</span></span></label>
+        {on && <Field label={has ? 'New password (leave empty to keep the old one)' : 'Password'} hint="At least 4 characters"><Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} className="max-w-xs" /></Field>}
+        {error && <ErrorBox error={error} />}
+        <div className="flex items-center gap-3">
+          <Button variant="secondary" loading={busy} disabled={(on && !has && pw.length < 4) || (on === has && !pw)} onClick={save}>{on ? 'Save password' : 'Remove password'}</Button>
+          {msg && <span className="text-sm text-emerald-700">{msg}</span>}
+        </div>
+      </Card>
     </>
   )
 }

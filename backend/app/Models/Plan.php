@@ -44,7 +44,7 @@ class Plan extends Model
 
     protected function casts(): array
     {
-        return ['price' => 'float', 'gst_rate' => 'float', 'is_active' => 'boolean'];
+        return ['price' => 'float', 'gst_rate' => 'float', 'is_active' => 'boolean', 'einvoice' => 'boolean', 'eway' => 'boolean'];
     }
 
     public function partner(): BelongsTo

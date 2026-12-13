@@ -6,6 +6,8 @@ import { useAuth } from '../lib/auth'
 import { Wordmark } from './Logo'
 import { cx, Modal } from './ui'
 import { OTHER_KEYS, TALLY_KEYS, typing } from '../lib/shortcuts'
+import { CompanyLock } from './CompanyLock'
+import { PlanEndedBar } from './PlanInfo'
 
 const NAV: { to: string; label: string; icon: typeof Home; end?: boolean }[] = [
   { to: '/', label: 'Home', icon: Home, end: true },
@@ -191,7 +193,9 @@ export default function Layout() {
         {keys === 'voucher' && <p className="mt-3 text-xs text-slate-500">Press the key or click. Press ? for all shortcuts.</p>}
       </Modal>
 
+      <PlanEndedBar />
       <main className="mx-auto max-w-6xl px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-8"><ErrorBoundary resetKey={location.pathname}><Outlet /></ErrorBoundary></main>
+      <CompanyLock />
 
       {/* mobile bottom navigation */}
       <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-slate-200/70 bg-white/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden no-print">

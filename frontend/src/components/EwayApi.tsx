@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, KeyRound, RefreshCw, Truck, XCircle } from 'lucide-react'
 import { ApiError, api, post, put } from '../lib/api'
 import { Badge, Button, Card, ErrorBox, Field, Input, Modal, Select } from './ui'
+import { useAuth } from '../lib/auth'
 
 type FieldDef = [label: string, secret: boolean, hint: string]
 type Provider = { key: string; label: string; fields: Record<string, FieldDef> }
@@ -167,6 +168,17 @@ export function EwayApiPanel({ v }: { v: any }) {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState<{ message: string } | null>(null)
   const [ok, setOk] = useState('')
+  const { company } = useAuth()
+  const fromPin = String((company as any)?.pincode ?? '').replace(/\D/g, '')
+  const toPin = String(v.meta?.ship_to?.pincode || v.party?.pincode || '').replace(/\D/g, '')
+  const dist = useQuery({ queryKey: ['distance', fromPin, toPin], queryFn: () => api<{ km: number | null }>('/distance', { query: { from: fromPin, to: toPin } }), enabled: fromPin.length === 6 && toPin.length === 6, staleTime: Infinity })
+  const km = dist.data?.km
+  useEffect(() => { if (km) setT((p) => (p.distance_km ? p : { ...p, distance_km: String(km) })) }, [km])
+  const trans = useQuery({ queryKey: ['eway-transporters'], queryFn: () => api<{ name: string; id: string; vehicle_no: string }[]>('/eway-transporters'), staleTime: 60_000 })
+  const pickTransporter = (name: string) => {
+    const hit = trans.data?.find((x) => x.name.toLowerCase() === name.trim().toLowerCase())
+    setT((p) => ({ ...p, transporter: name, transporter_id: hit && !p.transporter_id ? hit.id : p.transporter_id }))
+  }
   if (!data) return null
   const acc = data.account
   const sw = data.switches ?? { eway: true, einvoice: false }
@@ -231,8 +243,11 @@ export function EwayApiPanel({ v }: { v: any }) {
           {showEway && !live && (
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <Field label="Vehicle no."><Input value={t.vehicle_no} onChange={(e) => setT({ ...t, vehicle_no: e.target.value.toUpperCase() })} placeholder="MH12AB1234" /></Field>
-              <Field label="Distance (km)" hint="Leave empty: portal works it out"><Input inputMode="numeric" value={t.distance_km} onChange={(e) => setT({ ...t, distance_km: e.target.value.replace(/\D/g, '') })} /></Field>
-              <Field label="Transporter name (optional)"><Input value={t.transporter} onChange={(e) => setT({ ...t, transporter: e.target.value })} /></Field>
+              <Field label="Distance (km)" hint={km ? `Filled from PIN ${fromPin} to ${toPin} (about ${km} km). Change it if your route differs.` : fromPin.length !== 6 ? 'Add your PIN code in Settings and the km fills by itself.' : toPin.length !== 6 ? "Add the customer's PIN code and the km fills by itself." : 'Leave empty: portal works it out'}>
+                <Input inputMode="numeric" value={t.distance_km} onChange={(e) => setT({ ...t, distance_km: e.target.value.replace(/\D/g, '') })} /></Field>
+              <Field label="Transporter name (optional)" hint={trans.data?.length ? 'Start typing: transporters from earlier bills show up.' : undefined}>
+                <Input list="eway-transporters" value={t.transporter} onChange={(e) => pickTransporter(e.target.value)} />
+                <datalist id="eway-transporters">{(trans.data ?? []).map((x) => <option key={x.name} value={x.name}>{x.id}</option>)}</datalist></Field>
               <Field label="Transporter ID (optional)"><Input value={t.transporter_id} onChange={(e) => setT({ ...t, transporter_id: e.target.value.toUpperCase() })} /></Field>
               <Field label="LR / doc no. (optional)"><Input value={t.lr_no} onChange={(e) => setT({ ...t, lr_no: e.target.value })} /></Field>
             </div>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import QRCode from 'qrcode'
 import { Mail, MapPin, Phone } from 'lucide-react'
 import type { Company } from '../lib/auth'
@@ -13,7 +13,7 @@ type Print = {
   note: string | null
   upi: string | null
   hsn_summary: { hsn_sac: string | null; gst_rate: number; taxable: number; cgst: number; sgst: number; igst: number }[]
-  ship_state?: string | null; udyam?: { no: string; type: string | null; activity: string | null } | null; balance?: { previous: number; this_bill: number; total: number } | null
+  ship_state?: string | null; ship_same?: boolean; udyam?: { no: string; type: string | null; activity: string | null } | null; balance?: { previous: number; this_bill: number; total: number } | null
   title?: string; logo?: string | null; theme?: string; layout?: string; signature?: string | null; share_path?: string | null
   company?: Company
 }
@@ -57,7 +57,10 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
   const goodsTaxable = goods.reduce((s: number, i: any) => s + n(i.taxable_value), 0)
   const goodsTax = goods.reduce((s: number, i: any) => s + n(i.cgst) + n(i.sgst) + n(i.igst), 0)
   const initials = (company?.name ?? '').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase()
-  const ship = v.meta?.ship_to
+  // "Always print Ship to" (Settings): no separate ship-to means goods go to the billing address
+  const ship = v.meta?.ship_to ?? (p.ship_same && ['sales', 'credit_note'].includes(v.type) && party.address
+    ? { name: party.name, address: party.address, city: party.city, pincode: party.pincode, gstin: party.gstin, same: true } : null)
+  const shipState = v.meta?.ship_to ? p.ship_state : party.state_name
   const hasShip = !!(ship && (ship.address || ship.name))
   const einv = v.meta?.einvoice
   const eway = v.meta?.eway
@@ -75,11 +78,13 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
 
   usePrintPage([v.number, v.party_name ?? v.party?.name].filter(Boolean).join(' - '))
 
+  // like Tally: a bill with an e-way bill prints the e-way bill on the next page
+  const ewbPage = eway?.ewb_no && eway.status !== 'CNL' && <EwayBillPage {...{ v, company, party, ship, shipState, goods, eway }} />
   if (p.layout === 'classic') {
-    return <ClassicInvoice {...{ v, p, company, title, sales, party, goods, taxedCharges, afterCharges, totalQty, goodsTaxable, goodsTax, totalTax, igst, ship, hasShip, einv, eway, fx, fm, cv, exportNote, noLabel, third }} />
+    return <><ClassicInvoice {...{ v, p, company, title, sales, party, goods, taxedCharges, afterCharges, totalQty, goodsTaxable, goodsTax, totalTax, igst, ship, shipState, hasShip, einv, eway, fx, fm, cv, exportNote, noLabel, third }} />{ewbPage}</>
   }
 
-  return (
+  return (<>
     <div style={themeVars(p.theme)} className={`print-area doc-page inv-doc relative mx-auto max-w-[860px] print:max-w-none overflow-hidden rounded-2xl bg-white text-[13px] text-slate-700 shadow-lift ring-1 ring-slate-200/70 ${p.layout === 'classic' ? 'inv-classic' : ''}`}>
       {v.status === 'cancelled' && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
@@ -142,6 +147,13 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
           </div>
         )}
 
+        {(v.meta?.dispatched_through || v.meta?.destination) && (
+          <div className="mt-3 grid gap-x-6 gap-y-1 rounded-xl border border-slate-200 px-4 py-2.5 text-[11.5px] md:grid-cols-2 print:grid-cols-2">
+            {v.meta?.dispatched_through && <p><b className="text-slate-800">Dispatched through:</b> {v.meta.dispatched_through}</p>}
+            {v.meta?.destination && <p><b className="text-slate-800">Destination:</b> {v.meta.destination}</p>}
+          </div>
+        )}
+
         {/* parties */}
         <div className="mt-6 grid gap-4 md:grid-cols-2 print:grid-cols-2">
           <div className="rounded-xl border border-slate-200 p-4">
@@ -155,7 +167,7 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
             {hasShip ? <>
               <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--inv2)]">{sales ? 'Ship to' : 'Deliver to'}</p>
               <p className="mt-1 font-display text-[15px] font-bold text-slate-900">{ship.name || party.name || v.party_name}</p>
-              <p className="text-slate-500">{fullAddr(ship.address, ship.city, p.ship_state, ship.pincode)}</p>
+              <p className="text-slate-500">{fullAddr(ship.address, ship.city, shipState, ship.pincode)}</p>
               {ship.gstin && <p className="font-semibold text-slate-800">GSTIN: <span className="font-mono">{ship.gstin}</span></p>}
             </> : <>
               <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--inv2)]">Other details</p>
@@ -303,6 +315,62 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
         <span>{sales && p.note ? p.note : 'This is a computer generated document.'}</span>
       </div>
     </div>
+    {ewbPage}
+  </>)
+}
+
+/** The e-way bill as its own A4 page after the invoice (Tally prints it the same way). */
+function EwayBillPage({ v, company, party, ship, shipState, goods, eway }: any) {
+  const hsn = [...new Set(goods.map((i: any) => i.hsn_sac).filter(Boolean))].join(', ')
+  const outward = !['purchase', 'debit_note'].includes(v.type)
+  const from = [company?.name, company?.address, [company?.city, company?.state_name].filter(Boolean).join(', ') + (company?.pincode ? ` - ${company.pincode}` : '')]
+  const toAddr = ship ?? party
+  const to = [party.name ?? v.party_name, fullAddr(toAddr.address, toAddr.city, ship ? shipState : party.state_name, toAddr.pincode)]
+  const row = (k: string, val: ReactNode) => <div className="grid grid-cols-[200px_12px_1fr] border-b border-slate-300 py-1.5 last:border-0"><span>{k}</span><span>:</span><b className="font-semibold text-black">{val || '—'}</b></div>
+  return (
+    <div className="print-area doc-page ewb-page mx-auto mt-6 max-w-[860px] rounded-2xl bg-white p-8 text-[13px] text-slate-800 shadow-lift ring-1 ring-slate-200/70 print:mt-0 print:max-w-none">
+      <div className="flex items-start justify-between gap-4 border-b-2 border-black pb-3">
+        <div>
+          <p className="text-xl font-extrabold text-black">e-Way Bill</p>
+          <p className="mt-1 text-[12px]">Doc no. {v.number} · {date(v.date)}</p>
+        </div>
+        <Qr text={[eway.ewb_no, company?.gstin, eway.ewb_date].filter(Boolean).join('/')} className="size-28" dark="#000" />
+      </div>
+      <div className="mt-3 rounded-lg border border-black px-4 py-2">
+        {row('E-Way Bill No.', <span className="font-mono text-[15px]">{eway.ewb_no}</span>)}
+        {row('E-Way Bill Date', eway.ewb_date && /^\d{4}-/.test(eway.ewb_date) ? date(eway.ewb_date) : eway.ewb_date)}
+        {row('Generated By', company?.gstin ? `${company.gstin} - ${company?.name}` : company?.name)}
+        {row('Valid Upto', eway.valid_upto)}
+      </div>
+      <p className="mt-4 font-bold text-black">Part - A</p>
+      <div className="mt-1 rounded-lg border border-black px-4 py-2">
+        {row('GSTIN of Supplier', outward ? company?.gstin : party.gstin || v.party_gstin)}
+        {row('Place of Dispatch', (outward ? from.filter(Boolean).slice(1).join(', ') : fullAddr(party.address, party.city, party.state_name, party.pincode)))}
+        {row('GSTIN of Recipient', outward ? party.gstin || v.party_gstin || 'URP' : company?.gstin)}
+        {row('Place of Delivery', outward ? to[1] : from.filter(Boolean).slice(1).join(', '))}
+        {row('Document No.', v.number)}
+        {row('Document Date', date(v.date))}
+        {row('Transaction Type', ship && !ship.same ? 'Bill To - Ship To' : 'Regular')}
+        {row('Value of Goods', `₹ ${money(v.total)}`)}
+        {row('HSN Code', hsn)}
+        {row('Reason for Transportation', outward ? 'Outward - Supply' : 'Inward - Supply')}
+        {row('Transporter', [eway.transporter, eway.transporter_id].filter(Boolean).join(' - '))}
+      </div>
+      <p className="mt-4 font-bold text-black">Part - B</p>
+      <div className="mt-1 overflow-x-auto rounded-lg border border-black">
+        <table className="w-full text-[12px]">
+          <thead><tr className="border-b border-black text-left"><th className="px-3 py-1.5">Mode</th><th className="px-3">Vehicle / Trans Doc No. & Dt.</th><th className="px-3">From</th><th className="px-3">Distance</th><th className="px-3">Entered by</th></tr></thead>
+          <tbody><tr>
+            <td className="px-3 py-1.5">Road</td>
+            <td className="px-3 font-semibold text-black">{[eway.vehicle_no, eway.lr_no && `LR ${eway.lr_no}`].filter(Boolean).join(' / ') || '—'}</td>
+            <td className="px-3">{company?.city || company?.state_name || '—'}</td>
+            <td className="px-3">{eway.distance_km ? `${eway.distance_km} km` : '—'}</td>
+            <td className="px-3">{company?.gstin || '—'}</td>
+          </tr></tbody>
+        </table>
+      </div>
+      <p className="mt-6 text-[11px] text-slate-500">Printed from ClearTally. Check the original on ewaybillgst.gov.in with the e-way bill no.</p>
+    </div>
   )
 }
 
@@ -320,7 +388,7 @@ function usePrintPage(title: string) {
 
 /** Classic layout: black and white only, rounded boxes, Tally-like order. Saves printer ink. */
 function ClassicInvoice(x: any) {
-  const { v, p, company, title, sales, party, goods, taxedCharges, afterCharges, totalQty, goodsTaxable, goodsTax, totalTax, igst, ship, hasShip, einv, eway, fx, fm, cv, exportNote, noLabel, third } = x
+  const { v, p, company, title, sales, party, goods, taxedCharges, afterCharges, totalQty, goodsTaxable, goodsTax, totalTax, igst, ship, shipState, hasShip, einv, eway, fx, fm, cv, exportNote, noLabel, third } = x
   const box = 'rounded-lg border border-black'
   const rate = (head: 'cgst' | 'sgst' | 'igst') => {
     const rs = [...new Set((p.hsn_summary ?? []).map((h: any) => n(h.gst_rate)).filter((r: number) => r > 0))] as number[]
@@ -384,6 +452,12 @@ function ClassicInvoice(x: any) {
         {(eway?.ewb_no || eway?.vehicle_no) && (
           <p className="mt-2 text-[12px]">{eway?.ewb_no && <><b>E-way bill:</b> {eway.ewb_no}{eway.ewb_date && ` (${date(eway.ewb_date)})`}</>}{eway?.ewb_no && eway?.vehicle_no && ' · '}{eway?.vehicle_no && <><b>Vehicle:</b> {[eway.vehicle_no, eway.transporter].filter(Boolean).join(', ')}</>}</p>
         )}
+        {(v.meta?.dispatched_through || v.meta?.destination) && (
+          <div className="mt-2 grid grid-cols-2 border border-black text-[12px] [&>div]:px-4 [&>div]:py-1.5 [&>div:first-child]:border-r [&>div:first-child]:border-black">
+            <div><p>Dispatched through</p><p className="font-bold">{v.meta?.dispatched_through || '—'}</p></div>
+            <div><p>Destination</p><p className="font-bold">{v.meta?.destination || '—'}</p></div>
+          </div>
+        )}
 
         {/* parties */}
         <div className="mt-4 grid gap-4 md:grid-cols-2 print:grid-cols-2">
@@ -401,7 +475,7 @@ function ClassicInvoice(x: any) {
             <div className="px-4 py-2">
               {hasShip ? <>
                 <p className="text-[15px] font-bold">{ship.name || party.name || v.party_name}</p>
-                <p>{fullAddr(ship.address, ship.city, p.ship_state, ship.pincode)}</p>
+                <p>{fullAddr(ship.address, ship.city, shipState, ship.pincode)}</p>
                 {ship.gstin && <p className="mt-1 font-bold">GSTIN: {ship.gstin}</p>}
               </> : <div className="divide-y divide-slate-300">
                 {(party.state_name || v.place_of_supply) && <p className="grid grid-cols-[120px_12px_1fr] py-1"><span>State</span><span>:</span><b>{party.state_name ?? v.place_of_supply}{party.state_code && <span className="font-normal"> ({party.state_code})</span>}</b></p>}

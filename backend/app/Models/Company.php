@@ -21,7 +21,15 @@ class Company extends Model
         'pincode', 'phone', 'email', 'books_begin', 'logo_path', 'settings',
     ];
 
-    protected $appends = ['state_name'];
+    protected $appends = ['state_name', 'has_password'];
+
+    /** The password to open this company (hashed) is never sent out; only whether there is one. */
+    protected $hidden = ['open_password'];
+
+    public function getHasPasswordAttribute(): bool
+    {
+        return ! empty($this->attributes['open_password'] ?? null);
+    }
 
     protected function casts(): array
     {

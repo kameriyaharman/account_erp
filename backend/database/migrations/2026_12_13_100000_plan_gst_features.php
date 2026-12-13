@@ -33,7 +33,11 @@ return new class extends Migration
             ['ClearTally Enterprise', 12999, 3, "12 months validity\n10 users\nMaximum 50 companies\nAll professional features\nComplete accounting solution\nAdvanced business reports\nGST features"],
         ];
         foreach ($plans as [$name, $price, $sort, $features]) {
-            if (! DB::table('plans')->whereRaw('lower(name) = ?', [strtolower($name)])->exists()) {
+            $q = fn () => DB::table('plans')->whereRaw('lower(name) = ?', [strtolower($name)]);
+            if ($q()->exists()) {
+                // already added (plan limits migration): fill the feature list if empty
+                $q()->where(fn ($w) => $w->whereNull('features')->orWhere('features', ''))->update(['features' => $features]);
+            } else {
                 DB::table('plans')->insert(['name' => $name, 'price' => $price, 'months' => 12, 'is_active' => true, 'sort' => $sort, 'gst_rate' => 18, 'features' => $features, 'created_at' => now(), 'updated_at' => now()]);
             }
         }

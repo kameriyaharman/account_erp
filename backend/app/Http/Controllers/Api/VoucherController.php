@@ -82,6 +82,7 @@ class VoucherController extends Controller
             'title' => $this->title($voucher, $company),
             'udyam' => ($settings['udyam_no'] ?? null) ? ['no' => $settings['udyam_no'], 'type' => $settings['udyam_type'] ?? null, 'activity' => $settings['udyam_activity'] ?? null] : null,
             'ship_state' => IndianStates::STATES[$voucher->meta['ship_to']['state_code'] ?? ''] ?? null,
+            'ship_same' => ! empty($settings['ship_same_print']),
             'balance' => $this->partyBalance($voucher),
             'logo' => $settings['logo'] ?? null,
             'theme' => $settings['invoice_theme'] ?? 'navy',
@@ -202,6 +203,7 @@ class VoucherController extends Controller
         $companyId = app(CurrentCompany::class)->id();
         $ledgerExists = Rule::exists('ledgers', 'id')->where('company_id', $companyId);
         $invoice = Voucher::hasLines((string) $request->input('type'));
+        $onlyCharges = in_array($request->input('type'), ['purchase', 'debit_note', 'sales', 'credit_note'], true) && empty($request->input('items')) && collect((array) $request->input('charges'))->contains(fn ($c) => (float) ($c['amount'] ?? 0) != 0);
 
         return $request->validate([
             'type' => ['required', Rule::in(Voucher::TYPES)],
@@ -216,6 +218,7 @@ class VoucherController extends Controller
             'charges.*.amount' => 'required_with:charges|numeric',
             'charges.*.gst_rate' => 'nullable|numeric|min:0|max:40',
             'charges.*.hsn_sac' => 'nullable|string|max:10',
+            'charges.*.ledger_id' => ['nullable', 'integer', $ledgerExists],
             'party_ledger_id' => [$invoice ? 'required' : 'nullable', 'integer', $ledgerExists],
             'party_name' => 'nullable|string|max:150',
             'party_gstin' => 'nullable|string|max:15',
@@ -228,7 +231,8 @@ class VoucherController extends Controller
             'round_off' => 'nullable|boolean',
             'meta' => 'nullable|array',
 
-            'items' => [$invoice ? 'required' : 'nullable', 'array', 'min:1'],
+            // an expense bill can have only charges (freight, other charges) and no item line
+            'items' => array_merge([$invoice && ! $onlyCharges ? 'required' : 'nullable', 'array'], $onlyCharges ? [] : ['min:1']),
             'items.*.item_id' => ['nullable', 'integer', Rule::exists('items', 'id')->where('company_id', $companyId)],
             'items.*.ledger_id' => ['nullable', 'integer', $ledgerExists],
             'items.*.description' => 'nullable|string|max:255',

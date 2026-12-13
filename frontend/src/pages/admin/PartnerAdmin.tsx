@@ -237,7 +237,7 @@ export function AdminCommission() {
   const save = (e: FormEvent) => { e.preventDefault(); a.run('s', () => put('/admin/partner-settings', v)).then((ok) => ok && (setS(null), inv('adm-settings'))) }
   const savePlan = (e: FormEvent) => {
     e.preventDefault()
-    a.run('p', () => (plan.id ? put(`/admin/plans/${plan.id}`, plan) : post('/admin/plans', plan))).then((ok) => ok && (setPlan(null), inv('adm-settings')))
+    a.run('p', () => { const body = { ...plan, users_limit: plan.users_limit || null, companies_limit: plan.companies_limit || null }; return plan.id ? put(`/admin/plans/${plan.id}`, body) : post('/admin/plans', body) }).then((ok) => ok && (setPlan(null), inv('adm-settings')))
   }
   return (
     <div>
@@ -245,7 +245,7 @@ export function AdminCommission() {
       <ErrorBox error={a.error} />
       <div className="grid gap-4 lg:grid-cols-[1fr_1.1fr]">
         <Card className="p-5">
-          <div className="mb-3 flex items-center justify-between"><h2 className="font-bold">Subscription plans</h2><Button variant="secondary" onClick={() => setPlan({ name: '', price: '', gst_rate: 18, months: 12, features: '', is_active: true, sort: 0 })}><Plus className="size-4" /> Add plan</Button></div>
+          <div className="mb-3 flex items-center justify-between"><h2 className="font-bold">Subscription plans</h2><Button variant="secondary" onClick={() => setPlan({ name: '', price: '', months: 12, is_active: true, sort: 0, users_limit: '', companies_limit: '', einvoice: true, eway: true, accounting: 'all', gst_rate: 18, features: '' })}><Plus className="size-4" /> Add plan</Button></div>
           {data.plans.length === 0 ? <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">No plan yet. Add at least one plan (e.g. "ClearTally Yearly", price for 12 months before GST) so partners can add clients.</p> : (
             <table className="w-full text-[13px]"><thead className="text-[11px] uppercase tracking-wider text-slate-500"><tr><th className="py-1 text-left">Plan</th><th className="text-right">Price</th><th className="text-right">Status</th></tr></thead>
               <tbody>{data.plans.map((p: any) => <tr key={p.id} className="border-t border-slate-100"><td className="py-2 pr-2 font-medium">{p.name}<span className="block text-[11px] font-normal text-slate-500">{p.months} months · GST {Number(p.gst_rate ?? 18)}%</span></td><td className="whitespace-nowrap text-right num font-semibold">{plusGst(p.price)}<span className="block text-[11px] font-normal text-slate-500">Total {inr(p.total ?? p.price)}</span></td><td className="whitespace-nowrap pl-2 text-right">{p.is_active ? <Badge tone="green">On sale</Badge> : <Badge>Hidden</Badge>}<button className="block w-full pt-1 text-right text-[12px] font-semibold text-brand-700 hover:underline" onClick={() => setPlan(p)}>Edit</button></td></tr>)}</tbody></table>
@@ -284,6 +284,12 @@ export function AdminCommission() {
           <div className="grid grid-cols-2 gap-3"><Field label="Price ₹ (before GST)"><Input type="number" step="0.01" value={plan.price} onChange={(e) => setPlan({ ...plan, price: e.target.value })} required /></Field><Field label="Months"><Input type="number" value={plan.months} onChange={(e) => setPlan({ ...plan, months: e.target.value })} required /></Field></div>
           <Field label="GST %" hint={plan.price ? `Shown as ${plusGst(plan.price)}. Customer pays ${inr(withGst(Number(plan.price), Number(plan.gst_rate ?? 18)).total)}.` : 'Price is shown as "₹2,499/- + GST".'}><Input type="number" step="0.01" value={plan.gst_rate ?? 18} onChange={(e) => setPlan({ ...plan, gst_rate: e.target.value })} required /></Field>
           <Field label="Features (one per line)" hint="Shown on the price cards on the home page."><textarea className="min-h-28 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100" value={plan.features ?? ''} onChange={(e) => setPlan({ ...plan, features: e.target.value })} placeholder={'12 months validity\n1 user\nMaximum 2 companies'} /></Field>
+          <div className="grid grid-cols-2 gap-3"><Field label="Users (empty = any)"><Input type="number" value={plan.users_limit ?? ''} onChange={(e) => setPlan({ ...plan, users_limit: e.target.value })} /></Field><Field label="Companies (empty = any)"><Input type="number" value={plan.companies_limit ?? ''} onChange={(e) => setPlan({ ...plan, companies_limit: e.target.value })} /></Field></div>
+          <div className="flex flex-wrap gap-4 text-sm">
+            <label className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-brand-800" checked={plan.einvoice !== false} onChange={(e) => setPlan({ ...plan, einvoice: e.target.checked })} /> E-invoice</label>
+            <label className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-brand-800" checked={plan.eway !== false} onChange={(e) => setPlan({ ...plan, eway: e.target.checked })} /> E-way bill</label>
+            <label className="flex items-center gap-2">Accounting <Select value={plan.accounting ?? 'all'} onChange={(e) => setPlan({ ...plan, accounting: e.target.value })} className="!h-8 !w-28 text-sm"><option value="basic">Basic</option><option value="all">All</option></Select></label>
+          </div>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-brand-800" checked={!!plan.is_active} onChange={(e) => setPlan({ ...plan, is_active: e.target.checked })} /> On sale (partners can pick it)</label>
           <Button className="w-full" loading={a.busy === 'p'}>Save plan</Button>
         </form>}

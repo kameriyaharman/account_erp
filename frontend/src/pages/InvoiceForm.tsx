@@ -29,7 +29,7 @@ const CONFIG: Record<string, { title: string; party: string; partyKind: 'custome
   purchase_order: { title: 'Purchase order', party: 'Supplier', partyKind: 'supplier', base: '/purchase-orders', priceField: 'purchase_price' },
 }
 
-type Charge = { key: number; name: string; amount: string; minus: boolean; gst: string }
+type Charge = { key: number; name: string; amount: string; minus: boolean; gst: string; ledger_id?: number | null }
 type Ship = { name: string; address: string; city: string; state_code: string; pincode: string; gstin: string }
 type EDoc = { irn: string; ack_no: string; ack_date: string; signed_qr: string; ewb_no: string; ewb_date: string; vehicle_no: string; transporter: string; transporter_id: string; distance_km: string }
 const noShip: Ship = { name: '', address: '', city: '', state_code: '', pincode: '', gstin: '' }
@@ -104,7 +104,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     if (m.tds) { setTdsOn(true); setTdsAmt(String(m.tds.amount)); if (m.tds.section) setTdsSection(m.tds.section) }
     if (m.ship_to) { setShipOn(true); setShip({ ...noShip, ...noNulls(m.ship_to) }) }
     if (m.einvoice || m.eway) { setEdocOn(true); setEdoc({ ...noEDoc, ...noNulls(m.einvoice ?? {}), ...noNulls(m.eway ?? {}) }) }
-    setCharges(v.items.filter((i: any) => i.line_kind === 'charge').map((i: any) => ({ key: seq++, name: i.description, amount: String(Math.abs(Number(i.rate))), minus: Number(i.rate) < 0, gst: i.tax_category === 'taxable' ? String(Number(i.gst_rate)) : '' })))
+    setCharges(v.items.filter((i: any) => i.line_kind === 'charge').map((i: any) => ({ key: seq++, name: i.description, amount: String(Math.abs(Number(i.rate))), minus: Number(i.rate) < 0, gst: i.tax_category === 'taxable' ? String(Number(i.gst_rate)) : '', ledger_id: i.ledger_id ?? null })))
     // a foreign-currency bill: show the rates as typed (in that currency), not the rupee value
     const fcr: (number | null)[] = m.currency?.fc_rates ?? []
     const nGoods = v.items.filter((i: any) => i.line_kind !== 'charge').length
@@ -119,6 +119,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const dist = useQuery({ queryKey: ['distance', fromPin, toPin], queryFn: () => api<{ km: number | null; message: string }>('/distance', { query: { from: fromPin, to: toPin } }),
     enabled: edocOn && fromPin.length === 6 && toPin.length === 6, staleTime: Infinity })
   const km = dist.data?.km
+  const transporters = useQuery({ queryKey: ['eway-transporters'], queryFn: () => api<{ name: string; id: string; vehicle_no: string }[]>('/eway-transporters'), enabled: edocOn, staleTime: 60_000 })
   useEffect(() => { if (km) setEdoc((e) => (e.distance_km ? e : { ...e, distance_km: String(km) })) }, [km])
   const distHint = km ? `Filled from PIN ${fromPin} to ${toPin} (about ${km} km by road). Change it if your route differs.`
     : fromPin.length !== 6 ? 'Add your business PIN code in Settings and the km fills by itself.'
@@ -202,7 +203,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       type, date: vDate, party_ledger_id: partyId, place_of_supply: pos || null, reference_no: refNo || null, reference_date: refDate || null, narration: narration || null,
       source_id: fromId ? Number(fromId) : null,
       number: number.trim() || null, tds_amount: tdsOn && (type === 'sales' || type === 'purchase') ? Number(tdsAmt || 0) || null : null, tds_section: tdsOn ? tdsSection : null, series: !id && series ? series : null,
-      charges: charges.filter((c) => Number(c.amount)).map((c) => ({ name: c.name, amount: Number(c.amount) * (c.minus ? -1 : 1), gst_rate: c.gst === '' ? null : Number(c.gst) })),
+      charges: charges.filter((c) => Number(c.amount)).map((c) => ({ name: c.name, amount: Number(c.amount) * (c.minus ? -1 : 1), gst_rate: c.gst === '' ? null : Number(c.gst), ...(purchaseSide && !c.minus && c.ledger_id ? { ledger_id: c.ledger_id } : {}) })),
       meta: {
         ...meta,
         currency: fxOn && fxRate > 0 ? { code: fxCode, rate: fxRate } : null,
@@ -419,12 +420,20 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
                     {[5, 12, 18, 28, 40].map((r) => <option key={r} value={r}>{c.minus ? `Before GST · ${r}%` : `With GST ${r}%`}</option>)}
                   </Select>
                   <button type="button" onClick={() => setCharges((cs) => cs.filter((x) => x.key !== c.key))} className="justify-self-end rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label="Remove"><Trash2 className="size-4" /></button>
+                  {purchaseSide && !c.minus && bookUnder.length > 0 && (
+                    <label className="col-span-2 flex items-center gap-2 text-xs text-slate-500 md:col-span-4">Book under
+                      <Select value={c.ledger_id ? String(c.ledger_id) : ''} onChange={(e) => upd({ ledger_id: e.target.value ? Number(e.target.value) : null })} className="!h-8 max-w-xs text-xs">
+                        <option value="">Same account as the items (purchase)</option>
+                        {bookUnder.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                      </Select></label>
+                  )}
                 </div>
               )
             })}
             <datalist id="charge-names">{CHARGE_NAMES.map((n) => <option key={n} value={n} />)}</datalist>
           </div>
         )}
+        {purchaseSide && charges.length === 0 && <p className="px-4 pt-2 text-[11.5px] text-slate-500">Only an expense bill (freight, rent, repair…)? Leave the item lines empty and add it here as a charge. No item is needed.</p>}
         <div className="flex flex-wrap gap-1 px-2 py-1">
           <button type="button" onClick={() => setCharges([...charges, { key: seq++, name: 'Freight', amount: '', minus: false, gst: '' }])} className="flex items-center gap-1 rounded-lg px-2 py-2 text-sm font-medium text-brand-700 hover:bg-brand-50"><Plus className="size-4" /> Freight / other charge</button>
           <button type="button" onClick={() => setCharges([...charges, { key: seq++, name: 'Discount', amount: '', minus: true, gst: '' }])} className="flex items-center gap-1 rounded-lg px-2 py-2 text-sm font-medium text-brand-700 hover:bg-brand-50"><Minus className="size-4" /> Discount on bill</button>
@@ -436,7 +445,8 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             <Field label="E-way bill no."><Input value={edoc.ewb_no} onChange={(e) => setEdoc({ ...edoc, ewb_no: e.target.value.replace(/\D/g, '').slice(0, 12) })} inputMode="numeric" className="font-mono" placeholder="12 digits" /></Field>
             <Field label="E-way bill date"><Input type="date" value={edoc.ewb_date} onChange={(e) => setEdoc({ ...edoc, ewb_date: e.target.value })} /></Field>
             <Field label="Vehicle no."><Input value={edoc.vehicle_no} onChange={(e) => setEdoc({ ...edoc, vehicle_no: e.target.value.toUpperCase() })} className="font-mono" placeholder="MH12AB1234" /></Field>
-            <Field label="Transporter"><Input value={edoc.transporter} onChange={(e) => setEdoc({ ...edoc, transporter: e.target.value })} /></Field>
+            <Field label="Transporter"><Input list="inv-transporters" value={edoc.transporter} onChange={(e) => { const name = e.target.value; const hit = transporters.data?.find((x) => x.name.toLowerCase() === name.trim().toLowerCase()); setEdoc({ ...edoc, transporter: name, transporter_id: hit && !edoc.transporter_id ? hit.id : edoc.transporter_id }) }} />
+              <datalist id="inv-transporters">{(transporters.data ?? []).map((x) => <option key={x.name} value={x.name}>{x.id}</option>)}</datalist></Field>
             <Field label="Transporter ID (GSTIN)"><Input value={edoc.transporter_id} onChange={(e) => setEdoc({ ...edoc, transporter_id: e.target.value.toUpperCase() })} className="font-mono" maxLength={15} /></Field>
             <Field label="Distance (km)" hint={distHint}>
               <div className="flex gap-2">
@@ -456,6 +466,12 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-3">
+          {salesSide && company?.settings?.show_dispatch && (
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Dispatched through"><Input value={meta.dispatched_through ?? ''} onChange={(e) => setMeta({ ...meta, dispatched_through: e.target.value })} placeholder="e.g. By road, courier" /></Field>
+              <Field label="Destination"><Input value={meta.destination ?? ''} onChange={(e) => setMeta({ ...meta, destination: e.target.value })} placeholder={(shipOn && ship.city) || (party as any)?.city || 'City'} /></Field>
+            </div>
+          )}
           <Field label="Note (optional)"><Input data-after-lines="" value={narration} onChange={(e) => setNarration(e.target.value)} placeholder="Shown on the invoice" /></Field>
           {(salesSide || ['quotation', 'proforma', 'sales_order'].includes(type)) && banks.length > 1 && (
             <Field label="Bank shown on this bill" hint="For customers who pay into a different bank">
