@@ -125,3 +125,4 @@ tr.row-active > td:first-child { box-shadow: inset 3px 0 0 #12245a; }
 tr.row-selected > td { background: #f1f5fd; }
 tr.row-removed > td { background: repeating-linear-gradient(135deg, #fffbeb 0 8px, #fef3c7 8px 9px); color: #92400e; font-style: italic; }
 @media print { tr.row-removed { display: none; } tr.row-active > td, tr.row-selected > td { background: none !important; box-shadow: none !important; } }
+@media print { .ewb-page { break-before: page; page-break-before: always; } }

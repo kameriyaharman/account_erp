@@ -130,8 +130,8 @@ class EInvoiceJson
         ];
         if ($ship && ($ship['address'] ?? '')) {
             $json['ShipDtls'] = array_filter([
-                'Gstin' => $ship['gstin'] ?: null, 'LglNm' => $ship['name'] ?: ($v->party?->name), 'Addr1' => $this->addr($ship['address']),
-                'Loc' => $this->loc($ship['city'] ?? null, $ship['address'] ?? null, $ship['state_code'] ?: $pos), 'Pin' => $this->pin($ship['pincode'] ?? null), 'Stcd' => $ship['state_code'] ?: $pos,
+                'Gstin' => ($ship['gstin'] ?? null) ?: null, 'LglNm' => ($ship['name'] ?? null) ?: ($v->party?->name), 'Addr1' => $this->addr($ship['address']),
+                'Loc' => $this->loc($ship['city'] ?? null, $ship['address'] ?? null, ($ship['state_code'] ?? null) ?: $pos), 'Pin' => $this->pin($ship['pincode'] ?? null), 'Stcd' => ($ship['state_code'] ?? null) ?: $pos,
             ], fn ($x) => $x !== null && $x !== '');
         }
         $eway = $v->meta['eway'] ?? null;
@@ -158,6 +158,8 @@ class EInvoiceJson
         // distance 0 = the e-way bill portal works out the PIN-to-PIN distance itself
         $s = $j['SellerDtls'];
         $b = $j['BuyerDtls'];
+        // goods go to the ship-to address when there is one ("Bill to - Ship to")
+        $to = $j['ShipDtls'] ?? null;
         $bill = [
             'userGstin' => $company->gstin,
             'supplyType' => in_array($v->type, ['purchase', 'debit_note'], true) ? 'I' : 'O',
@@ -167,11 +169,12 @@ class EInvoiceJson
             },
             'docNo' => $v->number,
             'docDate' => $v->date->format('d/m/Y'),
-            'transType' => 1,
+            'transType' => $to ? 2 : 1,
             'fromGstin' => $s['Gstin'] ?? 'URP', 'fromTrdName' => $s['TrdNm'] ?? '', 'fromAddr1' => $s['Addr1'] ?? '', 'fromAddr2' => $s['Addr2'] ?? '',
             'fromPlace' => $s['Loc'] ?? '', 'fromPincode' => $s['Pin'] ?? 0, 'fromStateCode' => (int) ($s['Stcd'] ?? 0), 'actualFromStateCode' => (int) ($s['Stcd'] ?? 0),
             'toGstin' => $b['Gstin'] ?? 'URP', 'toTrdName' => $b['TrdNm'] ?? '', 'toAddr1' => $b['Addr1'] ?? '', 'toAddr2' => $b['Addr2'] ?? '',
             'toPlace' => $b['Loc'] ?? '', 'toPincode' => $b['Pin'] ?? 0, 'toStateCode' => (int) ($b['Pos'] ?? 0), 'actualToStateCode' => (int) ($b['Pos'] ?? 0),
+            ...($to ? ['toAddr1' => $to['Addr1'] ?? '', 'toAddr2' => $to['Addr2'] ?? '', 'toPlace' => $to['Loc'] ?? '', 'toPincode' => $to['Pin'] ?? 0, 'actualToStateCode' => (int) ($to['Stcd'] ?? $b['Pos'] ?? 0)] : []),
             'totalValue' => $j['ValDtls']['AssVal'], 'cgstValue' => $j['ValDtls']['CgstVal'], 'sgstValue' => $j['ValDtls']['SgstVal'],
             'igstValue' => $j['ValDtls']['IgstVal'], 'cessValue' => $j['ValDtls']['CesVal'], 'OthValue' => $j['ValDtls']['OthChrg'],
             'totInvValue' => $j['ValDtls']['TotInvVal'],

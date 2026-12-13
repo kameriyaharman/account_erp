@@ -82,6 +82,7 @@ class VoucherController extends Controller
             'title' => $this->title($voucher, $company),
             'udyam' => ($settings['udyam_no'] ?? null) ? ['no' => $settings['udyam_no'], 'type' => $settings['udyam_type'] ?? null, 'activity' => $settings['udyam_activity'] ?? null] : null,
             'ship_state' => IndianStates::STATES[$voucher->meta['ship_to']['state_code'] ?? ''] ?? null,
+            'ship_same' => ! empty($settings['ship_same_print']),
             'balance' => $this->partyBalance($voucher),
             'logo' => $settings['logo'] ?? null,
             'theme' => $settings['invoice_theme'] ?? 'navy',

@@ -466,6 +466,12 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-3">
+          {salesSide && company?.settings?.show_dispatch && (
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Dispatched through"><Input value={meta.dispatched_through ?? ''} onChange={(e) => setMeta({ ...meta, dispatched_through: e.target.value })} placeholder="e.g. By road, courier" /></Field>
+              <Field label="Destination"><Input value={meta.destination ?? ''} onChange={(e) => setMeta({ ...meta, destination: e.target.value })} placeholder={(shipOn && ship.city) || (party as any)?.city || 'City'} /></Field>
+            </div>
+          )}
           <Field label="Note (optional)"><Input data-after-lines="" value={narration} onChange={(e) => setNarration(e.target.value)} placeholder="Shown on the invoice" /></Field>
           {(salesSide || ['quotation', 'proforma', 'sales_order'].includes(type)) && banks.length > 1 && (
             <Field label="Bank shown on this bill" hint="For customers who pay into a different bank">
