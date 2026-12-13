@@ -43,21 +43,22 @@ export function ItemForm() {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const { data: units = [] } = useUnits()
+  const { data: allItems = [] } = useItems()
   const existing = useQuery({ queryKey: ['item', id], queryFn: () => api<Item>(`/items/${id}`), enabled: !!id })
-  const [f, setF] = useState({ name: '', type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', sale_price: '', purchase_price: '', price_includes_tax: false, alt_on: false, alt_unit: '', alt_factor: '', opening_qty: '', opening_value: '', reorder_level: '', sku: '', barcode: '', batch_fields: [] as string[] })
+  const [f, setF] = useState({ name: '', type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', sale_price: '', purchase_price: '', price_includes_tax: false, alt_on: false, alt_unit: '', alt_factor: '', opening_qty: '', opening_value: '', reorder_level: '', sku: '', barcode: '', batch_fields: [] as string[], item_kind: '', makes_item_id: '', makes_qty: '' })
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((p) => ({ ...p, [k]: e.target.value }))
 
   useEffect(() => {
     const i = existing.data
-    if (i) setF({ name: i.name, type: i.type, hsn_sac: i.hsn_sac ?? '', unit_id: i.unit_id ? String(i.unit_id) : '', gst_rate: String(Number(i.gst_rate)), sale_price: String(Number(i.sale_price) || ''), purchase_price: String(Number(i.purchase_price) || ''), price_includes_tax: i.price_includes_tax, alt_on: !!i.alt_unit, alt_unit: i.alt_unit ?? '', alt_factor: i.alt_factor ? String(Number(i.alt_factor)) : '', opening_qty: String(Number(i.opening_qty) || ''), opening_value: String(Number(i.opening_value) || ''), reorder_level: i.reorder_level ? String(Number(i.reorder_level)) : '', sku: i.sku ?? '', barcode: i.barcode ?? '', batch_fields: i.batch_fields ?? [] })
+    if (i) setF({ name: i.name, type: i.type, hsn_sac: i.hsn_sac ?? '', unit_id: i.unit_id ? String(i.unit_id) : '', gst_rate: String(Number(i.gst_rate)), sale_price: String(Number(i.sale_price) || ''), purchase_price: String(Number(i.purchase_price) || ''), price_includes_tax: i.price_includes_tax, alt_on: !!i.alt_unit, alt_unit: i.alt_unit ?? '', alt_factor: i.alt_factor ? String(Number(i.alt_factor)) : '', opening_qty: String(Number(i.opening_qty) || ''), opening_value: String(Number(i.opening_value) || ''), reorder_level: i.reorder_level ? String(Number(i.reorder_level)) : '', sku: i.sku ?? '', barcode: i.barcode ?? '', batch_fields: i.batch_fields ?? [], item_kind: i.item_kind ?? '', makes_item_id: i.makes_item_id ? String(i.makes_item_id) : '', makes_qty: i.makes_qty ? String(Number(i.makes_qty)) : '' })
   }, [existing.data])
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setError(null)
     const { alt_on, ...rest } = f
-    const body = { ...rest, alt_unit: alt_on && f.alt_unit ? f.alt_unit : null, alt_factor: alt_on && f.alt_unit ? f.alt_factor || null : null, unit_id: f.unit_id || null, sale_price: f.sale_price || 0, purchase_price: f.purchase_price || 0, opening_qty: f.opening_qty || 0, opening_value: f.opening_value || 0, reorder_level: f.reorder_level || null }
+    const body = { ...rest, alt_unit: alt_on && f.alt_unit ? f.alt_unit : null, alt_factor: alt_on && f.alt_unit ? f.alt_factor || null : null, unit_id: f.unit_id || null, sale_price: f.sale_price || 0, purchase_price: f.purchase_price || 0, opening_qty: f.opening_qty || 0, opening_value: f.opening_value || 0, reorder_level: f.reorder_level || null, item_kind: f.item_kind || null, makes_item_id: f.item_kind === 'raw' && f.makes_item_id ? Number(f.makes_item_id) : null, makes_qty: f.item_kind === 'raw' && f.makes_item_id ? f.makes_qty || 1 : null }
     try {
       id ? await put(`/items/${id}`, body) : await post('/items', body)
       qc.invalidateQueries({ queryKey: ['items'] })
@@ -100,6 +101,28 @@ export function ItemForm() {
             <Field label="Alert me below (qty)"><Input value={f.reorder_level} onChange={set('reorder_level')} inputMode="decimal" /></Field>
             <Field label="Item code / SKU"><Input value={f.sku} onChange={set('sku')} /></Field>
             <Field label="Barcode"><Input value={f.barcode} onChange={set('barcode')} /></Field>
+            <div className="rounded-xl border border-slate-200 p-3 md:col-span-3">
+              <p className="text-sm font-medium text-slate-700">Raw material or finished goods</p>
+              <p className="mb-2 text-xs text-slate-500">For making goods. Example: 1 bread makes 10 sandwiches. In the stock journal, the finished goods fill in by themselves when you use this raw material.</p>
+              <div className="grid gap-3 md:grid-cols-[180px_minmax(0,1fr)_140px]">
+                <Field label="This item is">
+                  <Select value={f.item_kind} onChange={(e) => setF({ ...f, item_kind: e.target.value })}>
+                    <option value="">Normal item</option>
+                    <option value="raw">Raw material</option>
+                    <option value="finished">Finished goods</option>
+                  </Select>
+                </Field>
+                {f.item_kind === 'raw' && <>
+                  <Field label="1 unit of this makes" error={error?.field('makes_item_id')}>
+                    <Select value={f.makes_item_id} onChange={(e) => setF({ ...f, makes_item_id: e.target.value })}>
+                      <option value="">Pick the finished item</option>
+                      {allItems.filter((x) => x.type === 'goods' && String(x.id) !== id).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                    </Select>
+                  </Field>
+                  <Field label="How many" error={error?.field('makes_qty')}><Input value={f.makes_qty} onChange={set('makes_qty')} inputMode="decimal" placeholder="e.g. 10" /></Field>
+                </>}
+              </div>
+            </div>
             <div className="rounded-xl border border-slate-200 p-3 md:col-span-3">
               <p className="text-sm font-medium text-slate-700">Track this item by</p>
               <p className="mb-2 text-xs text-slate-500">Tick only what you need. Ticked boxes show on bills, stock journal and the printed invoice; the rest stay hidden.</p>

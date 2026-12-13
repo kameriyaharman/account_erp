@@ -11,7 +11,7 @@ import { batchText } from '../components/InvoicePrint'
 import type { Company } from '../lib/auth'
 import { useSaveKeys } from '../lib/shortcuts'
 
-type Row = { item_id: number | null; qty: string; rate: string; batch_no: string; lot_no: string; mfg_date: string; exp_date: string }
+type Row = { item_id: number | null; qty: string; rate: string; batch_no: string; lot_no: string; mfg_date: string; exp_date: string; auto?: boolean }
 const blank = (): Row => ({ item_id: null, qty: '', rate: '', batch_no: '', lot_no: '', mfg_date: '', exp_date: '' })
 
 /**
@@ -50,6 +50,27 @@ export function StockJournalForm() {
   })
   const unit = (itemId: number | null) => items.find((i) => i.id === itemId)?.unit?.name ?? ''
   const qtyRefs = useRef<Record<string, HTMLInputElement | null>>({})
+  // raw material picked on the used-up side: fill its finished goods on the made side (1 bread -> 10 sandwiches).
+  // A filled row stays editable; once the user changes it, it is left alone.
+  const setOutAuto = (rows: Row[]) => {
+    setOut(rows)
+    const need = new Map<number, number>()
+    for (const r of rows) {
+      const it = items.find((x) => x.id === r.item_id)
+      if (it?.item_kind !== 'raw' || !it.makes_item_id || !(Number(r.qty) > 0)) continue
+      need.set(it.makes_item_id, (need.get(it.makes_item_id) ?? 0) + Number(r.qty) * Number(it.makes_qty || 1))
+    }
+    setInn((cur) => {
+      let next = cur.filter((r) => !r.auto || (r.item_id && need.has(r.item_id)))
+      need.forEach((q, itemId) => {
+        const qty = String(Math.round(q * 1000) / 1000)
+        const at = next.findIndex((r) => r.item_id === itemId)
+        if (at >= 0) { if (next[at].auto) next = next.map((r, j) => (j === at ? { ...r, qty } : r)) }
+        else next = [...next.filter((r) => r.item_id || r.qty), { ...blank(), item_id: itemId, qty, auto: true }]
+      })
+      return next.length ? next : [blank()]
+    })
+  }
   const value = (rows: Row[]) => rows.reduce((s, r) => s + Number(r.qty || 0) * Number(r.rate || 0), 0)
 
   const save = async () => {
@@ -81,7 +102,7 @@ export function StockJournalForm() {
       </div>
       <div className="hidden grid-cols-[minmax(0,1fr)_130px_120px_36px] gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 md:grid"><span>Item</span><span className="text-right">Quantity</span><span className="text-right">Rate ₹</span><span /></div>
       {rows.map((r, i) => {
-        const upd = (patch: Partial<Row>) => set(rows.map((x, j) => (j === i ? { ...x, ...patch } : x)))
+        const upd = (patch: Partial<Row>) => set(rows.map((x, j) => (j === i ? { ...x, ...patch, ...(direction === 'in' && ('qty' in patch || 'item_id' in patch) ? { auto: false } : {}) } : x)))
         const it = items.find((x) => x.id === r.item_id)
         const have = inHand(r.item_id)
         const short = r.item_id && direction === 'out' && have !== undefined && Number(r.qty) > have
@@ -92,6 +113,7 @@ export function StockJournalForm() {
             <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_32px] items-start gap-2 md:grid-cols-[minmax(0,1fr)_130px_120px_36px]">
               <div className="col-span-2 min-w-0 md:col-span-1">
                 <Picker value={r.item_id} options={opts} placeholder="Search item" onChange={(itemId) => { upd({ item_id: itemId }); setTimeout(() => qtyRefs.current[key]?.focus(), 30) }} />
+                {r.auto && <p className="mt-1 text-[11.5px] font-medium text-teal-700">Filled from the raw material. You can change it.</p>}
                 {r.item_id && <p className="mt-1 text-[11.5px] text-slate-500">In stock: <b className={have !== undefined && have <= 0 ? 'text-red-600' : 'text-slate-700'}>{have ?? '—'} {unit(r.item_id)}</b></p>}
               </div>
               <button type="button" onClick={() => set(rows.length > 1 ? rows.filter((_, j) => j !== i) : [blank()])} className="p-2 text-slate-400 hover:text-red-600 md:order-last" aria-label="Remove"><Trash2 className="size-4" /></button>
@@ -130,7 +152,7 @@ export function StockJournalForm() {
           <Field label="Date"><Input type="date" value={vDate} onChange={(e) => setVDate(e.target.value)} /></Field>
           <Field label="Note (optional)"><Input value={narration} onChange={(e) => setNarration(e.target.value)} placeholder="e.g. 50 kg sugar packed into 1 kg packets" /></Field>
         </Card>
-        {side('Used up (stock goes out)', 'Raw material used, item repacked, or damaged stock written off. Leave the rate empty to use the average cost.', out, setOut, 'Avg. cost', 'out')}
+        {side('Used up (stock goes out)', 'Raw material used, item repacked, or damaged stock written off. Leave the rate empty to use the average cost.', out, setOutAuto, 'Avg. cost', 'out')}
         {side('Made / received (stock comes in)', 'Finished goods or new packs. Leave the rate empty to share the used-up value across these items.', inn, setInn, 'Auto', 'in')}
       </div>
       <Button size="lg" className="mt-4 w-full" onClick={save} disabled={busy}>Save stock journal</Button>

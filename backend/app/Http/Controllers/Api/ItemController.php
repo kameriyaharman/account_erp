@@ -105,6 +105,9 @@ class ItemController extends Controller
             'track_stock' => 'nullable|boolean',
             'batch_fields' => 'nullable|array',
             'batch_fields.*' => 'in:batch,lot,mfg,expiry',
+            'item_kind' => 'nullable|in:raw,finished',
+            'makes_item_id' => ['nullable', 'integer', Rule::exists('items', 'id')->where('company_id', app(CurrentCompany::class)->id())],
+            'makes_qty' => 'nullable|required_with:makes_item_id|numeric|gt:0',
             'is_active' => 'nullable|boolean',
         ]);
     }

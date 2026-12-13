@@ -2,7 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Models\PlatformSetting;
+use App\Models\Tenant;
+use App\Support\PlanAccess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Tests\TestCase;
 
 class CompanySettingsTest extends TestCase
@@ -28,20 +32,33 @@ class CompanySettingsTest extends TestCase
         $this->assertTrue($this->withHeaders($h)->getJson('/api/v1/company')->assertOk()->json('company.has_password')); // the one who set it stays in
         $this->assertArrayNotHasKey('open_password', $this->withHeaders($h)->getJson('/api/v1/company')->json('company'));
 
-        \Illuminate\Support\Facades\Cache::flush(); // a new session
+        Cache::flush(); // a new session
         $this->withHeaders($h)->getJson('/api/v1/reports/dashboard')->assertStatus(423)->assertJson(['company_locked' => true]);
         $this->withHeaders($h)->postJson("/api/v1/companies/{$r['company_id']}/unlock", ['password' => 'nope'])->assertStatus(422);
         $this->withHeaders($h)->postJson("/api/v1/companies/{$r['company_id']}/unlock", ['password' => '4321'])->assertOk();
         $this->withHeaders($h)->getJson('/api/v1/reports/dashboard')->assertOk();
 
         // trial over + master admin switched the stop on: reading works, saving does not
-        \App\Models\Tenant::query()->update(['trial_ends_at' => now()->subDay()]);
-        \App\Models\PlatformSetting::put(\App\Support\PlanAccess::LOCK_SETTING, '1');
+        Tenant::query()->update(['trial_ends_at' => now()->subDay()]);
+        PlatformSetting::put(PlanAccess::LOCK_SETTING, '1');
         $this->withHeaders($h)->getJson('/api/v1/reports/dashboard')->assertOk();
         $this->withHeaders($h)->postJson('/api/v1/ledgers', ['name' => 'X'])->assertStatus(402)->assertJson(['plan_expired' => true]);
         $plan = $this->withHeaders($h)->getJson('/api/v1/my-plan')->assertOk()->json();
         $this->assertSame('expired', $plan['status']);
         $this->assertTrue($plan['read_only']);
         $this->assertCount(3, $plan['plans']);
+    }
+
+    public function test_raw_material_saves_what_it_makes(): void
+    {
+        $r = $this->postJson('/api/v1/auth/register', ['name' => 'O', 'email' => 'raw@example.com', 'password' => 'secret123', 'business_name' => 'Raw Co', 'state_code' => '27'])->assertCreated()->json();
+        $h = ['Authorization' => "Bearer {$r['token']}", 'X-Company-Id' => $r['company_id']];
+        $sw = $this->withHeaders($h)->postJson('/api/v1/items', ['name' => 'Sandwich', 'type' => 'goods', 'gst_rate' => 5, 'item_kind' => 'finished'])->assertCreated()->json('id');
+        $br = $this->withHeaders($h)->postJson('/api/v1/items', ['name' => 'Bread', 'type' => 'goods', 'gst_rate' => 0, 'item_kind' => 'raw', 'makes_item_id' => $sw, 'makes_qty' => 10])->assertCreated()->json('id');
+        $item = $this->withHeaders($h)->getJson("/api/v1/items/$br")->assertOk()->json();
+        $this->assertSame('raw', $item['item_kind']);
+        $this->assertSame($sw, $item['makes_item_id']);
+        $this->assertEquals(10, $item['makes_qty']);
+        $this->withHeaders($h)->postJson('/api/v1/items', ['name' => 'Bad', 'type' => 'goods', 'gst_rate' => 0, 'item_kind' => 'raw', 'makes_item_id' => 999999, 'makes_qty' => 2])->assertStatus(422);
     }
 }
