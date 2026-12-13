@@ -125,7 +125,11 @@ class GstReturnsService
                 'description' => $r->description, 'account' => $r->account, 'txval' => round((float) $r->taxable_value, 2)])->all();
     }
 
-    public function gstr3b(string $from, string $to): array
+    /**
+     * Bill lines of the period sorted into the GSTR-3B boxes. The same sorting feeds the return and
+     * the "tap an amount" list of bills behind it, so the two always agree.
+     */
+    private function buckets(string $from, string $to): array
     {
         $company = $this->current->require();
         $all = $this->lines($from, $to);
@@ -135,30 +139,57 @@ class GstReturnsService
         $zero = fn ($l) => $l->export || $l->sez;
         $nilLike = fn ($l) => in_array($l->category, ['nil', 'exempt'], true) || ($l->category === 'taxable' && $l->rate == 0 && ! $zero($l));
         $taxableOut = $out->filter(fn ($l) => in_array($l->category, ['taxable', 'zero_rated'], true) && ! $nilLike($l));
+        $noCredit = in_array($company->gst_type, ['composition', 'unregistered'], true);
+        $itcLines = $noCredit ? collect() : $in;
+        $imports = $itcLines->filter(fn ($l) => $l->export);
+        $inNil = $in->filter($nilLike);
+
+        return [
+            '3.1a' => $taxableOut->reject($zero), '3.1b' => $taxableOut->filter($zero), '3.1c' => $out->filter($nilLike),
+            '3.1d' => $in->where('rcm', true), '3.1e' => $out->where('category', 'non_gst'),
+            '3.2' => $taxableOut->reject($zero)->filter(fn ($l) => $l->inter && ! $l->registered),
+            '4a1' => $imports->reject(fn ($l) => $l->rcm), '4a2' => $imports->filter(fn ($l) => $l->rcm),
+            '4a3' => $itcLines->filter(fn ($l) => $l->rcm && ! $l->export), '4a5' => $itcLines->reject(fn ($l) => $l->rcm || $l->export),
+            '5nil' => $inNil, '5ngst' => $in->where('category', 'non_gst'),
+            '_no_credit' => $noCredit,
+        ];
+    }
+
+    /** The bills behind one GSTR-3B box (e.g. 3.1a), for "tap an amount". */
+    public function gstr3bLines(string $from, string $to, string $key): Collection
+    {
+        $b = $this->buckets($from, $to);
+        abort_unless(isset($b[$key]) && $key[0] !== '_', 404);
+
+        return $b[$key];
+    }
+
+    public function gstr3b(string $from, string $to): array
+    {
+        $company = $this->current->require();
+        $b = $this->buckets($from, $to);
 
         $s31 = [
-            'a' => $this->sum($taxableOut->reject($zero)),
-            'b' => $this->sum($taxableOut->filter($zero)),
-            'c' => $this->sum($out->filter($nilLike)),
-            'd' => $this->sum($in->where('rcm', true)),
-            'e' => $this->sum($out->where('category', 'non_gst')),
+            'a' => $this->sum($b['3.1a']),
+            'b' => $this->sum($b['3.1b']),
+            'c' => $this->sum($b['3.1c']),
+            'd' => $this->sum($b['3.1d']),
+            'e' => $this->sum($b['3.1e']),
         ];
 
         // 3.2: inter-state supplies to unregistered persons, by place of supply
-        $s32 = $taxableOut->reject($zero)->filter(fn ($l) => $l->inter && ! $l->registered)->groupBy('pos')
+        $s32 = $b['3.2']->groupBy('pos')
             ->map(fn ($g, $pos) => ['pos' => $pos, 'state' => IndianStates::STATES[$pos] ?? $pos, 'txval' => round($g->sum('txval'), 2), 'igst' => round($g->sum('igst'), 2)])
             ->values();
 
         // 4: input tax credit
-        $noCredit = in_array($company->gst_type, ['composition', 'unregistered'], true);
-        $itcLines = $noCredit ? collect() : $in;
-        $imports = $itcLines->filter(fn ($l) => $l->export);
+        $noCredit = $b['_no_credit'];
         $itc = [
-            'import_goods' => $this->sum($imports->reject(fn ($l) => $l->rcm)),
-            'import_services' => $this->sum($imports->filter(fn ($l) => $l->rcm)),
-            'rcm' => $this->sum($itcLines->filter(fn ($l) => $l->rcm && ! $l->export)),
+            'import_goods' => $this->sum($b['4a1']),
+            'import_services' => $this->sum($b['4a2']),
+            'rcm' => $this->sum($b['4a3']),
             'isd' => $this->zeroRow(),
-            'other' => $this->sum($itcLines->reject(fn ($l) => $l->rcm || $l->export)),
+            'other' => $this->sum($b['4a5']),
         ];
         $available = $this->zeroRow();
         foreach ($itc as $row) {
@@ -173,10 +204,11 @@ class GstReturnsService
         }
 
         // 5: exempt, nil and non-GST inward supplies
-        $inNil = $in->filter($nilLike);
+        $inNil = $b['5nil'];
+        $nonGst = $b['5ngst'];
         $s5 = [
             'nil_exempt' => ['inter' => round($inNil->where('inter', true)->sum('txval'), 2), 'intra' => round($inNil->where('inter', false)->sum('txval'), 2)],
-            'non_gst' => ['inter' => round($in->where('category', 'non_gst')->where('inter', true)->sum('txval'), 2), 'intra' => round($in->where('category', 'non_gst')->where('inter', false)->sum('txval'), 2)],
+            'non_gst' => ['inter' => round($nonGst->where('inter', true)->sum('txval'), 2), 'intra' => round($nonGst->where('inter', false)->sum('txval'), 2)],
         ];
 
         // 6.1: payment. Liability on own supplies (3.1 a + b) can use credit; RCM (3.1 d) is paid in cash.
@@ -327,12 +359,28 @@ class GstReturnsService
         return strtoupper((string) $gstin).'|'.$n;
     }
 
-    /** Portal documents for the month next to the purchase bills in the books, with the match result. */
-    public function gstr2a(string $period): array
+    /** Purchase / debit note lines with tax, for "tap an amount" on GSTR-2A. */
+    public function purchaseTaxLines(string $from, string $to): Collection
     {
-        $import = Gstr2aImport::where('period', $period)->first();
-        $from = Carbon::parse("{$period}-01")->toDateString();
-        $to = Carbon::parse("{$period}-01")->endOfMonth()->toDateString();
+        return $this->lines($from, $to)->filter(fn ($l) => ! $l->sales && abs($l->igst + $l->cgst + $l->sgst + $l->cess) >= 0.01)->values();
+    }
+
+    /**
+     * Portal documents for the period next to the purchase bills in the books, with the match result.
+     * Without an uploaded portal file, the taxed purchases of the books are listed (status in_books).
+     */
+    public function gstr2a(string $from, string $to): array
+    {
+        $months = [];
+        for ($m = Carbon::parse($from)->startOfMonth(); $m->lte(Carbon::parse($to)); $m->addMonth()) {
+            $months[] = $m->format('Y-m');
+        }
+        $imports = Gstr2aImport::whereIn('period', $months)->get();
+        $import = $imports->isEmpty() ? null : (object) [
+            'invoices' => $imports->flatMap(fn ($i) => $i->invoices ?? [])->all(),
+            'kind' => $imports->first()->kind, 'file_name' => $imports->pluck('file_name')->implode(', '), 'updated_at' => $imports->max('updated_at'),
+        ];
+        $period = count($months) === 1 ? $months[0] : "{$from} to {$to}";
         $books = Voucher::whereIn('type', ['purchase', 'debit_note'])->where('status', 'posted')->whereBetween('date', [$from, $to])
             ->orderBy('date')->get()->map(fn ($v) => [
                 'id' => $v->id, 'type' => $v->type, 'number' => $v->number, 'ref' => $v->reference_no, 'date' => $v->date->toDateString(),
@@ -360,17 +408,15 @@ class GstReturnsService
                 'other' => ! $b && isset($other) && $other ? ['id' => $other->id, 'number' => $other->number, 'date' => $other->date->toDateString()] : null];
             unset($other);
         }
-        if ($import) {
-            foreach ($books as $b) {
-                if (! isset($seen[$b['id']]) && $b['gstin'] && $b['tax'] > 0) {
-                    $rows[] = ['status' => 'not_in_portal', 'portal' => null, 'books' => $b, 'other' => null];
-                }
+        foreach ($books as $b) {
+            if (! isset($seen[$b['id']]) && $b['tax'] > 0 && ($b['gstin'] || ! $import)) {
+                $rows[] = ['status' => $import ? 'not_in_portal' : 'in_books', 'portal' => null, 'books' => $b, 'other' => null];
             }
         }
         $count = collect($rows)->countBy('status');
 
         return [
-            'period' => $period, 'source' => $import ? ['kind' => $import->kind, 'file' => $import->file_name, 'uploaded_at' => $import->updated_at?->toIso8601String()] : null,
+            'period' => $period, 'from' => $from, 'to' => $to, 'months' => count($months), 'source' => $import ? ['kind' => $import->kind, 'file' => $import->file_name, 'uploaded_at' => $import->updated_at ? Carbon::parse($import->updated_at)->toIso8601String() : null] : null,
             'rows' => $rows, 'counts' => $count, 'books_count' => $books->count(),
             'portal_tax' => round(collect($import?->invoices ?? [])->sum(fn ($p) => ($p['type'] === 'CRN' ? -1 : 1) * ($p['igst'] + $p['cgst'] + $p['sgst'] + $p['cess'])), 2),
             'books_tax' => round($books->sum(fn ($b) => ($b['type'] === 'debit_note' ? -1 : 1) * $b['tax']), 2),

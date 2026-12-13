@@ -211,4 +211,33 @@ class AccountingFlowTest extends TestCase
         $this->assertEquals(-1200, $row['value']);
         $this->assertEquals(-1200, $this->api('GET', "reports/profit-loss?from=$d&to=$d")->json('closing_stock'));
     }
+
+    public function test_gst_returns_open_the_bills_behind_an_amount(): void
+    {
+        $d = now()->toDateString();
+        $from = now()->startOfMonth()->toDateString();
+        $to = now()->endOfMonth()->toDateString();
+        $b2b = $this->party('Delhi Dealer', '07');
+        $supplier = $this->party('Pune Supplier', '27', 'supplier');
+        $item = $this->item();
+        $this->api('POST', 'vouchers', ['type' => 'sales', 'date' => $d, 'party_ledger_id' => $b2b, 'items' => [['item_id' => $item, 'qty' => 2, 'rate' => 500]]])->assertCreated();
+        $this->api('POST', 'vouchers', ['type' => 'sales', 'date' => $d, 'party_ledger_id' => $b2b, 'items' => [['item_id' => $item, 'qty' => 1, 'rate' => 500]]])->assertCreated();
+        $this->api('POST', 'vouchers', ['type' => 'purchase', 'date' => $d, 'party_ledger_id' => $supplier, 'reference_no' => 'S-1', 'items' => [['item_id' => $item, 'qty' => 1, 'rate' => 300]]])->assertCreated();
+
+        $g1 = $this->api('GET', "reports/gstr1?from=$from&to=$to")->json('summary.0');
+        $drill = $this->api('GET', "reports/gst-drill?ret=gstr1&key=b2b&from=$from&to=$to")->assertOk()->json();
+        $this->assertCount(2, $drill['bills']);
+        $this->assertEquals($g1['txval'], $drill['total']['txval']);
+        $this->assertSame('Delhi Dealer', $drill['parties'][0]['party']);
+        $this->assertEquals(18, $drill['rates'][0]['rate']);
+
+        $s31a = $this->api('GET', "reports/gstr3b?from=$from&to=$to")->json('s3_1.a');
+        $this->assertEquals($s31a['igst'], $this->api('GET', "reports/gst-drill?ret=gstr3b&key=3.1a&from=$from&to=$to")->json('total.igst'));
+        $this->assertCount(1, $this->api('GET', "reports/gst-drill?ret=gstr3b&key=4a5&from=$from&to=$to")->json('bills'));
+
+        // GSTR-2A without a portal file: the taxed purchases of the books are listed, for any range
+        $a = $this->api('GET', "reports/gstr2a?from=$from&to=$to")->assertOk()->json();
+        $this->assertSame('in_books', $a['rows'][0]['status']);
+        $this->assertSame(1, $this->api('GET', 'reports/gstr2a?period='.now()->format('Y-m'))->json('counts.in_books'));
+    }
 }

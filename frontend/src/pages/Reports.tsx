@@ -755,7 +755,7 @@ export function Gst() {
   )
   return (
     <div>
-      <PageHeader title="GST summary" subtitle="Working for GSTR-1 and GSTR-3B. Review before filing." actions={<><Link to="/gst/gstr1"><Button><FileJson className="size-4" /> GSTR-1 file</Button></Link><Link to="/gst/gstr3b"><Button variant="secondary">GSTR-3B</Button></Link><Link to="/gst/gstr2a"><Button variant="secondary">GSTR-2A / 2B</Button></Link><Link to="/gst/rcm"><Button variant="secondary">RCM</Button></Link><Actions /></>} />
+      <PageHeader title="GST summary" subtitle="Working for GSTR-1 and GSTR-3B. Review before filing." actions={<><Link to="/gst/gstr1"><Button><FileJson className="size-4" /> GSTR-1 file</Button></Link><Link to="/gst/gstr3b"><Button variant="secondary">GSTR-3B</Button></Link><Link to="/gst/gstr2a"><Button variant="secondary">GSTR-2A</Button></Link><Link to="/gst/rcm"><Button variant="secondary">RCM</Button></Link><Actions /></>} />
       {bar}
       {!data ? <Spinner /> : (
         <div className="space-y-4">

@@ -191,6 +191,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('depreciation', [ReportController::class, 'depreciation']);
                 Route::get('gstr1', [ReportController::class, 'gstr1']);
                 Route::get('gstr3b', [ReportController::class, 'gstr3b']);
+                Route::get('gst-drill', [ReportController::class, 'gstDrill']);
                 Route::get('rcm', [ReportController::class, 'rcm']);
                 Route::get('gstr2a', [ReportController::class, 'gstr2a']);
                 Route::post('gstr2a', [ReportController::class, 'gstr2aUpload']);

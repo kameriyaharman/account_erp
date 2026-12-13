@@ -112,7 +112,7 @@ export function Stat({ label, value, tone, sub, to, icon, accent = 'icon-tile' }
   return to ? <Link to={to}>{body}</Link> : body
 }
 
-export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+export function Modal({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean }) {
   // Esc closes, even while typing in a field inside
   useEffect(() => {
     if (!open) return
@@ -123,7 +123,7 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
   if (!open) return null
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-sm md:items-center" onClick={onClose}>
-      <div role="dialog" aria-modal="true" className="animate-rise max-h-[92vh] w-full overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl md:max-w-lg md:rounded-3xl md:p-6" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" className={cx('animate-rise max-h-[92vh] w-full overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl md:rounded-3xl md:p-6', wide ? 'md:max-w-5xl' : 'md:max-w-lg')} onClick={(e) => e.stopPropagation()}>
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold">{title}</h2>
           <button onClick={onClose} className="rounded-lg px-2 text-2xl leading-none text-slate-400 hover:bg-slate-100" aria-label="Close">×</button>

@@ -190,6 +190,45 @@ class ReportController extends Controller
         return $this->reports->gstSummary($from, $to);
     }
 
+    /**
+     * "Tap an amount" on GSTR-1 / GSTR-3B / GSTR-2A: the bills behind it, bill-wise, party-wise and rate-wise.
+     * ret=gstr1 key=b2b|b2cl|exp|b2cs|cdnr|cdnur|nil; ret=gstr3b key=3.1a..3.1e|3.2|4a1|4a2|4a3|4a5|5nil|5ngst; ret=gstr2a key=books.
+     */
+    public function gstDrill(Request $request)
+    {
+        [$from, $to] = $this->period($request);
+        $data = $request->validate(['ret' => 'required|in:gstr1,gstr3b,gstr2a', 'key' => 'required|string|max:10']);
+        $lines = collect(match ($data['ret']) {
+            'gstr1' => app(Gstr1Service::class)->drill($from, $to, $data['key']),
+            'gstr3b' => app(GstReturnsService::class)->gstr3bLines($from, $to, $data['key'])->all(),
+            'gstr2a' => app(GstReturnsService::class)->purchaseTaxLines($from, $to)->all(),
+        });
+        $heads = ['txval', 'igst', 'cgst', 'sgst', 'cess'];
+        $sum = function ($g) use ($heads) {
+            $o = [];
+            foreach ($heads as $h) {
+                $o[$h] = round($g->sum($h), 2);
+            }
+            $o['tax'] = round($o['igst'] + $o['cgst'] + $o['sgst'] + $o['cess'], 2);
+
+            return $o;
+        };
+        $bills = $lines->groupBy(fn ($l) => $l->voucher->id)->map(function ($g) use ($sum) {
+            $v = $g->first()->voucher;
+
+            return ['voucher_id' => $v->id, 'type' => $v->type, 'number' => $v->number, 'ref' => $v->reference_no, 'date' => $v->date->toDateString(),
+                'party' => $v->party_name ?: $v->party?->name, 'gstin' => $v->party_gstin, ...$sum($g)];
+        })->sortBy([['date', 'asc'], ['number', 'asc']])->values();
+        $parties = $bills->groupBy(fn ($b) => $b['gstin'] ?: ($b['party'] ?: '—'))->map(fn ($g) => [
+            'party' => $g->first()['party'] ?: 'No party', 'gstin' => $g->first()['gstin'], 'bills' => $g->count(),
+            ...collect([...['txval', 'igst', 'cgst', 'sgst', 'cess', 'tax']])->mapWithKeys(fn ($h) => [$h => round($g->sum($h), 2)])->all(),
+        ])->sortByDesc('txval')->values();
+        $rates = $lines->groupBy(fn ($l) => (string) (float) ($l->rate ?? 0))->map(fn ($g, $r) => ['rate' => (float) $r, 'bills' => $g->pluck('voucher.id')->unique()->count(), ...$sum($g)])
+            ->sortBy('rate')->values();
+
+        return ['from' => $from, 'to' => $to, 'bills' => $bills, 'parties' => $parties, 'rates' => $rates, 'total' => $sum($lines)];
+    }
+
     public function gstr3b(Request $request)
     {
         [$from, $to] = $this->period($request);
@@ -207,9 +246,12 @@ class ReportController extends Controller
     public function gstr2a(Request $request)
     {
         $this->ensureCan($request, 'reports.view');
-        $period = $request->validate(['period' => ['required', 'regex:/^\d{4}-\d{2}$/']])['period'];
+        $data = $request->validate(['period' => ['required_without:from', 'nullable', 'regex:/^\d{4}-\d{2}$/'], 'from' => 'nullable|date', 'to' => 'nullable|date|after_or_equal:from']);
+        // Alt+F2: any range of dates; otherwise one month
+        $from = $data['from'] ?? "{$data['period']}-01";
+        $to = $data['to'] ?? Carbon::parse("{$data['period']}-01")->endOfMonth()->toDateString();
 
-        return app(GstReturnsService::class)->gstr2a($period);
+        return app(GstReturnsService::class)->gstr2a($from, $to);
     }
 
     /** Upload the GSTR-2A / 2B JSON (or ZIP) downloaded from the GST portal for one month. */
@@ -231,7 +273,7 @@ class ReportController extends Controller
         Gstr2aImport::updateOrCreate(['company_id' => $company->id, 'period' => $data['period']],
             ['kind' => $parsed['kind'], 'file_name' => $file->getClientOriginalName(), 'invoices' => $parsed['docs'], 'uploaded_by' => $request->user()->id]);
 
-        return [...$svc->gstr2a($data['period']), 'warning' => $warning];
+        return [...$svc->gstr2a("{$data['period']}-01", Carbon::parse("{$data['period']}-01")->endOfMonth()->toDateString()), 'warning' => $warning];
     }
 
     public function gstr2aDelete(Request $request)

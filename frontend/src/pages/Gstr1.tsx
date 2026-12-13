@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Braces, FileSpreadsheet, Mail } from 'lucide-react'
+import { AlertTriangle, Braces, Calendar, FileSpreadsheet, Mail } from 'lucide-react'
+import { GstDrill, type DrillTarget } from '../components/GstDrill'
 import { api, download, post } from '../lib/api'
 import { money } from '../lib/format'
 import { Button, Card, ErrorBox, Field, Input, Modal, PageHeader, Spinner } from '../components/ui'
@@ -32,9 +33,43 @@ const when = (iso: string) => {
   return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()} ${d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`
 }
 
+/** Alt+F2 (or F2) on GSTR-1: a range of months, e.g. Apr 2026 to Jul 2026. Without it, one month as before. */
+function useMonthRange(month: string) {
+  const [range, setRange] = useState<{ a: string; b: string } | null>(null)
+  const [ask, setAsk] = useState(false)
+  const [a, setA] = useState(month)
+  const [b, setB] = useState(month)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'F2' && !e.ctrlKey) { e.preventDefault(); setA(range?.a ?? month); setB(range?.b ?? month); setAsk(true) } }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [month, range])
+  const bad = a > b
+  const y = Number(month.slice(5)) >= 4 ? Number(month.slice(0, 4)) : Number(month.slice(0, 4)) - 1
+  const quick: [string, string, string][] = [['Apr-Jun', `${y}-04`, `${y}-06`], ['Jul-Sep', `${y}-07`, `${y}-09`], ['Oct-Dec', `${y}-10`, `${y}-12`], ['Jan-Mar', `${y + 1}-01`, `${y + 1}-03`], ['Full year', `${y}-04`, `${y + 1}-03`]]
+  const label = (m: string) => new Date(`${m}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+  const modal = (
+    <Modal open={ask} onClose={() => setAsk(false)} title="Pick months">
+      <form onSubmit={(e) => { e.preventDefault(); if (!bad) { setRange(a === b && a === month ? null : { a, b }); setAsk(false) } }} className="space-y-4">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="From month"><Input type="month" value={a} onChange={(e) => { setA(e.target.value); if (e.target.value > b) setB(e.target.value) }} autoFocus /></Field>
+          <Field label="To month" error={bad ? 'To month is before the from month.' : undefined}><Input type="month" value={b} onChange={(e) => setB(e.target.value)} /></Field>
+        </div>
+        <div className="flex flex-wrap gap-2 text-xs">{quick.map(([l, x, z]) => <button key={l} type="button" onClick={() => { setA(x); setB(z) }} className="rounded-lg px-2.5 py-1 font-medium text-brand-700 ring-1 ring-slate-200 hover:bg-slate-50">{l}</button>)}</div>
+        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={() => setAsk(false)}>Cancel</Button><Button type="submit" disabled={bad}>Show</Button></div>
+      </form>
+    </Modal>
+  )
+  const open = () => { setA(range?.a ?? month); setB(range?.b ?? month); setAsk(true) }
+  return { range, clear: () => setRange(null), open, modal, text: range ? `${label(range.a)} to ${label(range.b)}` : '', from: range ? monthRange(range.a).from : monthRange(month).from, to: range ? monthRange(range.b).to : monthRange(month).to }
+}
+
 export function Gstr1() {
   const [month, setMonth] = useGstMonth()
-  const { from, to } = monthRange(month)
+  const period = useMonthRange(month)
+  const { from, to } = period
+  const multi = !!period.range && period.range.a !== period.range.b
+  const [drill, setDrill] = useState<DrillTarget | null>(null)
   const qc = useQueryClient()
   const { data, error: loadError } = useQuery({ queryKey: ['gstr1', from, to], queryFn: () => api('/reports/gstr1', { query: { from, to } }) })
   const [error, setError] = useState<unknown>(null)
@@ -68,9 +103,12 @@ export function Gstr1() {
     <div>
       <PageHeader title="GSTR-1" subtitle="Sales return for the month: check, download and send to your CA" back="/gst" />
       <div className="no-print mb-4 flex flex-wrap items-end gap-2">
-        <label className="text-xs text-slate-500">Month<Input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="!h-9 !w-44" /></label>
+        <label className="text-xs text-slate-500">Month<Input type="month" value={period.range ? '' : month} onChange={(e) => { if (e.target.value) { period.clear(); setMonth(e.target.value) } }} className="!h-9 !w-44" /></label>
+        <button type="button" onClick={period.open} className="flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50" title="Pick a range of months (Alt+F2)"><Calendar className="size-3.5" /> Months <kbd className="rounded bg-slate-100 px-1 font-mono text-[10px]">Alt+F2</kbd></button>
+        {period.range && <span className="flex h-9 items-center gap-2 rounded-xl bg-brand-50 px-3 text-xs font-semibold text-brand-800">{period.text}<button type="button" onClick={period.clear} className="font-medium text-brand-700 underline">Back to month</button></span>}
+        {period.modal}
         <div className="ml-auto flex flex-wrap gap-2">
-          <Button variant="secondary" loading={busy === 'json'} disabled={!data} onClick={() => file('json')}><Braces className="size-4" /> JSON for GST portal</Button>
+          <Button variant="secondary" loading={busy === 'json'} disabled={!data || multi} title={multi ? 'The GST portal takes one month per JSON. Pick one month to download it.' : undefined} onClick={() => file('json')}><Braces className="size-4" /> JSON for GST portal</Button>
           <Button variant="secondary" loading={busy === 'excel'} disabled={!data} onClick={() => file('excel')}><FileSpreadsheet className="size-4" /> Excel</Button>
           <Button disabled={!data} onClick={openMail}><Mail className="size-4" /> Email to CA</Button>
         </div>
@@ -86,6 +124,7 @@ export function Gstr1() {
               {data.issues.length > 15 && <p className="mt-1 text-xs text-slate-600">…and {data.issues.length - 15} more. The Excel file lists every invoice.</p>}
             </Card>
           )}
+          <p className="no-print text-xs text-slate-500">Tap any line to see its bills, party-wise or rate-wise.</p>
           <Card className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-[13px]">
               <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-700">
@@ -93,7 +132,8 @@ export function Gstr1() {
               </thead>
               <tbody>
                 {sum.map((r, i) => (
-                  <tr key={i} className={`border-t border-slate-100 ${r.count ? '' : 'text-slate-400'}`}>
+                  <tr key={i} onClick={() => (r.count || r.txval) && setDrill({ ret: 'gstr1', key: r.key, title: `Table ${r.table} · ${r.name}` })} title={r.count || r.txval ? 'Tap to see the bills' : undefined}
+                    className={`border-t border-slate-100 ${r.count || r.txval ? 'cursor-pointer hover:bg-brand-50/60 [&_td.num]:underline [&_td.num]:decoration-dotted [&_td.num]:underline-offset-2' : 'text-slate-400'}`}>
                     <td className="px-4 py-2 font-medium">{r.table}</td><td>{r.name}</td><td className="px-2 text-right num">{r.table === '8' ? '' : r.count}</td>
                     <td className="px-2 text-right num">{money(r.txval)}</td><td className="px-2 text-right num">{money(r.iamt)}</td><td className="px-2 text-right num">{money(r.camt)}</td><td className="px-2 text-right num">{money(r.samt)}</td><td className="px-4 text-right num">{money(r.csamt)}</td>
                   </tr>
@@ -123,6 +163,8 @@ export function Gstr1() {
           )}
         </div>
       )}
+      {multi && <p className="mt-3 text-xs text-slate-500">Several months together: for viewing and Excel. The GST portal takes the JSON one month at a time.</p>}
+      <GstDrill target={drill} from={from} to={to} onClose={() => setDrill(null)} />
       <Modal open={mailOpen} onClose={() => setMailOpen(false)} title="Email GSTR-1 to your CA">
         <div className="space-y-3">
           <Field label="CA's email"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="ca@example.com" autoFocus /></Field>

@@ -28,6 +28,30 @@ class Gstr1Service
 
     public function __construct(private CurrentCompany $current) {}
 
+    /** Lines by table (b2b, b2cl, exp, b2cs, cdnr, cdnur, nil) while build() runs for drill(). */
+    private ?array $collected = null;
+
+    /** The bill lines behind one GSTR-1 table, for "tap an amount" (same sorting as the return). */
+    public function drill(string $from, string $to, string $key): array
+    {
+        abort_unless(in_array($key, ['b2b', 'b2cl', 'exp', 'b2cs', 'cdnr', 'cdnur', 'nil'], true), 404);
+        $this->collected = [];
+        $this->build($from, $to);
+        $rows = $this->collected[$key] ?? [];
+        $this->collected = null;
+
+        return $rows;
+    }
+
+    private function collect(string $key, Voucher $v, $i, int $sign): void
+    {
+        if ($this->collected === null) {
+            return;
+        }
+        $this->collected[$key][] = (object) ['voucher' => $v, 'rate' => (float) $i->gst_rate, 'txval' => $sign * (float) $i->taxable_value,
+            'igst' => $sign * (float) $i->igst, 'cgst' => $sign * (float) $i->cgst, 'sgst' => $sign * (float) $i->sgst, 'cess' => $sign * (float) $i->cess];
+    }
+
     public function build(string $from, string $to): array
     {
         $company = $this->current->require();
@@ -74,6 +98,7 @@ class Gstr1Service
                 $nil[$type] ??= ['sply_ty' => $type, 'nil_amt' => 0, 'expt_amt' => 0, 'ngsup_amt' => 0];
                 $key = ['nil' => 'nil_amt', 'exempt' => 'expt_amt'][$i->tax_category] ?? ($zeroNil($i) ? 'nil_amt' : 'ngsup_amt');
                 $nil[$type][$key] = round($nil[$type][$key] + $sign * (float) $i->taxable_value, 2);
+                $this->collect('nil', $v, $i, $sign);
             }
             $byRate = $this->byRate($taxLines);
 
@@ -100,6 +125,13 @@ class Gstr1Service
             }
             if (! $byRate) {
                 continue;
+            }
+
+            $table = ! $isNote
+                ? ($export ? 'exp' : ($registered ? 'b2b' : ($inter && $val > self::B2CL_LIMIT ? 'b2cl' : 'b2cs')))
+                : ($registered ? 'cdnr' : ($export || ($inter && $val > self::B2CL_LIMIT) ? 'cdnur' : 'b2cs'));
+            foreach ($taxLines as $i) {
+                $this->collect($table, $v, $i, $sign);
             }
 
             $base = ['val' => $val, 'pos' => $pos, 'rchrg' => $v->reverse_charge ? 'Y' : 'N'];
@@ -340,13 +372,13 @@ class Gstr1Service
         $inv = fn (array $groups, string $key) => collect($groups)->flatMap(fn ($g) => $g[$key])->map(fn ($i) => [1, array_map(fn ($x) => $x['itm_det'] ?? $x, $i['itms'])]);
 
         return [
-            ['table' => '4A', 'name' => 'B2B invoices (to registered buyers)', ...$sum($inv($s['b2b'], 'inv'))],
-            ['table' => '5', 'name' => 'B2C large (inter-state above ₹1 lakh)', ...$sum($inv($s['b2cl'], 'inv'))],
-            ['table' => '6A', 'name' => 'Exports', ...$sum($inv($s['exp'], 'inv'))],
-            ['table' => '7', 'name' => 'B2C others (rate and state-wise)', ...$sum([[count($s['b2cs']), $s['b2cs']]])],
-            ['table' => '9B', 'name' => 'Credit notes to registered buyers', ...$sum($inv($s['cdnr'], 'nt'))],
-            ['table' => '9B', 'name' => 'Credit notes to unregistered buyers', ...$sum(collect($s['cdnur'])->map(fn ($n) => [1, array_map(fn ($x) => $x['itm_det'], $n['itms'])]))],
-            ['table' => '8', 'name' => 'Nil-rated, exempt and non-GST sales', 'count' => count($s['nil']['inv'] ?? []), 'txval' => round(collect($s['nil']['inv'] ?? [])->sum(fn ($r) => $r['nil_amt'] + $r['expt_amt'] + $r['ngsup_amt']), 2), 'iamt' => 0.0, 'camt' => 0.0, 'samt' => 0.0, 'csamt' => 0.0],
+            ['key' => 'b2b', 'table' => '4A', 'name' => 'B2B invoices (to registered buyers)', ...$sum($inv($s['b2b'], 'inv'))],
+            ['key' => 'b2cl', 'table' => '5', 'name' => 'B2C large (inter-state above ₹1 lakh)', ...$sum($inv($s['b2cl'], 'inv'))],
+            ['key' => 'exp', 'table' => '6A', 'name' => 'Exports', ...$sum($inv($s['exp'], 'inv'))],
+            ['key' => 'b2cs', 'table' => '7', 'name' => 'B2C others (rate and state-wise)', ...$sum([[count($s['b2cs']), $s['b2cs']]])],
+            ['key' => 'cdnr', 'table' => '9B', 'name' => 'Credit notes to registered buyers', ...$sum($inv($s['cdnr'], 'nt'))],
+            ['key' => 'cdnur', 'table' => '9B', 'name' => 'Credit notes to unregistered buyers', ...$sum(collect($s['cdnur'])->map(fn ($n) => [1, array_map(fn ($x) => $x['itm_det'], $n['itms'])]))],
+            ['key' => 'nil', 'table' => '8', 'name' => 'Nil-rated, exempt and non-GST sales', 'count' => count($s['nil']['inv'] ?? []), 'txval' => round(collect($s['nil']['inv'] ?? [])->sum(fn ($r) => $r['nil_amt'] + $r['expt_amt'] + $r['ngsup_amt']), 2), 'iamt' => 0.0, 'camt' => 0.0, 'samt' => 0.0, 'csamt' => 0.0],
         ];
     }
 
