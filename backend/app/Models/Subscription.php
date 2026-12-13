@@ -11,9 +11,21 @@ class Subscription extends Model
 
     protected $guarded = ['id'];
 
+    /** amount is before GST; GST and total follow it on every save. */
+    protected static function booted(): void
+    {
+        static::saving(function (Subscription $s) {
+            if ($s->gst_rate === null) {
+                $s->gst_rate = $s->plan_id ? (Plan::find($s->plan_id)?->gst_rate ?? 18) : 18;
+            }
+            $s->gst_amount = round((float) $s->amount * (float) $s->gst_rate / 100, 2);
+            $s->total = round((float) $s->amount + $s->gst_amount, 2);
+        });
+    }
+
     protected function casts(): array
     {
-        return ['amount' => 'float', 'starts_on' => 'date:Y-m-d', 'ends_on' => 'date:Y-m-d', 'paid_at' => 'datetime'];
+        return ['amount' => 'float', 'gst_rate' => 'float', 'gst_amount' => 'float', 'total' => 'float', 'starts_on' => 'date:Y-m-d', 'ends_on' => 'date:Y-m-d', 'paid_at' => 'datetime'];
     }
 
     public function partner(): BelongsTo

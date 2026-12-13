@@ -28,6 +28,7 @@ Route::prefix('v1')->group(function () {
 
     // partner portal: public sign-up + password links
     Route::get('partner/agreements', [PartnerAuthController::class, 'legal']);
+    Route::get('plans', [PartnerPortalController::class, 'publicPlans']);
     Route::middleware('throttle:5,1')->group(function () {
         Route::post('partner/otp', [PartnerAuthController::class, 'sendOtp']);
         Route::post('auth/forgot', [PartnerAuthController::class, 'forgot']);

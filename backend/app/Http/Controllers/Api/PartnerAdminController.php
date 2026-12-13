@@ -175,9 +175,10 @@ class PartnerAdminController extends Controller
     {
         $this->guard($request);
         $data = $request->validate(['name' => 'required|string|max:80', 'price' => 'required|numeric|min:0', 'months' => 'required|integer|min:1|max:60', 'is_active' => 'boolean', 'sort' => 'nullable|integer',
-            'users_limit' => 'nullable|integer|min:1|max:1000', 'companies_limit' => 'nullable|integer|min:1|max:1000', 'einvoice' => 'boolean', 'eway' => 'boolean', 'accounting' => 'nullable|in:basic,all']);
+            'users_limit' => 'nullable|integer|min:1|max:1000', 'companies_limit' => 'nullable|integer|min:1|max:1000', 'einvoice' => 'boolean', 'eway' => 'boolean', 'accounting' => 'nullable|in:basic,all', 'gst_rate' => 'nullable|numeric|min:0|max:28', 'features' => 'nullable|string|max:2000']);
+        $data['gst_rate'] ??= 18;
         $plan = $plan?->exists ? tap($plan)->update($data) : Plan::create($data);
-        $this->svc->log(null, 'plan_saved', "{$plan->name} ₹{$plan->price} / {$plan->months} months");
+        $this->svc->log(null, 'plan_saved', "{$plan->name} {$plan->price_label} / {$plan->months} months");
 
         return $plan;
     }
