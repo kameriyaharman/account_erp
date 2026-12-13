@@ -174,9 +174,10 @@ class PartnerAdminController extends Controller
     public function savePlan(Request $request, ?Plan $plan = null)
     {
         $this->guard($request);
-        $data = $request->validate(['name' => 'required|string|max:80', 'price' => 'required|numeric|min:0', 'months' => 'required|integer|min:1|max:60', 'is_active' => 'boolean', 'sort' => 'nullable|integer']);
+        $data = $request->validate(['name' => 'required|string|max:80', 'price' => 'required|numeric|min:0', 'gst_rate' => 'nullable|numeric|min:0|max:28', 'features' => 'nullable|string|max:2000', 'months' => 'required|integer|min:1|max:60', 'is_active' => 'boolean', 'sort' => 'nullable|integer']);
+        $data['gst_rate'] ??= 18;
         $plan = $plan?->exists ? tap($plan)->update($data) : Plan::create($data);
-        $this->svc->log(null, 'plan_saved', "{$plan->name} ₹{$plan->price} / {$plan->months} months");
+        $this->svc->log(null, 'plan_saved', "{$plan->name} {$plan->price_label} / {$plan->months} months");
 
         return $plan;
     }

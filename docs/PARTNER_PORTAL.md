@@ -22,6 +22,7 @@ The master admin controls everything from the admin panel.
 | Duplicate client check (email, mobile, GSTIN) | `PartnerPortalController::addClient` |
 | Partner never sees client books or passwords (invite link) | `PartnerService::customerRow`, `PartnerAuthController::linkFor` |
 | Commission on payment, % or fixed, partner-wise override, renewal rate, minimum plan amount | `PartnerService::commissionFor`, `activate` |
+| Plan prices are before GST, shown as "₹2,499/- + GST"; GST (plan gst_rate, default 18%) and total are stored on each subscription; commission is on the price before GST | `Plan` price_label, `Subscription::booted` |
 | Hold period then available; reversal on refund/cancel | `PartnerService::settle`, `cancel` |
 | One withdrawal request per calendar month (rejected ones do not count) | `PartnerService::withdrawBlock` |
 | One 3-day trial extension per client, after trial ends (or any time, setting) | `PartnerService::trialEligibility` |
@@ -51,7 +52,7 @@ Reminders (trial ending, renewal due in 30/15/7 days, expired) and releasing hel
 Public: `GET partner/agreements`, `POST partner/otp`, `POST partner/register`, `POST auth/forgot`, `POST auth/set-password`.
 
 Partner: `GET partner/me`, `PUT partner/profile`, `POST partner/kyc` (multipart), `POST partner/bank` (multipart),
-`GET partner/files/{photo|pan|aadhaar|bank}`, `GET partner/dashboard`, `GET partner/plans`, `GET|POST partner/clients`,
+`GET partner/files/{photo|pan|aadhaar|bank}`, `GET partner/dashboard`, `GET partner/plans`, public `GET plans` (home page price cards), `GET|POST partner/clients`,
 `GET partner/clients/{id}`, `POST partner/clients/{id}/extend-trial|renew|invite`, `GET partner/commissions`,
 `GET|POST partner/withdrawals`, `GET partner/performance|leaderboard|incentives`, `GET partner/legal`,
 `POST partner/legal/accept`, `GET partner/notifications`, `POST partner/notifications/read`, `GET partner/activity`,

@@ -1,5 +1,8 @@
 import { Link } from 'react-router-dom'
-import { ArrowRight, BarChart3, Building2, Check, FileJson, FileText, Keyboard, Landmark, LogIn, MessageCircle, Package, Receipt, ShieldCheck, Smartphone, Truck, Upload } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { api } from '../lib/api'
+import { inr, plusGst } from './partner/common'
+import { ArrowRight, X, BarChart3, Building2, Check, FileJson, FileText, Keyboard, Landmark, LogIn, MessageCircle, Package, Receipt, ShieldCheck, Smartphone, Truck, Upload } from 'lucide-react'
 import { Wordmark } from '../components/Logo'
 
 const FEATURES = [
@@ -67,7 +70,7 @@ export function Landing() {
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-5 md:px-8">
           <Link to="/" className="flex items-center gap-2"><img src="/icon.svg" className="size-9" alt="" /><Wordmark className="text-xl" /></Link>
           <nav className="hidden items-center gap-6 text-sm font-medium text-slate-600 md:flex">
-            <a href="#features" className="hover:text-brand-800">Features</a><a href="#tally" className="hover:text-brand-800">For Tally users</a><a href="#how" className="hover:text-brand-800">How it works</a><a href="#faq" className="hover:text-brand-800">FAQ</a><Link to="/partner/signup" className="hover:text-brand-800">Partners</Link>
+            <a href="#features" className="hover:text-brand-800">Features</a><a href="#tally" className="hover:text-brand-800">For Tally users</a><a href="#how" className="hover:text-brand-800">How it works</a><a href="#pricing" className="hover:text-brand-800">Pricing</a><a href="#faq" className="hover:text-brand-800">FAQ</a><Link to="/partner/signup" className="hover:text-brand-800">Partners</Link>
           </nav>
           <div className="ml-auto flex items-center gap-2">
             <Link to="/login" className="hidden h-10 items-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100 sm:flex"><LogIn className="size-4" /> Log in</Link>
@@ -145,6 +148,8 @@ export function Landing() {
         </div>
       </section>
 
+      <Pricing />
+
       <section id="faq" className="scroll-mt-16 bg-slate-50 py-16 md:py-20">
         <div className="mx-auto max-w-3xl px-4">
           <h2 className="text-center text-3xl font-extrabold tracking-tight">Questions</h2>
@@ -178,5 +183,45 @@ export function Landing() {
         </div>
       </footer>
     </div>
+  )
+}
+
+type PublicPlan = { id: number; name: string; price: number; months: number; gst_rate: number; features: string | null }
+
+function Pricing() {
+  const { data: plans = [] } = useQuery({ queryKey: ['public-plans'], queryFn: () => api<PublicPlan[]>('/plans'), staleTime: 300_000 })
+  if (!plans.length) return null
+  const best = plans.length >= 3 ? plans[1].id : null
+  return (
+    <section id="pricing" className="scroll-mt-16 border-t border-slate-100 py-16 md:py-20">
+      <div className="mx-auto max-w-6xl px-5 md:px-8">
+        <p className="text-center text-xs font-semibold uppercase tracking-[.2em] text-brand-700">Pricing</p>
+        <h2 className="mt-2 text-center text-3xl font-extrabold tracking-tight md:text-4xl">Choose the right plan for your business</h2>
+        <p className="mt-2 text-center text-slate-600">Start with a free trial. All prices are yearly, plus 18% GST.</p>
+        <div className={`mx-auto mt-10 grid gap-5 ${plans.length >= 3 ? 'md:grid-cols-3' : plans.length === 2 ? 'max-w-3xl md:grid-cols-2' : 'max-w-sm'}`}>
+          {plans.map((p) => {
+            const top = p.id === best
+            const total = Math.round(p.price * (100 + (p.gst_rate ?? 18))) / 100
+            const per = p.months === 12 ? 'per year' : `for ${p.months} months`
+            return (
+              <div key={p.id} className={`relative flex flex-col rounded-3xl border p-6 ${top ? 'border-brand-800 bg-white shadow-[0_20px_50px_-20px_rgb(18_36_90/.45)] ring-2 ring-brand-800' : 'border-slate-200 bg-white'}`}>
+                {top && <span className="absolute -top-3 left-1/2 -translate-x-1/2 rounded-full bg-radiant px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white">Most popular</span>}
+                <h3 className="text-sm font-bold uppercase tracking-wider text-brand-800">{p.name}</h3>
+                <p className="mt-4 text-[34px] font-extrabold leading-none tracking-tight text-slate-900">{plusGst(p.price).replace(' + GST', '')}<span className="ml-1 text-base font-bold text-slate-600">+ GST</span></p>
+                <p className="mt-1 text-sm text-slate-500">{per} · {inr(total)} with GST</p>
+                <ul className="mt-5 flex-1 space-y-2 text-sm text-slate-700">
+                  {(p.features ?? '').split('\n').map((f) => f.trim()).filter(Boolean).map((f) => {
+                    const no = /not available/i.test(f)
+                    return <li key={f} className={`flex items-start gap-2 ${no ? 'text-slate-400' : ''}`}>{no ? <X className="mt-0.5 size-4 shrink-0 text-slate-300" /> : <Check className="mt-0.5 size-4 shrink-0 text-emerald-600" />}{f}</li>
+                  })}
+                </ul>
+                <Link to="/signup" className={`mt-6 flex h-11 items-center justify-center gap-2 rounded-xl text-sm font-semibold ${top ? 'bg-radiant text-white hover:brightness-110' : 'bg-white text-brand-800 ring-1 ring-brand-800/30 hover:bg-brand-50'}`}>Start free trial <ArrowRight className="size-4" /></Link>
+              </div>
+            )
+          })}
+        </div>
+        <p className="mt-6 text-center text-xs text-slate-500">Prices are yearly subscription prices before GST. Contact us for a live demo.</p>
+      </div>
+    </section>
   )
 }

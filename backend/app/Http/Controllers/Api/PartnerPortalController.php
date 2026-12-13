@@ -192,11 +192,17 @@ class PartnerPortalController extends Controller
 
     // ---------- clients ----------
 
+    /** Public price list for the home page. */
+    public function publicPlans()
+    {
+        return Plan::where('is_active', true)->orderBy('sort')->orderBy('price')->get(['id', 'name', 'price', 'months', 'gst_rate', 'features']);
+    }
+
     public function plans(Request $request)
     {
         $this->me($request);
 
-        return Plan::where('is_active', true)->orderBy('sort')->orderBy('price')->get(['id', 'name', 'price', 'months']);
+        return Plan::where('is_active', true)->orderBy('sort')->orderBy('price')->get(['id', 'name', 'price', 'months', 'gst_rate', 'features']);
     }
 
     public function clients(Request $request)
@@ -215,7 +221,7 @@ class PartnerPortalController extends Controller
 
         return [
             'client' => $this->svc->customerRow($t),
-            'subscriptions' => $t->subscriptions->sortByDesc('id')->values()->map->only(['ref', 'kind', 'plan_name', 'months', 'amount', 'status', 'starts_on', 'ends_on', 'paid_at', 'created_at']),
+            'subscriptions' => $t->subscriptions->sortByDesc('id')->values()->map->only(['ref', 'kind', 'plan_name', 'months', 'amount', 'gst_amount', 'total', 'status', 'starts_on', 'ends_on', 'paid_at', 'created_at']),
             'commissions' => CommissionEntry::where('partner_id', $p->id)->where('tenant_id', $t->id)->orderByDesc('id')->get(['type', 'base_amount', 'rate_label', 'amount', 'status', 'created_at']),
             'history' => PartnerActivity::where('partner_id', $p->id)->where('tenant_id', $t->id)->latest('id')->get(['action', 'details', 'created_at']),
         ];

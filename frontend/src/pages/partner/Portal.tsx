@@ -7,10 +7,10 @@ import { date } from '../../lib/format'
 import { useStates } from '../../lib/hooks'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, PageHeader, SearchInput, Select, Spinner, Stat, cx } from '../../components/ui'
 import { GstinField, fillFromGstin } from '../../components/GstinField'
-import { Bars, ReportButtons, StatusBadge, actionLabel, inr, nice, usePartnerMe, waLink, when } from './common'
+import { Bars, GstBreakup, ReportButtons, StatusBadge, actionLabel, inr, nice, plusGst, usePartnerMe, waLink, when } from './common'
 
-type Client = { id: number; customer_code: string; company_name: string; owner_name: string | null; email: string | null; mobile: string | null; gstin: string | null; registered_on: string; plan: string; subscription_start: string | null; renewal_date: string | null; trial_ends_on: string | null; trial_extended: boolean; trial_extension_block: string | null; status: string; pending_subscription: { ref: string; plan: string; amount: number; months: number } | null }
-type Plan = { id: number; name: string; price: number; months: number }
+type Client = { id: number; customer_code: string; company_name: string; owner_name: string | null; email: string | null; mobile: string | null; gstin: string | null; registered_on: string; plan: string; subscription_start: string | null; renewal_date: string | null; trial_ends_on: string | null; trial_extended: boolean; trial_extension_block: string | null; status: string; pending_subscription: { ref: string; plan: string; amount: number; total?: number; gst_amount?: number; months: number } | null }
+type Plan = { id: number; name: string; price: number; months: number; gst_rate?: number }
 type WalletT = { total_earned: number; available: number; pending: number; in_withdrawal: number; withdrawn: number; paid: number; can_withdraw: boolean; withdraw_block: string | null; next_eligible_on: string; min_withdrawal: number }
 type Entry = { id: number; date: string; customer: string | null; customer_code: string | null; reference: string | null; type: string; base_amount: number; rate: string | null; amount: number; status: string; available_on: string | null; note: string | null; withdrawal_ref: string | null; withdrawal_date: string | null; payment_ref: string | null; payment_status: string | null }
 
@@ -95,7 +95,7 @@ function ClientDetail({ id, onClose }: { id: number; onClose: () => void }) {
           </dl>
           <div><p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Subscriptions</p>
             {data.subscriptions.length === 0 ? <p className="text-slate-500">None</p> : data.subscriptions.map((s: any) => (
-              <div key={s.ref} className="flex justify-between border-t border-slate-100 py-1.5"><span>{s.ref} · {s.plan_name}<span className="block text-[11px] text-slate-500">{s.starts_on ? `${date(s.starts_on)} to ${date(s.ends_on)}` : 'Waiting for payment'}</span></span><span className="text-right">{inr(s.amount)}<span className="block"><StatusBadge s={s.status} /></span></span></div>
+              <div key={s.ref} className="flex justify-between border-t border-slate-100 py-1.5"><span>{s.ref} · {s.plan_name}<span className="block text-[11px] text-slate-500">{s.starts_on ? `${date(s.starts_on)} to ${date(s.ends_on)}` : 'Waiting for payment'}</span></span><span className="text-right">{inr(s.amount)} + GST<span className="block text-[11px] text-slate-500">Total {inr(s.total ?? s.amount)}</span><span className="block"><StatusBadge s={s.status} /></span></span></div>
             ))}
           </div>
           <div><p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Commission from this client</p>
@@ -211,14 +211,15 @@ function PlanPicker({ plans, planId, periods, onPlan, onPeriods, optional }: { p
       <Field label={optional ? 'Subscription plan (optional)' : 'Subscription plan'} hint={optional && !planId ? 'Leave empty to start on the free trial. You can raise a subscription later from My Clients.' : undefined}>
         <Select value={planId} onChange={(e) => onPlan(e.target.value)} required={!optional}>
           <option value="">{optional ? 'No plan now (free trial only)' : 'Select plan'}</option>
-          {plans.map((p) => <option key={p.id} value={p.id}>{p.name} · {inr(p.price)} for {months(p.months)}</option>)}
+          {plans.map((p) => <option key={p.id} value={p.id}>{p.name} · {plusGst(p.price)}</option>)}
         </Select>
       </Field>
       {(!optional || planId) && <Field label="Subscription duration">
         <Select value={String(periods)} onChange={(e) => onPeriods(Number(e.target.value))}>
-          {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{plan ? months(plan.months * n) : `${n} × plan`}{plan ? ` · ${inr(plan.price * n)}` : ''}</option>)}
+          {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{plan ? months(plan.months * n) : `${n} × plan`}{plan ? ` · ${plusGst(plan.price * n)}` : ''}</option>)}
         </Select>
       </Field>}
+      {plan && <GstBreakup base={plan.price * periods} rate={plan.gst_rate ?? 18} />}
     </>
   )
 }
@@ -278,7 +279,7 @@ export function AddClient() {
           <div><p className="text-lg font-bold">{done.client.company_name}</p><p className="text-sm text-slate-500">Customer ID <b>{done.client.customer_code}</b> · free trial till {date(done.client.trial_ends_on)}</p></div></div>
         {done.emailed && <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">A welcome email with the login link was sent to {done.client.email}.</p>}
         <ShareLogin c={done.client} path={done.invite_path} />
-        {done.client.pending_subscription && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Subscription {done.client.pending_subscription.ref} ({done.client.pending_subscription.plan}, {inr(done.client.pending_subscription.amount)}) is waiting for payment. Your commission is credited when ClearTally receives it.</p>}
+        {done.client.pending_subscription && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Subscription {done.client.pending_subscription.ref} ({done.client.pending_subscription.plan}, {inr(done.client.pending_subscription.total ?? done.client.pending_subscription.amount)} incl. GST) is waiting for payment. Your commission is credited when ClearTally receives it.</p>}
         <div className="flex gap-2"><Button onClick={() => { setDone(null); setF({ company_name: '', owner_name: '', mobile: '', email: '', gstin: '', state_code: '', address: '', city: '', pincode: '', plan_id: '', periods: 1 }) }}>Add another client</Button><Button variant="secondary" onClick={() => navigate('/partner/clients')}>My clients</Button></div>
       </Card>
     </div>
@@ -292,7 +293,7 @@ export function AddClient() {
         <form onSubmit={submit} className="space-y-4">
           {error && !Object.keys(error.errors ?? {}).length && <ErrorBox error={error} />}
           <GstinField value={f.gstin} error={error?.field('gstin')} onChange={(v) => setF((p) => ({ ...p, gstin: v }))} onResult={(r) => setF((p) => fillFromGstin(p, r, { name: 'company_name', address: 'address', city: 'city', pincode: 'pincode' }))} />
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-4 md:grid-cols-2 [&>*]:min-w-0">
             <Field label="Company name" error={error?.field('company_name')}><Input value={f.company_name} onChange={set('company_name')} required /></Field>
             <Field label="Owner name" error={error?.field('owner_name')}><Input value={f.owner_name} onChange={set('owner_name')} required /></Field>
             <Field label="Mobile number" error={error?.field('mobile')}><Input value={f.mobile} onChange={(e) => setF({ ...f, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })} inputMode="tel" required /></Field>

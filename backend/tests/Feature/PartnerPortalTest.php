@@ -68,7 +68,7 @@ class PartnerPortalTest extends TestCase
 
         // pending partner cannot add clients
         $this->as($this->admin)->postJson('/api/v1/admin/plans', ['name' => 'Yearly', 'price' => 5000, 'months' => 12, 'is_active' => true])->assertCreated();
-        $plan = Plan::first();
+        $plan = Plan::where('name', 'Yearly')->first();
         $client = ['company_name' => 'Gupta Stores', 'owner_name' => 'Amit Gupta', 'mobile' => '9123456780', 'email' => 'amit@example.com', 'state_code' => '27', 'plan_id' => $plan->id, 'periods' => 1];
         $this->as($tok)->postJson('/api/v1/partner/clients', $client)->assertForbidden();
 
@@ -171,7 +171,15 @@ class PartnerPortalTest extends TestCase
         $plan = $this->as($this->admin)->postJson('/api/v1/admin/plans', ['name' => 'Yearly', 'price' => 3000, 'months' => 12, 'is_active' => true])->json();
         $this->as($a)->postJson('/api/v1/partner/clients', ['company_name' => 'A Client', 'owner_name' => 'A', 'mobile' => '9000000001', 'email' => 'ac@example.com', 'state_code' => '27', 'plan_id' => $plan['id'], 'periods' => 2])->assertCreated();
         $t = Tenant::where('name', 'A Client')->first();
-        $this->assertEquals(6000, $t->subscriptions()->first()->amount);
+        $sub = $t->subscriptions()->first();
+        $this->assertEquals(6000, $sub->amount);
+        $this->assertEquals(1080, $sub->gst_amount); // 18% GST on top
+        $this->assertEquals(7080, $sub->total);
+        $public = $this->getJson('/api/v1/plans')->assertOk()->json();
+        $basic = collect($public)->firstWhere('name', 'ClearTally Basic');
+        $this->assertEquals(2499, $basic['price']);
+        $this->assertSame('₹2,499/- + GST', \App\Models\Plan::find($basic['id'])->price_label);
+        $this->assertSame('₹1,00,000/- + GST', (new \App\Models\Plan(['price' => 100000]))->price_label);
         $this->assertSame(24, $t->subscriptions()->first()->months);
 
         $this->as($b)->getJson("/api/v1/partner/clients/{$t->id}")->assertNotFound();
