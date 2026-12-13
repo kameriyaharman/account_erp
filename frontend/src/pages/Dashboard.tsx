@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
+import { SupportButton } from '../components/Support'
 import { PlanBadge } from '../components/PlanInfo'
 import { AlertTriangle, ArrowDownLeft, Building2, ArrowRight, ArrowUpRight, FileText, Landmark, Receipt, ShoppingCart, TrendingUp, Wallet } from 'lucide-react'
 import { api } from '../lib/api'
@@ -34,6 +35,7 @@ export default function Dashboard() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <PlanBadge />
+          <SupportButton />
           <label className="flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs text-slate-500 ring-1 ring-slate-200">
             <Building2 className="size-4 text-brand-700" />
             <select aria-label="Change company" value={company?.id ?? ''} onChange={(e) => e.target.value === 'new' ? navigate('/settings/new-company') : switchCompany(Number(e.target.value))} className="max-w-[180px] bg-transparent text-[13px] font-semibold text-slate-800 outline-none">

@@ -1,10 +1,11 @@
 <?php
 
+use App\Http\Controllers\Api\AccountPlanController;
 use App\Http\Controllers\Api\AdminController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BankController;
-use App\Http\Controllers\Api\AccountPlanController;
 use App\Http\Controllers\Api\CompanyController;
+use App\Http\Controllers\Api\DataDeleteController;
 use App\Http\Controllers\Api\EwayController;
 use App\Http\Controllers\Api\ItemController;
 use App\Http\Controllers\Api\LedgerController;
@@ -16,6 +17,7 @@ use App\Http\Controllers\Api\PublicInvoiceController;
 use App\Http\Controllers\Api\RemovedLineController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\SeriesController;
+use App\Http\Controllers\Api\SupportController;
 use App\Http\Controllers\Api\TallyController;
 use App\Http\Controllers\Api\VoucherController;
 use Illuminate\Support\Facades\Route;
@@ -53,6 +55,7 @@ Route::prefix('v1')->group(function () {
         Route::put('auth/password', [AuthController::class, 'password']);
         Route::get('companies', [CompanyController::class, 'index']);
         Route::get('my-plan', [AccountPlanController::class, 'show']);
+        Route::post('companies/relock', [AccountPlanController::class, 'relock']);
         Route::post('companies/{company}/unlock', [AccountPlanController::class, 'unlock'])->whereNumber('company')->middleware('throttle:10,1');
         Route::post('companies', [CompanyController::class, 'store']);
         Route::get('admin/overview', [AdminController::class, 'overview']);
@@ -61,6 +64,12 @@ Route::prefix('v1')->group(function () {
         Route::get('admin/api-usage', [AdminController::class, 'apiUsage']);
         Route::put('admin/api-settings', [AdminController::class, 'apiSettings']);
         Route::match(['get', 'put'], 'admin/lock-expired', [AdminController::class, 'lockSetting']);
+        Route::get('admin/deleted', [DataDeleteController::class, 'list']);
+        Route::post('admin/deleted/{backup}/restore', [DataDeleteController::class, 'restore']);
+        Route::get('support', [SupportController::class, 'mine']);
+        Route::post('support', [SupportController::class, 'store'])->middleware('throttle:10,1');
+        Route::get('admin/support', [SupportController::class, 'adminList']);
+        Route::put('admin/support/{ticket}', [SupportController::class, 'adminReply']);
 
         // partner portal (logged-in partner)
         Route::prefix('partner')->controller(PartnerPortalController::class)->group(function () {
@@ -129,6 +138,9 @@ Route::prefix('v1')->group(function () {
 
         // everything below works inside the company given in the X-Company-Id header
         Route::middleware('company')->group(function () {
+            Route::get('delete-code', [DataDeleteController::class, 'code']);
+            Route::post('ledgers/{ledger}/remove-all', [DataDeleteController::class, 'party']);
+            Route::post('company/wipe', [DataDeleteController::class, 'wipe']);
             Route::get('company', [CompanyController::class, 'current']);
             Route::put('company', [CompanyController::class, 'update']);
             Route::put('company/lock', [AccountPlanController::class, 'setLock']);

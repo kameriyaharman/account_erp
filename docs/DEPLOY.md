@@ -148,6 +148,19 @@ Create a free Brevo account, verify a sender email, make an API key, then set th
 
 Without them, the GSTR-1 page offers download + "Open my email app" instead.
 
+On our own server (BigRock cPanel) the normal mailer works too, no Brevo needed: create the mailbox
+support@cleartally.in in cPanel → Email Accounts, then in the app's `.env` set
+`MAIL_MAILER=smtp`, `MAIL_HOST=mail.cleartally.in`, `MAIL_PORT=465`, `MAIL_SCHEME=smtps`,
+`MAIL_USERNAME=support@cleartally.in`, `MAIL_PASSWORD=<that mailbox password>`, `MAIL_FROM_ADDRESS=support@cleartally.in`.
+Client "Help & support" requests are always saved in /admin; with mail set up they are also mailed to
+`SUPPORT_EMAIL` (default support@cleartally.in).
+
+## Deleted data
+
+Party removal, "Delete all entries" and "Delete this company" first save a copy in `storage/app/backups`.
+The master admin can put it back from /admin for 30 days; `trash:purge` (in the scheduler, needs the
+`php artisan schedule:run` cron) removes older copies.
+
 ## Master admin
 
 Set `SUPER_ADMIN_EMAILS` (comma separated logins) on the app service, or run `php artisan admin:grant you@example.com`.

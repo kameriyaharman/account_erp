@@ -5,7 +5,7 @@ import { ApiError, post } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { Button, ErrorBox, Input } from './ui'
 
-/** A company with its own password: asks for it before the books open (once per login, for 12 hours). */
+/** A company with its own password: asks for it every time the company is opened. */
 export function CompanyLock() {
   const { companies, company, switchCompany } = useAuth()
   const qc = useQueryClient()

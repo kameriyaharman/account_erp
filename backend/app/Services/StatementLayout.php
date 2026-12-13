@@ -169,7 +169,7 @@ class StatementLayout
         ];
     }
 
-    public function balanceSheet(string $to): array
+    public function balanceSheet(string $to, ?string $periodFrom = null): array
     {
         $this->load();
         $company = $this->current->require();
@@ -177,6 +177,12 @@ class StatementLayout
         $fyStart = Company::fyStartFor($to);
         $booksBegin = Carbon::parse($company->books_begin);
         $from = $fyStart->lt($booksBegin) ? $booksBegin->toDateString() : $fyStart->toDateString();
+        if ($periodFrom) {
+            $from = max($periodFrom, $booksBegin->toDateString());
+        }
+        if ($from > $to) { // a date before the books begin: never show "01-04-26 to 31-03-26"
+            $from = $fyStart->toDateString();
+        }
 
         $left = $right = [];
         foreach ($this->primaries(['asset', 'liability']) as $g) {

@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Building2, ChevronDown, ChevronRight, FileText, LogIn, Sparkles, UserCheck, Users } from 'lucide-react'
-import { ApiError, api, put } from '../lib/api'
+import { ApiError, api, post, put } from '../lib/api'
 import { date } from '../lib/format'
 import { Badge, Card, ErrorBox, PageHeader, SearchInput, Select, Spinner } from '../components/ui'
 import { useAuth } from '../lib/auth'
@@ -66,6 +66,8 @@ export function Admin() {
       <PageHeader title="Master admin" subtitle="Every ClearTally account, its companies and how much it is used. Open books shows that user's dashboard, as them." />
       <ErrorBox error={error ?? actError} />
       <LockExpired />
+      <ClientSupport />
+      <DeletedData />
       {!data ? <Spinner /> : (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
@@ -149,6 +151,82 @@ function LockExpired() {
     <Card className="mb-4 flex flex-wrap items-center justify-between gap-3 p-4">
       <div className="text-sm"><b className="text-slate-900">Stop new entries when a plan or trial ends</b><p className="text-slate-500">The customer can still see and print the books, but cannot add or change entries until the plan is renewed.</p></div>
       <button type="button" disabled={busy} onClick={flip} className={`rounded-xl px-4 py-2 text-sm font-semibold ring-1 ${data.on ? 'bg-brand-800 text-white ring-brand-800' : 'bg-white text-slate-700 ring-slate-300'}`}>{data.on ? 'On' : 'Off'}</button>
+    </Card>
+  )
+}
+
+type Ticket = { id: number; subject: string; message: string; contact: string | null; status: string; reply: string | null; created_at: string; emailed: boolean; user: { name: string; email: string; phone: string | null } | null; company: string | null; customer_code: string | null }
+
+/** Issues sent by clients from "Help & support" on their dashboard. */
+function ClientSupport() {
+  const qc = useQueryClient()
+  const { data = [] } = useQuery({ queryKey: ['admin-support'], queryFn: () => api<Ticket[]>('/admin/support') })
+  const [openId, setOpenId] = useState<number | null>(null)
+  const [reply, setReply] = useState('')
+  const [busy, setBusy] = useState(false)
+  const open = data.filter((t) => t.status === 'open').length
+  const save = async (t: Ticket, status: string) => {
+    setBusy(true)
+    try { await put(`/admin/support/${t.id}`, { reply: reply || null, status }); setReply(''); setOpenId(null); qc.invalidateQueries({ queryKey: ['admin-support'] }) } finally { setBusy(false) }
+  }
+  return (
+    <Card className="mb-4 p-4">
+      <p className="text-sm"><b className="text-slate-900">Client support</b> <span className="text-slate-500">· {open} waiting · also mailed to support@cleartally.in when mail is set up on the server</span></p>
+      {data.length === 0 ? <p className="mt-2 text-sm text-slate-500">No requests yet.</p> : (
+        <ul className="mt-3 max-h-96 space-y-2 overflow-y-auto">
+          {data.map((t) => (
+            <li key={t.id} className="rounded-xl bg-slate-50 p-3 text-sm">
+              <button type="button" onClick={() => { setOpenId(openId === t.id ? null : t.id); setReply(t.reply ?? '') }} className="flex w-full items-start justify-between gap-2 text-left">
+                <span><b className="text-slate-900">{t.subject}</b><br /><span className="text-xs text-slate-500">{t.user?.name} · {t.user?.email}{t.contact ? ` · ${t.contact}` : ''} · {t.company ?? '—'} {t.customer_code ? `· ${t.customer_code}` : ''} · {date(t.created_at.slice(0, 10))}</span></span>
+                <Badge tone={t.status === 'open' ? 'amber' : 'green'}>{t.status}</Badge>
+              </button>
+              {openId === t.id && (
+                <div className="mt-2 space-y-2">
+                  <p className="whitespace-pre-line rounded-lg bg-white p-2 text-slate-700 ring-1 ring-slate-200">{t.message}</p>
+                  <textarea rows={3} value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Reply (the client sees it and gets a mail)" className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500" />
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" disabled={busy} onClick={() => save(t, 'answered')} className="rounded-lg bg-brand-800 px-3 py-1.5 text-xs font-semibold text-white">Send reply</button>
+                    <button type="button" disabled={busy} onClick={() => save(t, 'closed')} className="rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-300">Close</button>
+                  </div>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
+type Backup = { id: number; kind: string; label: string; rows: number; restored_at: string | null; created_at: string; keep_until: string; user: { name: string; email: string } | null }
+
+/** Parties, entries or companies that clients deleted: put back within 30 days (on the client's mail from the login email). */
+function DeletedData() {
+  const qc = useQueryClient()
+  const { data = [] } = useQuery({ queryKey: ['admin-deleted'], queryFn: () => api<Backup[]>('/admin/deleted') })
+  const [busy, setBusy] = useState<number | null>(null)
+  const [msg, setMsg] = useState('')
+  const [error, setError] = useState<ApiError | null>(null)
+  const restore = async (b: Backup) => {
+    if (busy) return
+    setBusy(b.id); setError(null); setMsg('')
+    try { const r = await post(`/admin/deleted/${b.id}/restore`, {}); setMsg(`Put back: ${b.label} (${r.rows} rows).`); qc.invalidateQueries({ queryKey: ['admin-deleted'] }) } catch (e) { setError(e as ApiError) } finally { setBusy(null) }
+  }
+  return (
+    <Card className="mb-4 p-4">
+      <p className="text-sm"><b className="text-slate-900">Deleted data (last 30 days)</b> <span className="text-slate-500">· put it back only when the client asks from their login email</span></p>
+      {msg && <p className="mt-2 text-sm font-medium text-emerald-700">{msg}</p>}
+      {error && <div className="mt-2"><ErrorBox error={error} /></div>}
+      {data.length === 0 ? <p className="mt-2 text-sm text-slate-500">Nothing deleted.</p> : (
+        <ul className="mt-3 max-h-80 divide-y divide-slate-100 overflow-y-auto">
+          {data.map((b) => (
+            <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+              <span><b className="text-slate-900">{b.label}</b><br /><span className="text-xs text-slate-500">{b.user?.name} · {b.user?.email} · deleted {date(b.created_at.slice(0, 10))} · kept until {date(b.keep_until)}</span></span>
+              {b.restored_at ? <Badge tone="green">Put back</Badge> : <button type="button" disabled={busy !== null} onClick={() => restore(b)} className="rounded-lg bg-brand-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">{busy === b.id ? 'Working…' : 'Put back'}</button>}
+            </li>
+          ))}
+        </ul>
+      )}
     </Card>
   )
 }

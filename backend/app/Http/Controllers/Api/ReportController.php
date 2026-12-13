@@ -76,9 +76,10 @@ class ReportController extends Controller
 
     public function balanceSheet(Request $request)
     {
-        [, $to] = $this->period($request);
+        [$from, $to] = $this->period($request);
 
-        return [...$this->reports->balanceSheet($to), 'layout' => app(StatementLayout::class)->balanceSheet($to)];
+        // Alt+F2 like Tally: a period (its profit is the "current period" line); without one, the year so far
+        return [...$this->reports->balanceSheet($to), 'layout' => app(StatementLayout::class)->balanceSheet($to, $request->filled('from') ? $from : null)];
     }
 
     public function stockItem(Request $request, Item $item)

@@ -45,6 +45,16 @@ class AccountPlanController extends Controller
         return ['ok' => true];
     }
 
+    /** Switching company closes every password-protected company again, so it asks the next time it is opened. */
+    public function relock(Request $request)
+    {
+        foreach ($request->user()->companies()->pluck('companies.id') as $id) {
+            Cache::forget(SetCurrentCompany::unlockKey($request, (int) $id));
+        }
+
+        return ['ok' => true];
+    }
+
     /** Owner sets, changes or removes the password that opens the current company. */
     public function setLock(Request $request, CurrentCompany $current)
     {

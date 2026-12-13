@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ImagePlus, Pencil, Plus, Trash2 } from 'lucide-react'
-import { ApiError, api, post, put } from '../lib/api'
+import { ApiError, api, post, put, session } from '../lib/api'
 import { THEMES, imageToDataUrl, type ThemeKey } from '../lib/themes'
 import { GstinField, fillFromGstin } from '../components/GstinField'
 import { useAuth } from '../lib/auth'
 import { EwaySettings } from '../components/EwayApi'
+import { SafeDelete } from '../components/SafeDelete'
 import { useLedgers, useStates, type Ledger } from '../lib/hooks'
 import { AddAccount, EditAccount } from './Accounts'
 import { Button, Card, ErrorBox, Field, Input, Modal, PageHeader, Select } from '../components/ui'
@@ -147,6 +148,7 @@ export function Settings() {
       </Card>
       {error && <div className="mt-4"><ErrorBox error={error} /></div>}
       <div className="mt-4 flex items-center gap-3"><Button size="lg" onClick={save}>Save changes</Button>{saved && <span className="text-sm text-emerald-700">Saved. New bills use these settings.</span>}</div>
+      <DeleteData />
 
       <div id="eway"><EwaySettings /></div>
       <BankAccounts />
@@ -294,7 +296,7 @@ function BankAccounts() {
   )
 }
 
-/** Optional password that must be typed to open this company (asked once per login, for 12 hours). */
+/** Optional password that must be typed every time this company is opened. */
 function CompanyPassword() {
   const { company, refresh } = useAuth()
   const has = !!(company as any)?.has_password
@@ -313,7 +315,7 @@ function CompanyPassword() {
       <h2 className="mb-3 mt-8 text-lg font-bold text-slate-900">Company password</h2>
       <Card className="space-y-3 p-5">
         <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-0.5 size-4 accent-brand-700" checked={on} onChange={(e) => setOn(e.target.checked)} />
-          <span><b className="text-slate-900">Ask a password to open this company</b><br /><span className="text-slate-500">Anyone opening {company?.name} (also from the company list) must type it first. Asked once per login.</span></span></label>
+          <span><b className="text-slate-900">Ask a password to open this company</b><br /><span className="text-slate-500">Anyone opening {company?.name} (also from the company list) must type it first, every time it is opened. Deleting data also asks for it.</span></span></label>
         {on && <Field label={has ? 'New password (leave empty to keep the old one)' : 'Password'} hint="At least 4 characters"><Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} className="max-w-xs" /></Field>}
         {error && <ErrorBox error={error} />}
         <div className="flex items-center gap-3">
@@ -321,6 +323,35 @@ function CompanyPassword() {
           {msg && <span className="text-sm text-emerald-700">{msg}</span>}
         </div>
       </Card>
+    </>
+  )
+}
+
+/** Danger zone: delete all entries (fresh start) or the whole company. Countdown, code and company password; a copy stays for 30 days. */
+function DeleteData() {
+  const { company, companies, switchCompany } = useAuth()
+  const [mode, setMode] = useState<'entries' | 'company' | null>(null)
+  const [done, setDone] = useState('')
+  return (
+    <>
+      <h2 className="mb-3 mt-10 text-lg font-bold text-red-700">Delete data</h2>
+      <Card className="space-y-3 border-red-200 p-5">
+        <p className="text-sm text-slate-600">Only the owner can do this. You get a 20 second countdown and a code to type, and the company password is asked if it has one. Our team keeps a copy for 30 days: mail <b>support@cleartally.in</b> from your login email to get it back.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => setMode('entries')}><Trash2 className="size-4" /> Delete all entries</Button>
+          <Button variant="danger" onClick={() => setMode('company')}><Trash2 className="size-4" /> Delete this company</Button>
+        </div>
+        <p className="text-xs text-slate-500">"Delete all entries" keeps your accounts, parties, items and settings (useful before importing from Tally again).</p>
+        {done && <p className="text-sm font-medium text-emerald-700">{done}</p>}
+      </Card>
+      <SafeDelete open={mode !== null} onClose={() => setMode(null)} url="/company/wipe" body={{ mode }}
+        title={mode === 'company' ? `Delete ${company?.name ?? 'this company'}?` : 'Delete all entries?'}
+        what={mode === 'company' ? 'The company and all its accounts, items, bills and entries will be deleted.' : 'Every bill, receipt, payment, journal and stock entry of this company will be deleted. Accounts, parties and items stay.'}
+        onDone={(m) => {
+          setMode(null)
+          if (mode === 'company') { const other = companies.find((c) => c.id !== company?.id); if (other) switchCompany(other.id); else { session.companyId = null; location.href = '/settings/new-company' } }
+          else setDone(m)
+        }} />
     </>
   )
 }

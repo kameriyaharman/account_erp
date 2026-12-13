@@ -10,6 +10,7 @@ import { IfscField } from '../components/IfscField'
 import { COUNTRIES, CURRENCIES, currencyOf } from '../lib/countries'
 import { TDS_SECTIONS } from '../lib/tds'
 import { useSaveKeys } from '../lib/shortcuts'
+import { SafeDelete } from '../components/SafeDelete'
 
 const isSupplier = (p: Ledger) => p.group?.name === 'Sundry Creditors'
 
@@ -168,6 +169,7 @@ export function PartyForm() {
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
   const [confirmDel, setConfirmDel] = useState(false)
+  const [removeAll, setRemoveAll] = useState(false)
   const remove = async () => {
     setBusy(true); setError(null)
     try { await del(`/ledgers/${id}`); qc.invalidateQueries({ queryKey: ['ledgers'] }); navigate('/parties') } catch (err) { setError(err as ApiError); setConfirmDel(false) } finally { setBusy(false) }
@@ -196,19 +198,28 @@ export function PartyForm() {
   useSaveKeys(() => { if (!busy) submit({ preventDefault() {} } as React.FormEvent) })
   if (id && existing.isLoading) return <Spinner />
   return (
-    <form onSubmit={submit}>
-      <PageHeader title={id ? 'Edit party' : 'Add customer / supplier'} back="/parties" />
-      <ErrorBox error={error} />
-      <Card className="p-5"><PartyFieldsView form={form} error={error} /></Card>
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Button size="lg" className="w-full md:w-auto" loading={busy}>Save</Button>
-        {id && <button type="button" onClick={() => setConfirmDel(true)} className="w-full rounded-xl px-4 py-2.5 text-sm font-semibold text-red-600 hover:bg-red-50 md:w-auto">Delete</button>}
-      </div>
-      <Modal open={confirmDel} onClose={() => setConfirmDel(false)} title="Delete this party?">
-        <p className="text-sm text-slate-600">{form.f.name} will be removed. If it is used in any bill or entry, it cannot be deleted.</p>
-        <div className="mt-5 flex gap-2"><Button variant="secondary" className="flex-1" onClick={() => setConfirmDel(false)}>Keep it</Button><Button variant="danger" className="flex-1" loading={busy} onClick={remove}>Yes, delete</Button></div>
-      </Modal>
-    </form>
+    <>
+      <form onSubmit={submit}>
+        <PageHeader title={id ? 'Edit party' : 'Add customer / supplier'} back="/parties" />
+        <ErrorBox error={error} />
+        <Card className="p-5"><PartyFieldsView form={form} error={error} /></Card>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <Button size="lg" className="w-full md:w-auto" loading={busy}>Save</Button>
+          {id && <button type="button" onClick={() => setConfirmDel(true)} className="w-full rounded-xl px-4 py-2.5 text-sm font-semibold text-red-600 hover:bg-red-50 md:w-auto">Delete</button>}
+        </div>
+        <Modal open={confirmDel} onClose={() => setConfirmDel(false)} title="Delete this party?">
+          <p className="text-sm text-slate-600">{form.f.name} will be removed. If it is used in any bill or entry, it cannot be deleted.</p>
+          <div className="mt-5 flex gap-2"><Button variant="secondary" className="flex-1" onClick={() => setConfirmDel(false)}>Keep it</Button><Button variant="danger" className="flex-1" loading={busy} onClick={remove}>Yes, delete</Button></div>
+          <div className="mt-4 border-t border-slate-100 pt-3 text-sm">
+            <p className="text-slate-600">Used in bills or entries?</p>
+            <button type="button" onClick={() => { setConfirmDel(false); setRemoveAll(true) }} className="mt-1 font-semibold text-red-600 hover:underline">Remove the party with all its entries</button>
+          </div>
+        </Modal>
+      </form>
+      {id && <SafeDelete open={removeAll} onClose={() => setRemoveAll(false)} title={`Remove ${form.f.name || 'this party'}?`}
+        what="The party and every bill, receipt, payment and journal it is in will be removed from your books."
+        url={`/ledgers/${id}/remove-all`} onDone={() => { qc.invalidateQueries(); navigate('/parties') }} />}
+    </>
   )
 }
 

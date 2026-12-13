@@ -49,7 +49,7 @@ export function ReportsHome() {
 function usePeriod(single = false) {
   const [from, setFrom] = useState(fyStart())
   const [to, setTo] = useState(today())
-  // F2 (like Tally): ask for the period, starting and ending date
+  // F2 or Alt+F2 (like Tally): ask for the period, starting and ending date
   const [ask, setAsk] = useState(false)
   const [d1, setD1] = useState(fyStart())
   const [d2, setD2] = useState(today())
@@ -253,12 +253,13 @@ export function ProfitLoss() {
 }
 
 export function BalanceSheet() {
-  const { to, bar } = usePeriod(true)
-  const { data } = useQuery({ queryKey: ['bs', to], queryFn: () => api('/reports/balance-sheet', { query: { to } }) })
+  // F2 / Alt+F2 like Tally: a period; the balances are as at the ending date, its profit is the current period
+  const { from, to, bar } = usePeriod()
+  const { data } = useQuery({ queryKey: ['bs', from, to], queryFn: () => api('/reports/balance-sheet', { query: { from, to } }) })
   const m = useMode()
   return (
     <div>
-      <PageHeader title="Balance sheet" subtitle={`As at ${date(to)}`} back="/reports" actions={<Actions />} />
+      <PageHeader title="Balance sheet" subtitle={`As at ${date(to)} · period ${date(from)} to ${date(to)}`} back="/reports" actions={<Actions />} />
       {bar}
       {!data ? <Spinner /> : (
         <>

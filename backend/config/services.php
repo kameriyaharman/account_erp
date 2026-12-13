@@ -20,6 +20,8 @@ return [
         'url' => env('GSTINAPI_URL', 'https://gstinapi.in'),
     ],
 
+    'support_email' => env('SUPPORT_EMAIL', 'support@cleartally.in'),
+
     'brevo' => [
         'key' => env('BREVO_API_KEY'),
     ],

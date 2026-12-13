@@ -95,7 +95,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           session.companyId = null
           location.href = '/admin'
         },
-        switchCompany: (id) => {
+        switchCompany: async (id) => {
+          // a company with a password asks for it every time it is opened
+          await post('/companies/relock', {}).catch(() => {})
           session.companyId = String(id)
           location.href = '/'
         },

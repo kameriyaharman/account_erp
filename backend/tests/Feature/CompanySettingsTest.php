@@ -37,6 +37,10 @@ class CompanySettingsTest extends TestCase
         $this->withHeaders($h)->postJson("/api/v1/companies/{$r['company_id']}/unlock", ['password' => 'nope'])->assertStatus(422);
         $this->withHeaders($h)->postJson("/api/v1/companies/{$r['company_id']}/unlock", ['password' => '4321'])->assertOk();
         $this->withHeaders($h)->getJson('/api/v1/reports/dashboard')->assertOk();
+        // switching company closes it again: it asks every time it is opened
+        $this->withHeaders($h)->postJson('/api/v1/companies/relock')->assertOk();
+        $this->withHeaders($h)->getJson('/api/v1/reports/dashboard')->assertStatus(423);
+        $this->withHeaders($h)->postJson("/api/v1/companies/{$r['company_id']}/unlock", ['password' => '4321'])->assertOk();
 
         // trial over + master admin switched the stop on: reading works, saving does not
         Tenant::query()->update(['trial_ends_at' => now()->subDay()]);

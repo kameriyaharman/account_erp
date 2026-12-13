@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use RuntimeException;
 
 /**
@@ -14,7 +15,18 @@ class MailService
 {
     public function configured(): bool
     {
-        return (bool) config('services.brevo.key') && (bool) config('mail.from.address');
+        return (bool) config('mail.from.address') && ($this->brevo() || $this->serverMail());
+    }
+
+    private function brevo(): bool
+    {
+        return (bool) config('services.brevo.key');
+    }
+
+    /** On our own server (BigRock cPanel) the normal SMTP / sendmail mailer works: MAIL_MAILER=smtp or sendmail in .env. */
+    private function serverMail(): bool
+    {
+        return in_array(config('mail.default'), ['smtp', 'sendmail'], true);
     }
 
     /** @param array<int, array{name: string, path: string}> $files */
@@ -22,6 +34,19 @@ class MailService
     {
         if (! $this->configured()) {
             throw new RuntimeException('Email is not set up on the server yet.');
+        }
+        if (! $this->brevo()) {
+            Mail::html($html, function ($m) use ($to, $subject, $files, $replyTo) {
+                $m->to($to)->subject($subject);
+                if ($replyTo) {
+                    $m->replyTo($replyTo);
+                }
+                foreach ($files as $f) {
+                    $m->attach($f['path'], ['as' => $f['name']]);
+                }
+            });
+
+            return;
         }
         $res = Http::withHeaders(['api-key' => config('services.brevo.key'), 'accept' => 'application/json'])
             ->timeout(30)->post('https://api.brevo.com/v3/smtp/email', array_filter([
