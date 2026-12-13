@@ -23,6 +23,14 @@ class EwayAccount extends Model
         ];
     }
 
+    /** Always the company's current GSTIN (it may have been added or changed after this login was saved). */
+    public function getGstinAttribute(?string $value): ?string
+    {
+        $company = $this->company_id ? Company::withoutGlobalScopes()->find($this->company_id) : null;
+
+        return $company?->gstin ?: $value;
+    }
+
     /** What the settings screen may show: masked, never the secret itself. */
     public function masked(): array
     {

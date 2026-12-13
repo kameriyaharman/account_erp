@@ -40,6 +40,8 @@ class CompanyController extends Controller
             'settings.udyam_no' => ['nullable', 'string', 'max:25', 'regex:/^UDYAM-[A-Z]{2}-\d{2}-\d{7}$/i'],
             'settings.udyam_type' => 'nullable|in:Micro,Small,Medium',
             'settings.udyam_activity' => 'nullable|in:Manufacturing,Services,Trading',
+            'settings.invoice_terms' => 'nullable|string|max:3000',
+            'settings.invoice_note' => 'nullable|string|max:500',
         ];
     }
 
@@ -70,9 +72,11 @@ class CompanyController extends Controller
         unset($rules['books_begin']);
         $company = $current->require();
         $data = $request->validate($rules, ['settings.udyam_no.regex' => 'Udyam number looks like UDYAM-MH-26-0012345.']);
-        if (array_key_exists('settings', $data)) {
-            // keep settings that this screen did not send
-            $data['settings'] = array_merge($company->settings ?? [], $data['settings'] ?? []);
+        if ($request->has('settings')) {
+            // validated() keeps only the settings keys that have a rule (logo, udyam…), so take the whole sent block;
+            // and keep settings that this screen did not send
+            $sent = $request->input('settings');
+            $data['settings'] = array_merge($company->fresh()->settings ?? [], is_array($sent) ? $sent : []);
         }
         $company->update($data);
 

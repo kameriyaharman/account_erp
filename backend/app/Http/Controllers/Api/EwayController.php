@@ -16,6 +16,24 @@ class EwayController extends Controller
 {
     public function __construct(private EwayService $service) {}
 
+    /** Transporters used on earlier bills (newest first), so the next bill can suggest them. */
+    public function transporters(Request $request)
+    {
+        $this->ensureCan($request, 'vouchers.view');
+        $seen = [];
+        Voucher::whereIn('type', ['sales', 'purchase', 'credit_note', 'debit_note', 'delivery_challan'])
+            ->where('meta', 'like', '%transporter%')->latest('id')->limit(400)->get(['id', 'meta'])
+            ->each(function (Voucher $v) use (&$seen) {
+                $e = $v->meta['eway'] ?? [];
+                $name = trim((string) ($e['transporter'] ?? ''));
+                if ($name !== '' && ! isset($seen[mb_strtolower($name)])) {
+                    $seen[mb_strtolower($name)] = ['name' => $name, 'id' => (string) ($e['transporter_id'] ?? ''), 'vehicle_no' => (string) ($e['vehicle_no'] ?? '')];
+                }
+            });
+
+        return array_values(array_slice($seen, 0, 50));
+    }
+
     public function settings(Request $request)
     {
         $this->ensureCan($request, 'vouchers.view');

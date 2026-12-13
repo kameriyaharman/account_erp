@@ -150,6 +150,7 @@ Route::prefix('v1')->group(function () {
             Route::post('vouchers/{voucher}/einvoice/sync', [EwayController::class, 'einvoiceSync']);
             Route::post('vouchers/{voucher}/eway/from-irn', [EwayController::class, 'ewayFromIrn']);
             Route::get('eway-settings', [EwayController::class, 'settings']);
+            Route::get('eway-transporters', [EwayController::class, 'transporters']);
             Route::put('eway-settings', [EwayController::class, 'save']);
             Route::delete('eway-settings', [EwayController::class, 'remove']);
             Route::apiResource('vouchers', VoucherController::class);

@@ -119,6 +119,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const dist = useQuery({ queryKey: ['distance', fromPin, toPin], queryFn: () => api<{ km: number | null; message: string }>('/distance', { query: { from: fromPin, to: toPin } }),
     enabled: edocOn && fromPin.length === 6 && toPin.length === 6, staleTime: Infinity })
   const km = dist.data?.km
+  const transporters = useQuery({ queryKey: ['eway-transporters'], queryFn: () => api<{ name: string; id: string; vehicle_no: string }[]>('/eway-transporters'), enabled: edocOn, staleTime: 60_000 })
   useEffect(() => { if (km) setEdoc((e) => (e.distance_km ? e : { ...e, distance_km: String(km) })) }, [km])
   const distHint = km ? `Filled from PIN ${fromPin} to ${toPin} (about ${km} km by road). Change it if your route differs.`
     : fromPin.length !== 6 ? 'Add your business PIN code in Settings and the km fills by itself.'
@@ -436,7 +437,8 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             <Field label="E-way bill no."><Input value={edoc.ewb_no} onChange={(e) => setEdoc({ ...edoc, ewb_no: e.target.value.replace(/\D/g, '').slice(0, 12) })} inputMode="numeric" className="font-mono" placeholder="12 digits" /></Field>
             <Field label="E-way bill date"><Input type="date" value={edoc.ewb_date} onChange={(e) => setEdoc({ ...edoc, ewb_date: e.target.value })} /></Field>
             <Field label="Vehicle no."><Input value={edoc.vehicle_no} onChange={(e) => setEdoc({ ...edoc, vehicle_no: e.target.value.toUpperCase() })} className="font-mono" placeholder="MH12AB1234" /></Field>
-            <Field label="Transporter"><Input value={edoc.transporter} onChange={(e) => setEdoc({ ...edoc, transporter: e.target.value })} /></Field>
+            <Field label="Transporter"><Input list="inv-transporters" value={edoc.transporter} onChange={(e) => { const name = e.target.value; const hit = transporters.data?.find((x) => x.name.toLowerCase() === name.trim().toLowerCase()); setEdoc({ ...edoc, transporter: name, transporter_id: hit && !edoc.transporter_id ? hit.id : edoc.transporter_id }) }} />
+              <datalist id="inv-transporters">{(transporters.data ?? []).map((x) => <option key={x.name} value={x.name}>{x.id}</option>)}</datalist></Field>
             <Field label="Transporter ID (GSTIN)"><Input value={edoc.transporter_id} onChange={(e) => setEdoc({ ...edoc, transporter_id: e.target.value.toUpperCase() })} className="font-mono" maxLength={15} /></Field>
             <Field label="Distance (km)" hint={distHint}>
               <div className="flex gap-2">

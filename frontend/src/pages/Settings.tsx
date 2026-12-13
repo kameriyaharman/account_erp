@@ -65,7 +65,10 @@ export function Settings() {
   const save = async () => {
     setError(null); setSaved(false)
     const settings = { ...company?.settings, ...inv, ...opts, upi_id: inv.upi_id || null, invoice_bank_ledger_id: inv.invoice_bank_ledger_id ? Number(inv.invoice_bank_ledger_id) : null, logo: inv.logo || null, signature: inv.signature || null, udyam_no: inv.udyam_no.trim().toUpperCase() || null, udyam_type: inv.udyam_type || null, udyam_activity: inv.udyam_activity || null }
-    try { await put('/company', { ...clean(f), settings }); await refresh(); setSaved(true) } catch (e) { setError(e as ApiError) }
+    // send only the settings that changed: the server keeps the rest (smaller request, logo not sent again)
+    const before: Record<string, unknown> = company?.settings ?? {}
+    const changed = Object.fromEntries(Object.entries(settings).filter(([k, val]) => JSON.stringify(val ?? null) !== JSON.stringify(before[k] ?? null)))
+    try { await put('/company', { ...clean(f), settings: changed }); await refresh(); setSaved(true) } catch (e) { setError(e as ApiError) }
   }
   return (
     <div>
@@ -137,7 +140,8 @@ export function Settings() {
         <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-0.5 size-4 accent-brand-700" checked={opts.wa_after_sale} onChange={(e) => setOpts({ ...opts, wa_after_sale: e.target.checked })} />
           <span><b className="text-slate-900">Send sale invoice on WhatsApp after saving</b><br /><span className="text-slate-500">WhatsApp opens by itself with the invoice link, ready to send to the customer's number.</span></span></label>
       </Card>
-      <div className="mt-4 flex items-center gap-3"><Button size="lg" onClick={save}>Save changes</Button>{saved && <span className="text-sm text-emerald-700">Saved</span>}</div>
+      {error && <div className="mt-4"><ErrorBox error={error} /></div>}
+      <div className="mt-4 flex items-center gap-3"><Button size="lg" onClick={save}>Save changes</Button>{saved && <span className="text-sm text-emerald-700">Saved. New bills use these settings.</span>}</div>
 
       <div id="eway"><EwaySettings /></div>
       <BankAccounts />
