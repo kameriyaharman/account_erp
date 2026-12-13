@@ -24,9 +24,9 @@ return new class extends Migration
         if (! DB::table('plans')->exists()) {
             $now = now();
             DB::table('plans')->insert([
-                ['name' => 'Basic', 'price' => 2499, 'months' => 12, 'users_limit' => 1, 'companies_limit' => 2, 'einvoice' => false, 'eway' => false, 'accounting' => 'basic', 'is_active' => true, 'sort' => 1, 'created_at' => $now, 'updated_at' => $now],
-                ['name' => 'Professional', 'price' => 7999, 'months' => 12, 'users_limit' => 3, 'companies_limit' => 10, 'einvoice' => true, 'eway' => true, 'accounting' => 'all', 'is_active' => true, 'sort' => 2, 'created_at' => $now, 'updated_at' => $now],
-                ['name' => 'Enterprise', 'price' => 12999, 'months' => 12, 'users_limit' => 10, 'companies_limit' => 50, 'einvoice' => true, 'eway' => true, 'accounting' => 'all', 'is_active' => true, 'sort' => 3, 'created_at' => $now, 'updated_at' => $now],
+                ['name' => 'ClearTally Basic', 'price' => 2499, 'months' => 12, 'users_limit' => 1, 'companies_limit' => 2, 'einvoice' => false, 'eway' => false, 'accounting' => 'basic', 'is_active' => true, 'sort' => 1, 'created_at' => $now, 'updated_at' => $now],
+                ['name' => 'ClearTally Professional', 'price' => 7999, 'months' => 12, 'users_limit' => 3, 'companies_limit' => 10, 'einvoice' => true, 'eway' => true, 'accounting' => 'all', 'is_active' => true, 'sort' => 2, 'created_at' => $now, 'updated_at' => $now],
+                ['name' => 'ClearTally Enterprise', 'price' => 12999, 'months' => 12, 'users_limit' => 10, 'companies_limit' => 50, 'einvoice' => true, 'eway' => true, 'accounting' => 'all', 'is_active' => true, 'sort' => 3, 'created_at' => $now, 'updated_at' => $now],
             ]);
         }
     }
