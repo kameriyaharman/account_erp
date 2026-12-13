@@ -7,6 +7,7 @@ import { Wordmark } from '../components/Logo'
 import { useAuth } from '../lib/auth'
 import { useStates } from '../lib/hooks'
 import { Button, Field, Input, Select } from '../components/ui'
+import { SUPPORT_EMAIL } from '../lib/brand'
 
 const POINTS = [
   'GST invoices in 30 seconds, share on WhatsApp',
@@ -39,6 +40,7 @@ export function Shell({ title, sub, children }: { title: string; sub: string; ch
             <p className="mb-6 mt-1 text-sm text-slate-500">{sub}</p>
             {children}
           </div>
+          <p className="mt-4 text-center text-xs text-slate-500">Need help? Mail <a href={`mailto:${SUPPORT_EMAIL}`} className="font-medium text-brand-700 hover:underline">{SUPPORT_EMAIL}</a></p>
         </div>
       </div>
     </div>

@@ -69,7 +69,7 @@ class PartnerPortalController extends Controller
             'partner' => $p, 'state_name' => IndianStates::name((string) $p->state_code),
             'pending_documents' => $this->svc->pendingDocuments($p)->map->only(['id', 'key', 'title', 'version'])->values(),
             'unread' => PartnerNotification::where('partner_id', $p->id)->whereNull('read_at')->count(),
-            'support' => ['email' => $s['support_email'], 'phone' => $s['support_phone']],
+            'support' => ['email' => $s['support_email'] ?: config('services.support_email', 'support@cleartally.in'), 'phone' => $s['support_phone']],
             'kyc_provider' => 'manual',
         ];
     }

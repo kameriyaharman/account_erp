@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { ErrorBoundary } from './ErrorBoundary'
-import { ArrowLeftRight, BarChart3, BookOpen, Building2, Landmark, ChevronDown, FileText, Home, LogOut, Menu, Package, PanelLeftClose, PanelLeftOpen, Plus, Receipt, Search, Settings, ShoppingCart, Users, Wallet, X, ClipboardList, Keyboard, ShieldCheck } from 'lucide-react'
+import { ArrowLeftRight, BarChart3, BookOpen, Building2, Landmark, ChevronDown, FileText, Home, LogOut, Menu, Package, PanelLeftClose, PanelLeftOpen, Plus, Receipt, Search, Settings, ShoppingCart, Users, Wallet, X, ClipboardList, Keyboard, ShieldCheck, LifeBuoy } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { Wordmark } from './Logo'
 import { cx, Modal } from './ui'
 import { OTHER_KEYS, TALLY_KEYS, typing } from '../lib/shortcuts'
 import { CompanyLock } from './CompanyLock'
 import { PlanEndedBar } from './PlanInfo'
+import { SUPPORT_EMAIL } from '../lib/brand'
 
 const NAV: { to: string; label: string; icon: typeof Home; end?: boolean }[] = [
   { to: '/', label: 'Home', icon: Home, end: true },
@@ -133,6 +134,9 @@ export default function Layout() {
           </div>
         ))}
       </div>
+      <a href={`mailto:${SUPPORT_EMAIL}`} title={`Help: ${SUPPORT_EMAIL}`} className={cx('mx-3 -mb-1 flex items-center gap-2 rounded-xl py-1.5 text-[11.5px] text-white/65 hover:bg-white/10 hover:text-white', small ? 'justify-center' : 'px-3')}>
+        <LifeBuoy className="size-4 shrink-0" />{!small && <span className="truncate">Help: {SUPPORT_EMAIL}</span>}
+      </a>
       <div className={cx('m-3 flex items-center gap-3 rounded-2xl bg-white/10 ring-1 ring-white/15', small ? 'flex-col p-2' : 'p-3')}>
         <span title={small ? user?.name : undefined} className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white text-xs font-bold text-brand-700">{initials}</span>
         {!small && <div className="min-w-0 flex-1">

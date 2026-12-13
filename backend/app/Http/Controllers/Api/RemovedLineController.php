@@ -14,7 +14,7 @@ use Illuminate\Http\Request;
  */
 class RemovedLineController extends Controller
 {
-    private const KEY = ['required', 'string', 'max:60', 'regex:/^(ledger:\d+|register:[a-z_]+)$/'];
+    private const KEY = ['required', 'string', 'max:60', 'regex:/^(ledger:\d+|register:[a-z_]+|gst:[a-z0-9]+:[a-z0-9_.:-]+)$/'];
 
     public function index(Request $request): JsonResponse
     {

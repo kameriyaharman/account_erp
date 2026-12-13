@@ -19,14 +19,18 @@ export function useRemovedLines(key: string) {
   return { list, removed: new Set(list), remove: remove.mutateAsync, restore: restore.mutateAsync, busy: remove.isPending || restore.isPending }
 }
 
-const typing = (el: EventTarget | null) => {
+const typing = (el: EventTarget | null, inDialog = false) => {
   const t = el as HTMLElement | null
   const box = t?.tagName === 'INPUT' && ['checkbox', 'radio', 'button'].includes((t as HTMLInputElement).type)
-  return !!t && !box && (['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || t.isContentEditable || !!t.closest('[role="dialog"], [role="listbox"]'))
+  return !!t && !box && (['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || t.isContentEditable || !!t.closest(inDialog ? '[role="listbox"]' : '[role="dialog"], [role="listbox"]'))
 }
 
-/** Keyboard moving / selecting over the rows of one table. `ids` are the voucher ids of the rows shown, in order. */
-export function useRowNav(ids: number[], opts: { onOpen: (index: number) => void; onRemove: (ids: number[]) => void; onRestoreLast: () => void }) {
+/**
+ * Keyboard moving / selecting over the rows of one table. `ids` are the voucher ids of the rows shown, in order.
+ * `inDialog`: the table sits inside a popup, so keys work there (but not while a second popup is open on top).
+ * `enabled: false` pauses the keys (e.g. when another tab of the same popup is showing).
+ */
+export function useRowNav(ids: number[], opts: { onOpen: (index: number) => void; onRemove: (ids: number[]) => void; onRestoreLast: () => void; inDialog?: boolean; enabled?: boolean }) {
   const [active, setActive] = useState(-1)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const bodyRef = useRef<HTMLTableSectionElement>(null)
@@ -39,8 +43,9 @@ export function useRowNav(ids: number[], opts: { onOpen: (index: number) => void
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (typing(e.target) || document.querySelector('[role="dialog"]')) return
       const { ids, active, selected, opts } = ref.current
+      if (opts.enabled === false) return
+      if (opts.inDialog ? typing(e.target, true) || document.querySelectorAll('[role="dialog"]').length > 1 : typing(e.target) || document.querySelector('[role="dialog"]')) return
       if (!ids.length) return
       const k = e.key.toLowerCase()
       const go = (i: number) => {

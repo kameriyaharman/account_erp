@@ -4,6 +4,7 @@ import { api } from '../lib/api'
 import { inr, plusGst } from './partner/common'
 import { ArrowRight, X, BarChart3, Building2, Check, FileJson, FileText, Keyboard, Landmark, LogIn, MessageCircle, Package, Receipt, ShieldCheck, Smartphone, Truck, Upload } from 'lucide-react'
 import { Wordmark } from '../components/Logo'
+import { SUPPORT_EMAIL } from '../lib/brand'
 
 const FEATURES = [
   { icon: FileText, title: 'GST invoices in seconds', text: 'Pick party and item, tax is worked out for you. Print on A4 with UPI QR, or share as a link.' },
@@ -179,7 +180,7 @@ export function Landing() {
       <footer className="border-t border-slate-200">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 md:px-8 py-6 text-sm text-slate-500">
           <span className="flex items-center gap-2"><img src="/icon.svg" className="size-6" alt="" /> © {new Date().getFullYear()} ClearTally · Powered by H.P. Associates</span>
-          <span className="flex gap-4"><Link to="/login" className="hover:text-brand-800">Log in</Link><Link to="/signup" className="hover:text-brand-800">Sign up</Link><Link to="/partner/signup" className="hover:text-brand-800">Become a partner</Link></span>
+          <span className="flex gap-4"><Link to="/login" className="hover:text-brand-800">Log in</Link><Link to="/signup" className="hover:text-brand-800">Sign up</Link><Link to="/partner/signup" className="hover:text-brand-800">Become a partner</Link><a href={`mailto:${SUPPORT_EMAIL}`} className="font-medium text-brand-700 hover:text-brand-800">{SUPPORT_EMAIL}</a></span>
         </div>
       </footer>
     </div>
@@ -220,7 +221,7 @@ function Pricing() {
             )
           })}
         </div>
-        <p className="mt-6 text-center text-xs text-slate-500">Prices are yearly subscription prices before GST. Contact us for a live demo.</p>
+        <p className="mt-6 text-center text-xs text-slate-500">Prices are yearly subscription prices before GST. Contact us for a live demo: <a href={`mailto:${SUPPORT_EMAIL}`} className="font-medium text-brand-700 hover:underline">{SUPPORT_EMAIL}</a></p>
       </div>
     </section>
   )

@@ -38,6 +38,9 @@ class RemovedLinesTest extends TestCase
         $this->assertSame('posted', $this->withHeaders($h)->getJson("/api/v1/vouchers/{$sale['id']}")->json('status'));
 
         $this->withHeaders($h)->postJson('/api/v1/removed-lines', ['key' => 'bad key', 'voucher_ids' => [1]])->assertStatus(422);
+        // GST drill lists (reconciliation) use their own keys
+        $this->withHeaders($h)->postJson('/api/v1/removed-lines', ['key' => 'gst:gstr2a:4a5', 'voucher_ids' => [$sale['id']]])->assertOk()->assertJson(['voucher_ids' => [$sale['id']]]);
+        $this->assertSame([], $this->withHeaders($h)->getJson('/api/v1/removed-lines?key=gst:gstr2a:4a1')->json('voucher_ids'));
         $this->withHeaders($h)->deleteJson('/api/v1/removed-lines', ['key' => 'register:sales'])->assertOk()->assertJson(['voucher_ids' => []]);
     }
 }
