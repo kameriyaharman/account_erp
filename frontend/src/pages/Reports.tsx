@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLedgers, type Ledger } from '../lib/hooks'
 import { EditAccount } from './Accounts'
@@ -94,8 +94,21 @@ export function exportCsv(name: string, rows: (string | number)[][]) {
   a.click()
 }
 
+/** Print and Excel buttons of a report. Alt+P prints, Alt+E exports (like Tally). */
 function Actions({ onCsv }: { onCsv?: () => void }) {
-  return <>{onCsv && <Button variant="secondary" onClick={onCsv}><Download className="size-4" /> Excel (CSV)</Button>}<Button variant="secondary" onClick={() => window.print()}>Print / PDF</Button></>
+  const csvRef = useRef(onCsv)
+  csvRef.current = onCsv
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || document.querySelector('[role="dialog"]')) return
+      const k = e.key.toLowerCase()
+      if (k === 'p') { e.preventDefault(); window.print() }
+      else if (k === 'e' && csvRef.current) { e.preventDefault(); csvRef.current() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  return <>{onCsv && <Button variant="secondary" onClick={onCsv} title="Alt+E"><Download className="size-4" /> Excel (CSV)</Button>}<Button variant="secondary" onClick={() => window.print()} title="Alt+P">Print / PDF</Button></>
 }
 
 type SChild = { label: string; amount: number; ledger_id?: number; group_id?: number; ledgers?: { label: string; amount: number; ledger_id: number }[] }

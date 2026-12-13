@@ -10,7 +10,7 @@ import { Button, Field, Input, Select } from '../components/ui'
 
 const POINTS = [
   'GST invoices in 30 seconds, share on WhatsApp',
-  'Bank statement PDF se entries apne aap',
+  'Upload a bank statement PDF, entries are made for you',
   'Tally import / export, one click',
   'Works on mobile, laptop and tablet',
 ]

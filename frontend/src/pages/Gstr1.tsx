@@ -54,7 +54,11 @@ export function Gstr1() {
   }
   const mailto = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(`GSTR-1 for ${month}`)}&body=${encodeURIComponent('Please find the GSTR-1 JSON and Excel files attached (downloaded from ClearTally).')}`
 
-  const sum = (data?.summary ?? []) as any[]
+  // credit notes (table 9B) reduce the month's sales: shown in minus and taken off the total
+  const sum = ((data?.summary ?? []) as any[]).map((r) => {
+    const k = /credit note/i.test(r.name) && Number(r.txval) > 0 ? -1 : 1
+    return { ...r, txval: k * r.txval, iamt: k * r.iamt, camt: k * r.camt, samt: k * r.samt, csamt: k * r.csamt }
+  })
   const tot = sum.reduce((t, r) => ({ txval: t.txval + r.txval, tax: t.tax + r.iamt + r.camt + r.samt + r.csamt }), { txval: 0, tax: 0 })
   const docs = data?.sections?.doc_issue?.doc_det?.[0]?.docs ?? []
   const hsnCount = (data?.sections?.hsn?.hsn_b2b?.length ?? 0) + (data?.sections?.hsn?.hsn_b2c?.length ?? 0)
@@ -95,7 +99,7 @@ export function Gstr1() {
                   </tr>
                 ))}
               </tbody>
-              <tfoot className="border-t-2 border-slate-800 bg-slate-50 font-bold"><tr><td className="px-4 py-2.5" colSpan={3}>Total</td><td className="px-2 text-right num">{money(tot.txval)}</td><td colSpan={3} className="text-right text-xs font-medium text-slate-600">Tax ₹</td><td className="px-4 text-right num">{money(tot.tax)}</td></tr></tfoot>
+              <tfoot className="border-t-2 border-slate-800 bg-slate-50 font-bold"><tr><td className="px-4 py-2.5" colSpan={3}>Net total <span className="font-normal text-xs text-slate-500">(sales minus credit notes)</span></td><td className="px-2 text-right num">{money(tot.txval)}</td><td colSpan={3} className="text-right text-xs font-medium text-slate-600">Tax ₹</td><td className="px-4 text-right num">{money(tot.tax)}</td></tr></tfoot>
             </table>
           </Card>
           <div className="grid gap-3 sm:grid-cols-3">

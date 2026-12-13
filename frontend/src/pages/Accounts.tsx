@@ -123,8 +123,9 @@ function RcmToggle({ value: r, set }: { value: RcmSet; set: (v: RcmSet) => void 
           <div className="flex flex-wrap gap-1.5">
             {RCM_RATES.map((x) => <button key={x} type="button" onClick={() => set({ ...r, rate: x })} className={`rounded-lg px-3 py-1.5 text-[13px] font-semibold ring-1 ${r.rate === x ? 'bg-brand-800 text-white ring-brand-800' : 'bg-white text-slate-700 ring-slate-200 hover:bg-slate-50'}`}>{x}%</button>)}
           </div>
-          <label className="flex items-center gap-2 text-[12.5px] text-slate-700"><input type="checkbox" checked={r.igst} onChange={(e) => set({ ...r, igst: e.target.checked })} className="size-3.5 accent-brand-700" /> Supplier is in another state (IGST instead of CGST + SGST)</label>
           <p className="text-[11.5px] text-slate-500">{r.rate ? `Payments and journals to this account count in GSTR-3B: ${r.rate}% of the amount as RCM tax.` : 'Pick a rate so that payments and journals to this account count in GSTR-3B. Purchase bills use the GST % on the bill line.'}</p>
+          <p className="rounded-lg bg-slate-50 px-2.5 py-2 text-[11.5px] text-slate-600">IGST or CGST + SGST is picked by itself from the supplier in each entry: supplier in another state = IGST, same state as you = CGST + SGST.</p>
+          <label className="flex items-start gap-2 text-[12px] text-slate-600"><input type="checkbox" checked={r.igst} onChange={(e) => set({ ...r, igst: e.target.checked })} className="mt-0.5 size-3.5 accent-brand-700" /> <span>When an entry has no supplier account, use IGST <span className="text-slate-400">(otherwise CGST + SGST)</span></span></label>
         </div>
       )}
     </div>
