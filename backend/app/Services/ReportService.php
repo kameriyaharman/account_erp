@@ -247,9 +247,15 @@ class ReportService
 
     public function stockSummary(string $asOf): Collection
     {
-        $moves = DB::table('stock_movements')->where('company_id', $this->companyId())->where('date', '<=', $asOf)
-            ->groupBy('item_id')
-            ->selectRaw('item_id, SUM(qty_in) as qin, SUM(qty_out) as qout, SUM(CASE WHEN qty_in > 0 THEN value ELSE 0 END) as vin')
+        // Like Tally: a credit note (sales return) lowers outwards and a debit note (purchase return) lowers
+        // inwards, so returns do not change the average cost. Stock below zero is valued below zero too.
+        $moves = DB::table('stock_movements as m')->join('vouchers as v', 'v.id', '=', 'm.voucher_id')
+            ->where('m.company_id', $this->companyId())->where('m.date', '<=', $asOf)->where('v.status', 'posted')
+            ->groupBy('m.item_id')
+            ->selectRaw("m.item_id,
+                SUM(CASE WHEN v.type = 'credit_note' THEN 0 ELSE m.qty_in END) - SUM(CASE WHEN v.type = 'debit_note' THEN m.qty_out ELSE 0 END) as qin,
+                SUM(CASE WHEN v.type = 'debit_note' THEN 0 ELSE m.qty_out END) - SUM(CASE WHEN v.type = 'credit_note' THEN m.qty_in ELSE 0 END) as qout,
+                SUM(CASE WHEN m.qty_in > 0 AND v.type <> 'credit_note' THEN m.value ELSE 0 END) - SUM(CASE WHEN m.qty_out > 0 AND v.type = 'debit_note' THEN m.value ELSE 0 END) as vin")
             ->get()->keyBy('item_id');
 
         return Item::with('unit:id,name')->where('type', 'goods')->where('track_stock', true)->orderBy('name')->get()
@@ -258,13 +264,13 @@ class ReportService
                 $inQty = (float) $item->opening_qty + ($m->qin ?? 0);
                 $inValue = (float) $item->opening_value + ($m->vin ?? 0);
                 $qty = round($inQty - ($m->qout ?? 0), 3);
-                $avg = $inQty > 0 ? $inValue / $inQty : (float) $item->purchase_price;
+                $avg = $inQty > 0 && $inValue > 0 ? $inValue / $inQty : (float) $item->purchase_price;
 
                 return [
                     'item_id' => $item->id, 'name' => $item->name, 'unit' => $item->unit?->name,
                     'opening_qty' => (float) $item->opening_qty, 'inward' => (float) ($m->qin ?? 0),
                     'outward' => (float) ($m->qout ?? 0), 'closing_qty' => $qty,
-                    'rate' => round($avg, 2), 'value' => round(max($qty, 0) * $avg, 2),
+                    'rate' => round($avg, 2), 'value' => round($qty * $avg, 2),
                     'low' => $item->reorder_level !== null && $qty <= (float) $item->reorder_level,
                 ];
             });

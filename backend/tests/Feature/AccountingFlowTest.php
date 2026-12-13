@@ -196,4 +196,19 @@ class AccountingFlowTest extends TestCase
         $this->app['auth']->forgetGuards();
         $this->withHeaders([...$headers, 'X-Company-Id' => $this->companyId])->getJson('/api/v1/vouchers')->assertForbidden();
     }
+
+    public function test_stock_below_zero_is_valued_below_zero_and_returns_keep_average_cost(): void
+    {
+        $customer = $this->party('Neg Mart', '27');
+        $item = $this->item(); // 10 in opening at 300
+        $d = now()->toDateString();
+        $this->api('POST', 'vouchers', ['type' => 'sales', 'date' => $d, 'party_ledger_id' => $customer, 'items' => [['item_id' => $item, 'qty' => 15, 'rate' => 500]]])->assertCreated();
+        // a sales return at the sale price must not lift the average cost (Tally lowers outwards instead)
+        $this->api('POST', 'vouchers', ['type' => 'credit_note', 'date' => $d, 'party_ledger_id' => $customer, 'items' => [['item_id' => $item, 'qty' => 1, 'rate' => 500]]])->assertCreated();
+        $row = collect($this->api('GET', 'reports/stock')->json())->firstWhere('item_id', $item);
+        $this->assertEquals(-4, $row['closing_qty']);
+        $this->assertEquals(300, $row['rate']);
+        $this->assertEquals(-1200, $row['value']);
+        $this->assertEquals(-1200, $this->api('GET', "reports/profit-loss?from=$d&to=$d")->json('closing_stock'));
+    }
 }
