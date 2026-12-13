@@ -22,6 +22,14 @@ return [
 
     'support_email' => env('SUPPORT_EMAIL', 'support@cleartally.in'),
 
+    'razorpay' => [
+        // master admin can also set these in Admin > Online payments (saved encrypted, they win over .env)
+        'key_id' => env('RAZORPAY_KEY_ID'),
+        'key_secret' => env('RAZORPAY_KEY_SECRET'),
+        'webhook_secret' => env('RAZORPAY_WEBHOOK_SECRET'),
+        'base' => env('RAZORPAY_BASE', 'https://api.razorpay.com'),
+    ],
+
     'brevo' => [
         'key' => env('BREVO_API_KEY'),
     ],

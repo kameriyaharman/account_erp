@@ -400,7 +400,7 @@ class PartnerService
             'trial_ends_on' => $t->trial_ends_at?->toDateString(), 'trial_extended' => (bool) $t->trial_extended_at,
             'trial_extension_block' => $this->trialEligibility($t),
             'status' => $this->customerStatus($t),
-            'pending_subscription' => $last && $last->status === 'pending' ? ['ref' => $last->ref, 'plan' => $last->plan_name, 'amount' => (float) $last->amount, 'gst_amount' => (float) $last->gst_amount, 'total' => (float) ($last->total ?? $last->amount), 'months' => $last->months] : null,
+            'pending_subscription' => $last && $last->status === 'pending' ? ['ref' => $last->ref, 'plan' => $last->plan_name, 'amount' => (float) $last->amount, 'gst_amount' => (float) $last->gst_amount, 'total' => (float) ($last->total ?? $last->amount), 'months' => $last->months, 'pay_link' => '/pay/'.$last->pay_token] : null,
             'partner_mapped_at' => $t->partner_mapped_at?->toDateString(),
         ];
     }

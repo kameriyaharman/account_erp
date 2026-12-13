@@ -605,3 +605,63 @@ export function AdminPartnerReports() {
     </div>
   )
 }
+
+// ---------------- Online payments (Razorpay) ----------------
+
+type RzpSettings = { key_id: string | null; has_secret: boolean; has_webhook_secret: boolean; configured: boolean; test_mode: boolean; webhook_url: string
+  recent: { ref: string; customer: string | null; customer_code: string | null; plan: string; total: number; payment_id: string | null; paid_at: string | null }[] }
+
+export function AdminPayments() {
+  const qc = useQueryClient()
+  const { data } = useQuery({ queryKey: ['adm-razorpay'], queryFn: () => api<RzpSettings>('/admin/razorpay') })
+  const a = useAct()
+  const [f, setF] = useState<{ key_id?: string; key_secret: string; webhook_secret: string }>({ key_secret: '', webhook_secret: '' })
+  const [saved, setSaved] = useState(false)
+  if (!data) return <Spinner />
+  const keyId = f.key_id ?? data.key_id ?? ''
+  const save = (e: FormEvent) => {
+    e.preventDefault(); setSaved(false)
+    a.run('s', async () => { qc.setQueryData(['adm-razorpay'], await put('/admin/razorpay', { key_id: keyId, key_secret: f.key_secret, webhook_secret: f.webhook_secret })); setF({ key_secret: '', webhook_secret: '' }); setSaved(true) })
+  }
+  return (
+    <div>
+      <PageHeader title="Online payments" subtitle="Customers buy and renew plans with Razorpay (UPI, cards, net banking). The plan switches on by itself after payment." />
+      <div className="grid gap-4 lg:grid-cols-[1.1fr_1fr] [&>*]:min-w-0">
+        <Card className="p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-bold">Razorpay keys</h2>
+            {data.configured ? <Badge tone={data.test_mode ? 'amber' : 'green'}>{data.test_mode ? 'On (test mode)' : 'On (live)'}</Badge> : <Badge>Off</Badge>}
+          </div>
+          <ErrorBox error={a.error && !Object.keys(a.error.errors ?? {}).length ? a.error : null} />
+          <form onSubmit={save} className="space-y-4">
+            <Field label="Key ID" hint="Starts with rzp_live_ (real money) or rzp_test_ (for trying)." error={a.error?.field('key_id')}><Input value={keyId} onChange={(e) => setF({ ...f, key_id: e.target.value.trim() })} placeholder="rzp_live_xxxxxxxxxxxx" className="font-mono" /></Field>
+            <Field label="Key secret" hint={data.has_secret ? 'Saved. Leave empty to keep it.' : 'Shown once in Razorpay when you make the key.'}><Input type="password" autoComplete="new-password" value={f.key_secret} onChange={(e) => setF({ ...f, key_secret: e.target.value.trim() })} placeholder={data.has_secret ? '••••••••••••' : ''} /></Field>
+            <Field label="Webhook secret" hint={data.has_webhook_secret ? 'Saved. Leave empty to keep it.' : 'The secret you type when adding the webhook in Razorpay.'}><Input type="password" autoComplete="new-password" value={f.webhook_secret} onChange={(e) => setF({ ...f, webhook_secret: e.target.value.trim() })} placeholder={data.has_webhook_secret ? '••••••••••••' : ''} /></Field>
+            <div className="flex items-center gap-3"><Button loading={a.busy === 's'}>Save keys</Button>{saved && <span className="text-sm text-emerald-700">Saved.</span>}</div>
+            <p className="text-xs text-slate-500">Keys are stored encrypted and never shown again. Only the master admin can change them.</p>
+          </form>
+        </Card>
+        <Card className="p-5 text-sm">
+          <h2 className="mb-3 font-bold">How to switch it on</h2>
+          <ol className="list-decimal space-y-2 pl-5 text-slate-700">
+            <li>Log in to the Razorpay Dashboard. Go to <b>Account & Settings</b>, then <b>API Keys</b>, and make a key. Copy the Key ID and Key secret here.</li>
+            <li>In Razorpay go to <b>Webhooks</b>, then <b>Add new webhook</b>. Paste this URL:
+              <div className="mt-1 break-all rounded-lg bg-slate-50 p-2 font-mono text-[12px] ring-1 ring-slate-200">{data.webhook_url}</div>
+              Type any secret, tick <b>order.paid</b> and <b>payment.captured</b>, and save. Put the same secret in "Webhook secret" here.</li>
+            <li>Try once with a test key (rzp_test_), then change to the live key.</li>
+          </ol>
+          <p className="mt-3 rounded-xl bg-slate-50 p-3 text-[12.5px] text-slate-600">Customers pay the plan price + GST. Partners get a payment link for each subscription they raise. You can still use "Mark paid" in Customers for cash or bank transfer.</p>
+        </Card>
+      </div>
+      <h2 className="mb-2 mt-5 font-bold">Latest online payments</h2>
+      <Card className="overflow-x-auto">
+        <table className="w-full min-w-[640px] text-[13px]">
+          <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-700"><tr><th className="px-4 py-2 text-left">Paid on</th><th className="text-left">Customer</th><th className="text-left">Plan</th><th className="px-2 text-right">Amount</th><th className="px-4 text-left">Razorpay ID</th></tr></thead>
+          <tbody>{data.recent.length === 0 ? <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-500">No online payment yet.</td></tr> : data.recent.map((r) => (
+            <tr key={r.ref} className="border-t border-slate-100"><td className="px-4 py-2">{when(r.paid_at)}</td><td>{r.customer}<span className="block text-[11px] text-slate-500">{r.customer_code}</span></td><td>{r.plan}<span className="block text-[11px] text-slate-500">{r.ref}</span></td><td className="px-2 text-right font-semibold num">{inr(r.total)}</td><td className="px-4 font-mono text-[12px]">{r.payment_id}</td></tr>
+          ))}</tbody>
+        </table>
+      </Card>
+    </div>
+  )
+}

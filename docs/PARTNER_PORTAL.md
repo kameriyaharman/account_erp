@@ -68,3 +68,10 @@ Master admin (subscription / licence / trial / renewal management):
 `GET admin/partner-activity`, `GET admin/partner-reports/{partner-sales|partner-commission|acquisition|renewals|withdrawals|kyc|incentives}`.
 
 Tests: `backend/tests/Feature/PartnerPortalTest.php`.
+
+## Online payment (Razorpay)
+
+- Master admin: Admin > Online payments. Enter the Razorpay Key ID, Key secret and Webhook secret (stored encrypted in `platform_settings`; `.env` `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET` work as a fallback). Add the webhook shown on that page in Razorpay with events `order.paid` and `payment.captured`.
+- Customer: "See plans" on the dashboard (or the "plan has ended" bar) shows price + GST, Buy / Renew and a pending subscription to pay. `POST my-plan/checkout`, `POST my-plan/pay/{ref}`.
+- Partner: every subscription has a payment link `/pay/{token}` (no login). The partner sends it on WhatsApp from My Clients, Add client or Renew. `GET pay/{token}`, `POST pay/{token}/order`.
+- After Razorpay checkout the browser calls `POST payments/verify` (HMAC signature check), and the webhook `POST razorpay/webhook` does the same if the browser was closed. Both call `PartnerService::activate` once (row lock), which starts the plan and credits partner commission. "Mark paid" stays for cash / bank transfer.

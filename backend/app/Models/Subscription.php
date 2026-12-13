@@ -11,9 +11,14 @@ class Subscription extends Model
 
     protected $guarded = ['id'];
 
+    protected $hidden = ['pay_token'];
+
     /** amount is before GST; GST and total follow it on every save. */
     protected static function booted(): void
     {
+        static::creating(function (Subscription $s) {
+            $s->pay_token ??= \Illuminate\Support\Str::random(32);
+        });
         static::saving(function (Subscription $s) {
             if ($s->gst_rate === null) {
                 $s->gst_rate = $s->plan_id ? (Plan::find($s->plan_id)?->gst_rate ?? 18) : 18;
