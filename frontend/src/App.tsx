@@ -9,7 +9,7 @@ import PartnerLayout from './components/PartnerLayout'
 import { PartnerSignup } from './pages/partner/Signup'
 import { AddClient, CommissionWallet, Leaderboard, MyClients, MyCommission, Notifications, PartnerDashboard, SalesPerformance, Support, ThailandTrip, WithdrawCommission } from './pages/partner/Portal'
 import { KycBank, PartnerProfile, Terms } from './pages/partner/Account'
-import { AdminCommission, AdminCustomers, AdminIncentives, AdminLegal, AdminPartner, AdminPartnerReports, AdminPartners, AdminTickets, AdminWithdrawals } from './pages/admin/PartnerAdmin'
+import { AdminCommission, AdminCustomers, AdminIncentives, AdminLegal, AdminPartner, AdminPayments, AdminPartnerReports, AdminPartners, AdminTickets, AdminWithdrawals } from './pages/admin/PartnerAdmin'
 import Dashboard from './pages/Dashboard'
 import InvoiceForm from './pages/InvoiceForm'
 import { JournalForm, MoneyForm, VoucherList, VoucherView } from './pages/Vouchers'
@@ -28,6 +28,7 @@ import { NewCompany, PasswordSettings, Settings } from './pages/Settings'
 import Bank from './pages/Bank'
 import DataTools from './pages/DataTools'
 import SharedInvoice, { SharedLedger } from './pages/Shared'
+import PayLink from './pages/PayLink'
 
 const INVOICE_ROUTES = [
   { path: 'sales', type: 'sales', title: 'Sales', newLabel: 'New invoice' },
@@ -47,6 +48,7 @@ export default function App() {
   useEffect(() => { reloadIfStale() }, [pathname])
   if (pathname === '/set-password') return <SetPassword />
   if (pathname.startsWith('/share/')) return <Routes><Route path="/share/ledger/:id/:sig" element={<SharedLedger />} /><Route path="/share/:id/:sig" element={<SharedInvoice />} /></Routes>
+  if (pathname.startsWith('/pay/')) return <Routes><Route path="/pay/:token" element={<PayLink />} /></Routes>
   if (loading) return <Spinner />
 
   if (!user) {
@@ -71,6 +73,7 @@ export default function App() {
           <Route path="admin/partners/:id" element={<AdminPartner />} />
           <Route path="admin/customers" element={<AdminCustomers />} />
           <Route path="admin/commission" element={<AdminCommission />} />
+          <Route path="admin/payments" element={<AdminPayments />} />
           <Route path="admin/withdrawals" element={<AdminWithdrawals />} />
           <Route path="admin/incentives" element={<AdminIncentives />} />
           <Route path="admin/legal" element={<AdminLegal />} />

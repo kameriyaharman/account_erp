@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\SetCurrentCompany;
 use App\Models\Plan;
+use App\Models\Subscription;
+use App\Services\RazorpayService;
 use App\Support\CurrentCompany;
 use App\Support\PlanAccess;
 use Illuminate\Http\Request;
@@ -28,7 +30,10 @@ class AccountPlanController extends Controller
             'days_left' => $t ? PlanAccess::daysLeft($t) : null,
             'read_only' => $t ? PlanAccess::readOnly($t) : false,
             'plans' => Plan::where('is_active', true)->orderBy('sort')->orderBy('price')
-                ->get(['id', 'name', 'price', 'months', 'users_limit', 'companies_limit', 'einvoice', 'eway', 'accounting']),
+                ->get(['id', 'name', 'price', 'months', 'gst_rate', 'users_limit', 'companies_limit', 'einvoice', 'eway', 'accounting']),
+            'pending' => ($p = $t ? Subscription::where('tenant_id', $t->id)->where('status', 'pending')->latest('id')->first() : null)
+                ? ['ref' => $p->ref, 'plan' => $p->plan_name, 'amount' => (float) $p->amount, 'gst_amount' => (float) $p->gst_amount, 'total' => (float) $p->total] : null,
+            'online' => app(RazorpayService::class)->configured(),
         ];
     }
 

@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { BadgeIndianRupee, CalendarClock, CheckCircle2, Clock, Copy, Crown, HandCoins, MessageCircle, Plane, RefreshCw, Timer, TrendingUp, Trophy, UserPlus, Users, Wallet, XCircle } from 'lucide-react'
+import { BadgeIndianRupee, CalendarClock, CheckCircle2, Clock, Copy, CreditCard, Crown, HandCoins, MessageCircle, Plane, RefreshCw, Timer, TrendingUp, Trophy, UserPlus, Users, Wallet, XCircle } from 'lucide-react'
 import { ApiError, api, post } from '../../lib/api'
 import { date } from '../../lib/format'
 import { useStates } from '../../lib/hooks'
@@ -9,7 +9,7 @@ import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, PageHeader, 
 import { GstinField, fillFromGstin } from '../../components/GstinField'
 import { Bars, GstBreakup, ReportButtons, StatusBadge, actionLabel, inr, nice, plusGst, usePartnerMe, waLink, when } from './common'
 
-type Client = { id: number; customer_code: string; company_name: string; owner_name: string | null; email: string | null; mobile: string | null; gstin: string | null; registered_on: string; plan: string; subscription_start: string | null; renewal_date: string | null; trial_ends_on: string | null; trial_extended: boolean; trial_extension_block: string | null; status: string; pending_subscription: { ref: string; plan: string; amount: number; total?: number; gst_amount?: number; months: number } | null }
+type Client = { id: number; customer_code: string; company_name: string; owner_name: string | null; email: string | null; mobile: string | null; gstin: string | null; registered_on: string; plan: string; subscription_start: string | null; renewal_date: string | null; trial_ends_on: string | null; trial_extended: boolean; trial_extension_block: string | null; status: string; pending_subscription: { ref: string; plan: string; amount: number; total?: number; gst_amount?: number; months: number; pay_link?: string } | null }
 type Plan = { id: number; name: string; price: number; months: number; gst_rate?: number }
 type WalletT = { total_earned: number; available: number; pending: number; in_withdrawal: number; withdrawn: number; paid: number; can_withdraw: boolean; withdraw_block: string | null; next_eligible_on: string; min_withdrawal: number }
 type Entry = { id: number; date: string; customer: string | null; customer_code: string | null; reference: string | null; type: string; base_amount: number; rate: string | null; amount: number; status: string; available_on: string | null; note: string | null; withdrawal_ref: string | null; withdrawal_date: string | null; payment_ref: string | null; payment_status: string | null }
@@ -65,6 +65,27 @@ export function PartnerDashboard() {
 }
 
 // ---------------- Clients ----------------
+
+const payText = (c: Client) => {
+  const ps = c.pending_subscription!
+  return `Hello ${c.owner_name ?? ''}, please pay for your ClearTally plan ${ps.plan} (${inr(ps.total ?? ps.amount)} incl. GST) here: ${location.origin}${ps.pay_link}\nUPI, card or net banking. Your plan starts as soon as the payment is done.`
+}
+
+/** Razorpay payment link for a subscription the partner raised: WhatsApp or copy. */
+function PayShare({ c }: { c: Client }) {
+  const [copied, setCopied] = useState(false)
+  const ps = c.pending_subscription
+  if (!ps?.pay_link) return null
+  return (
+    <div className="space-y-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">
+      <p>Subscription {ps.ref} ({ps.plan}, <b>{inr(ps.total ?? ps.amount)}</b> incl. GST) is waiting for payment. Send the client this payment link. The plan starts and your commission is credited as soon as they pay.</p>
+      <div className="flex flex-wrap gap-2">
+        <a href={waLink(c.mobile, payText(c))} target="_blank" rel="noreferrer"><Button variant="whatsapp" type="button"><MessageCircle className="size-4" /> Send payment link</Button></a>
+        <Button variant="secondary" type="button" onClick={() => { navigator.clipboard.writeText(`${location.origin}${ps.pay_link}`); setCopied(true) }}><Copy className="size-4" /> {copied ? 'Copied' : 'Copy link'}</Button>
+      </div>
+    </div>
+  )
+}
 
 function ShareLogin({ c, path }: { c: Client; path: string }) {
   const [copied, setCopied] = useState(false)
@@ -186,6 +207,7 @@ export function MyClients({ renewals = false }: { renewals?: boolean }) {
                         )}
                         {active && !c.pending_subscription && (c.renewal_date || renewals) && <button onClick={() => setRenew(c)} className="inline-flex items-center gap-1 rounded-lg bg-brand-800 px-2 py-1 text-[12px] font-semibold text-white hover:bg-brand-700"><RefreshCw className="size-3.5" /> Renew</button>}
                         {active && !c.renewal_date && !c.pending_subscription && !renewals && <button onClick={() => setRenew(c)} className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-1 text-[12px] font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50">Subscribe</button>}
+                        {c.pending_subscription?.pay_link && <a href={waLink(c.mobile, payText(c))} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-amber-500 px-2 py-1 text-[12px] font-semibold text-white hover:bg-amber-600"><CreditCard className="size-3.5" /> Payment link</a>}
                         {active && !renewals && c.status.startsWith('trial') && <button disabled={busy === c.id} onClick={() => relink(c)} className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-1 text-[12px] font-semibold text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-50"><MessageCircle className="size-3.5" /> Login link</button>}
                       </div>
                     </td>
@@ -231,18 +253,19 @@ function RenewModal({ c, onClose }: { c: Client; onClose: () => void }) {
   const [periods, setPeriods] = useState(1)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ApiError | null>(null)
+  const [done, setDone] = useState<Client | null>(null)
   const save = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setError(null)
-    try { await post(`/partner/clients/${c.id}/renew`, { plan_id: planId, periods }); await qc.invalidateQueries({ queryKey: ['partner-clients'] }); onClose() } catch (err) { setError(err as ApiError) } finally { setBusy(false) }
+    try { const r = await post<Client>(`/partner/clients/${c.id}/renew`, { plan_id: planId, periods }); await qc.invalidateQueries({ queryKey: ['partner-clients'] }); if (r?.pending_subscription?.pay_link) setDone(r); else onClose() } catch (err) { setError(err as ApiError) } finally { setBusy(false) }
   }
   return (
     <Modal open onClose={onClose} title={`${c.renewal_date ? 'Renew' : 'Subscribe'}: ${c.company_name}`}>
-      <form onSubmit={save} className="space-y-4">
+      {done ? <div className="space-y-3"><PayShare c={done} /><Button variant="secondary" className="w-full" onClick={onClose}>Done</Button></div> : <form onSubmit={save} className="space-y-4">
         <ErrorBox error={error} />
         <PlanPicker plans={plans} planId={planId} periods={periods} onPlan={setPlanId} onPeriods={setPeriods} />
-        <p className="rounded-xl bg-slate-50 p-3 text-[12.5px] text-slate-600">The subscription switches on when ClearTally receives the client's payment. Your commission is credited at that time.{c.renewal_date ? ' The new period starts after the current one ends.' : ''}</p>
+        <p className="rounded-xl bg-slate-50 p-3 text-[12.5px] text-slate-600">You get a payment link to send the client. The subscription switches on as soon as they pay online, and your commission is credited at that time.{c.renewal_date ? ' The new period starts after the current one ends.' : ''}</p>
         <Button className="w-full" loading={busy} disabled={!planId}>Raise {c.renewal_date ? 'renewal' : 'subscription'}</Button>
-      </form>
+      </form>}
     </Modal>
   )
 }
@@ -279,7 +302,7 @@ export function AddClient() {
           <div><p className="text-lg font-bold">{done.client.company_name}</p><p className="text-sm text-slate-500">Customer ID <b>{done.client.customer_code}</b> · free trial till {date(done.client.trial_ends_on)}</p></div></div>
         {done.emailed && <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">A welcome email with the login link was sent to {done.client.email}.</p>}
         <ShareLogin c={done.client} path={done.invite_path} />
-        {done.client.pending_subscription && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Subscription {done.client.pending_subscription.ref} ({done.client.pending_subscription.plan}, {inr(done.client.pending_subscription.total ?? done.client.pending_subscription.amount)} incl. GST) is waiting for payment. Your commission is credited when ClearTally receives it.</p>}
+        {done.client.pending_subscription && <PayShare c={done.client} />}
         <div className="flex gap-2"><Button onClick={() => { setDone(null); setF({ company_name: '', owner_name: '', mobile: '', email: '', gstin: '', state_code: '', address: '', city: '', pincode: '', plan_id: '', periods: 1 }) }}>Add another client</Button><Button variant="secondary" onClick={() => navigate('/partner/clients')}>My clients</Button></div>
       </Card>
     </div>

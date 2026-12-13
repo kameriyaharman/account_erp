@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\LookupController;
 use App\Http\Controllers\Api\PartnerAdminController;
 use App\Http\Controllers\Api\PartnerAuthController;
 use App\Http\Controllers\Api\PartnerPortalController;
+use App\Http\Controllers\Api\PaymentController;
 use App\Http\Controllers\Api\PublicInvoiceController;
 use App\Http\Controllers\Api\RemovedLineController;
 use App\Http\Controllers\Api\ReportController;
@@ -31,6 +32,14 @@ Route::prefix('v1')->group(function () {
     // partner portal: public sign-up + password links
     Route::get('partner/agreements', [PartnerAuthController::class, 'legal']);
     Route::get('plans', [PartnerPortalController::class, 'publicPlans']);
+
+    // online payment (Razorpay): payment link without login, signature check, webhook
+    Route::middleware('throttle:30,1')->group(function () {
+        Route::get('pay/{token}', [PaymentController::class, 'link']);
+        Route::post('pay/{token}/order', [PaymentController::class, 'linkOrder']);
+        Route::post('payments/verify', [PaymentController::class, 'verify']);
+    });
+    Route::post('razorpay/webhook', [PaymentController::class, 'webhook']);
     Route::middleware('throttle:5,1')->group(function () {
         Route::post('partner/otp', [PartnerAuthController::class, 'sendOtp']);
         Route::post('auth/forgot', [PartnerAuthController::class, 'forgot']);
@@ -55,6 +64,10 @@ Route::prefix('v1')->group(function () {
         Route::put('auth/password', [AuthController::class, 'password']);
         Route::get('companies', [CompanyController::class, 'index']);
         Route::get('my-plan', [AccountPlanController::class, 'show']);
+        Route::post('my-plan/checkout', [PaymentController::class, 'checkout'])->middleware('throttle:20,1');
+        Route::post('my-plan/pay/{ref}', [PaymentController::class, 'payPending'])->middleware('throttle:20,1');
+        Route::get('admin/razorpay', [PaymentController::class, 'settings']);
+        Route::put('admin/razorpay', [PaymentController::class, 'saveSettings']);
         Route::post('companies/relock', [AccountPlanController::class, 'relock']);
         Route::post('companies/{company}/unlock', [AccountPlanController::class, 'unlock'])->whereNumber('company')->middleware('throttle:10,1');
         Route::post('companies', [CompanyController::class, 'store']);
