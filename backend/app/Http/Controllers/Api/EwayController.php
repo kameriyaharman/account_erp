@@ -9,12 +9,20 @@ use App\Services\Eway\EInvoiceService;
 use App\Services\Eway\EwayException;
 use App\Services\Eway\EwayService;
 use App\Support\CurrentCompany;
+use App\Support\PlanAccess;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
 class EwayController extends Controller
 {
     public function __construct(private EwayService $service) {}
+
+    /** Basic plan has no e-invoice / e-way bill (trial and other plans do). */
+    private function planAllows(Request $request, string $feature): void
+    {
+        $t = $request->user()->tenant;
+        abort_if($t && ! PlanAccess::allows($t, $feature), 402, ($feature === 'eway' ? 'E-way bill' : 'E-invoice').' is not in your plan. Upgrade to Professional or Enterprise to use it.');
+    }
 
     /** Transporters used on earlier bills (newest first), so the next bill can suggest them. */
     public function transporters(Request $request)
@@ -100,6 +108,7 @@ class EwayController extends Controller
 
     public function generate(Request $request, Voucher $voucher)
     {
+        $this->planAllows($request, 'eway');
         $this->ensureCan($request, 'vouchers.edit');
         abort_unless(in_array($voucher->type, ['sales', 'purchase', 'delivery_challan', 'credit_note', 'debit_note'], true) && $voucher->status !== 'cancelled', 422, 'E-way bill can be made only from a live bill.');
         $t = $request->validate([
@@ -129,6 +138,7 @@ class EwayController extends Controller
     /** E-invoice (IRN), with the e-way bill in the same call when with_eway is on. */
     public function einvoiceGenerate(Request $request, Voucher $voucher, EInvoiceService $einv)
     {
+        $this->planAllows($request, 'einvoice');
         $this->ensureCan($request, 'vouchers.edit');
         abort_unless(in_array($voucher->type, ['sales', 'credit_note', 'debit_note'], true) && $voucher->status !== 'cancelled', 422, 'E-invoice is only for live sales bills, credit notes and debit notes.');
         $t = $this->transport($request);
@@ -154,6 +164,7 @@ class EwayController extends Controller
 
     public function ewayFromIrn(Request $request, Voucher $voucher, EInvoiceService $einv)
     {
+        $this->planAllows($request, 'eway');
         $this->ensureCan($request, 'vouchers.edit');
         $t = $this->transport($request);
 

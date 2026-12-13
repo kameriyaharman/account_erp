@@ -237,7 +237,7 @@ export function AdminCommission() {
   const save = (e: FormEvent) => { e.preventDefault(); a.run('s', () => put('/admin/partner-settings', v)).then((ok) => ok && (setS(null), inv('adm-settings'))) }
   const savePlan = (e: FormEvent) => {
     e.preventDefault()
-    a.run('p', () => (plan.id ? put(`/admin/plans/${plan.id}`, plan) : post('/admin/plans', plan))).then((ok) => ok && (setPlan(null), inv('adm-settings')))
+    a.run('p', () => { const body = { ...plan, users_limit: plan.users_limit || null, companies_limit: plan.companies_limit || null }; return plan.id ? put(`/admin/plans/${plan.id}`, body) : post('/admin/plans', body) }).then((ok) => ok && (setPlan(null), inv('adm-settings')))
   }
   return (
     <div>
@@ -245,7 +245,7 @@ export function AdminCommission() {
       <ErrorBox error={a.error} />
       <div className="grid gap-4 lg:grid-cols-[1fr_1.1fr]">
         <Card className="p-5">
-          <div className="mb-3 flex items-center justify-between"><h2 className="font-bold">Subscription plans</h2><Button variant="secondary" onClick={() => setPlan({ name: '', price: '', months: 12, is_active: true, sort: 0 })}><Plus className="size-4" /> Add plan</Button></div>
+          <div className="mb-3 flex items-center justify-between"><h2 className="font-bold">Subscription plans</h2><Button variant="secondary" onClick={() => setPlan({ name: '', price: '', months: 12, is_active: true, sort: 0, users_limit: '', companies_limit: '', einvoice: true, eway: true, accounting: 'all' })}><Plus className="size-4" /> Add plan</Button></div>
           {data.plans.length === 0 ? <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">No plan yet. Add at least one plan (e.g. "ClearTally Yearly", price for 12 months before GST) so partners can add clients.</p> : (
             <table className="w-full text-[13px]"><thead className="text-[11px] uppercase tracking-wider text-slate-500"><tr><th className="py-1 text-left">Plan</th><th className="text-right">Price</th><th className="text-right">Months</th><th className="text-right">Status</th><th /></tr></thead>
               <tbody>{data.plans.map((p: any) => <tr key={p.id} className="border-t border-slate-100"><td className="py-2 font-medium">{p.name}</td><td className="text-right num">{inr(p.price)}</td><td className="text-right">{p.months}</td><td className="text-right">{p.is_active ? <Badge tone="green">On sale</Badge> : <Badge>Hidden</Badge>}</td><td className="text-right"><button className="text-[12px] font-semibold text-brand-700 hover:underline" onClick={() => setPlan(p)}>Edit</button></td></tr>)}</tbody></table>
@@ -282,6 +282,12 @@ export function AdminCommission() {
         {plan && <form onSubmit={savePlan} className="space-y-4">
           <Field label="Plan name"><Input value={plan.name} onChange={(e) => setPlan({ ...plan, name: e.target.value })} required placeholder="ClearTally Yearly" /></Field>
           <div className="grid grid-cols-2 gap-3"><Field label="Price ₹ (before GST)"><Input type="number" step="0.01" value={plan.price} onChange={(e) => setPlan({ ...plan, price: e.target.value })} required /></Field><Field label="Months"><Input type="number" value={plan.months} onChange={(e) => setPlan({ ...plan, months: e.target.value })} required /></Field></div>
+          <div className="grid grid-cols-2 gap-3"><Field label="Users (empty = any)"><Input type="number" value={plan.users_limit ?? ''} onChange={(e) => setPlan({ ...plan, users_limit: e.target.value })} /></Field><Field label="Companies (empty = any)"><Input type="number" value={plan.companies_limit ?? ''} onChange={(e) => setPlan({ ...plan, companies_limit: e.target.value })} /></Field></div>
+          <div className="flex flex-wrap gap-4 text-sm">
+            <label className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-brand-800" checked={plan.einvoice !== false} onChange={(e) => setPlan({ ...plan, einvoice: e.target.checked })} /> E-invoice</label>
+            <label className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-brand-800" checked={plan.eway !== false} onChange={(e) => setPlan({ ...plan, eway: e.target.checked })} /> E-way bill</label>
+            <label className="flex items-center gap-2">Accounting <Select value={plan.accounting ?? 'all'} onChange={(e) => setPlan({ ...plan, accounting: e.target.value })} className="!h-8 !w-28 text-sm"><option value="basic">Basic</option><option value="all">All</option></Select></label>
+          </div>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-brand-800" checked={!!plan.is_active} onChange={(e) => setPlan({ ...plan, is_active: e.target.checked })} /> On sale (partners can pick it)</label>
           <Button className="w-full" loading={a.busy === 'p'}>Save plan</Button>
         </form>}

@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AdminController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BankController;
+use App\Http\Controllers\Api\AccountPlanController;
 use App\Http\Controllers\Api\CompanyController;
 use App\Http\Controllers\Api\EwayController;
 use App\Http\Controllers\Api\ItemController;
@@ -50,12 +51,15 @@ Route::prefix('v1')->group(function () {
         Route::post('auth/logout', [AuthController::class, 'logout']);
         Route::put('auth/password', [AuthController::class, 'password']);
         Route::get('companies', [CompanyController::class, 'index']);
+        Route::get('my-plan', [AccountPlanController::class, 'show']);
+        Route::post('companies/{company}/unlock', [AccountPlanController::class, 'unlock'])->whereNumber('company')->middleware('throttle:10,1');
         Route::post('companies', [CompanyController::class, 'store']);
         Route::get('admin/overview', [AdminController::class, 'overview']);
         Route::put('admin/tenants/{tenant}', [AdminController::class, 'updateTenant']);
         Route::post('admin/users/{user}/impersonate', [AdminController::class, 'impersonate']);
         Route::get('admin/api-usage', [AdminController::class, 'apiUsage']);
         Route::put('admin/api-settings', [AdminController::class, 'apiSettings']);
+        Route::match(['get', 'put'], 'admin/lock-expired', [AdminController::class, 'lockSetting']);
 
         // partner portal (logged-in partner)
         Route::prefix('partner')->controller(PartnerPortalController::class)->group(function () {
@@ -126,6 +130,7 @@ Route::prefix('v1')->group(function () {
         Route::middleware('company')->group(function () {
             Route::get('company', [CompanyController::class, 'current']);
             Route::put('company', [CompanyController::class, 'update']);
+            Route::put('company/lock', [AccountPlanController::class, 'setLock']);
             Route::get('series', [SeriesController::class, 'index']);
             Route::post('series', [SeriesController::class, 'store']);
             Route::put('series', [SeriesController::class, 'update']);

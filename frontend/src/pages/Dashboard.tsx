@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowDownLeft, ArrowRight, ArrowUpRight, FileText, Landmark, Receipt, ShoppingCart, TrendingUp, Wallet } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
+import { PlanBadge } from '../components/PlanInfo'
+import { AlertTriangle, ArrowDownLeft, Building2, ArrowRight, ArrowUpRight, FileText, Landmark, Receipt, ShoppingCart, TrendingUp, Wallet } from 'lucide-react'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { date, rupees, rupeesShort, VOUCHER_LABEL, voucherPath } from '../lib/format'
@@ -14,7 +15,8 @@ const TYPE_TONE: Record<string, string> = {
 const TYPE_ICON: Record<string, typeof FileText> = { sales: FileText, purchase: ShoppingCart, receipt: ArrowDownLeft, payment: ArrowUpRight, contra: Landmark }
 
 export default function Dashboard() {
-  const { user } = useAuth()
+  const { user, company, companies, switchCompany } = useAuth()
+  const navigate = useNavigate()
   const { data, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: () => api('/reports/dashboard') })
   if (isLoading || !data) return <Spinner />
   const max = Math.max(1, ...data.trend.map((t: any) => Math.max(t.sales, t.purchase)))
@@ -29,6 +31,16 @@ export default function Dashboard() {
           <p className="text-sm font-medium text-brand-700">{greet}, {user?.name.split(' ')[0]} 👋</p>
           <h1 className="mt-0.5 text-[21px] font-bold text-slate-900 md:text-[24px]">{data.company.name}</h1>
           <p className="text-sm text-slate-500">Here is how your business is doing this month.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <PlanBadge />
+          <label className="flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs text-slate-500 ring-1 ring-slate-200">
+            <Building2 className="size-4 text-brand-700" />
+            <select aria-label="Change company" value={company?.id ?? ''} onChange={(e) => e.target.value === 'new' ? navigate('/settings/new-company') : switchCompany(Number(e.target.value))} className="max-w-[180px] bg-transparent text-[13px] font-semibold text-slate-800 outline-none">
+              {companies.map((c) => <option key={c.id} value={c.id}>{c.name}{(c as any).has_password ? ' 🔒' : ''}</option>)}
+              <option value="new">+ Add a new company</option>
+            </select>
+          </label>
         </div>
       </div>
 

@@ -68,7 +68,7 @@ class PartnerPortalTest extends TestCase
 
         // pending partner cannot add clients
         $this->as($this->admin)->postJson('/api/v1/admin/plans', ['name' => 'Yearly', 'price' => 5000, 'months' => 12, 'is_active' => true])->assertCreated();
-        $plan = Plan::first();
+        $plan = Plan::where('name', 'Yearly')->first();
         $client = ['company_name' => 'Gupta Stores', 'owner_name' => 'Amit Gupta', 'mobile' => '9123456780', 'email' => 'amit@example.com', 'state_code' => '27', 'plan_id' => $plan->id, 'periods' => 1];
         $this->as($tok)->postJson('/api/v1/partner/clients', $client)->assertForbidden();
 

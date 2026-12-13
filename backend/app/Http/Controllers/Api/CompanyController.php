@@ -8,7 +8,9 @@ use App\Support\CurrentCompany;
 use App\Support\Gstin;
 use App\Support\IndianStates;
 use App\Support\Permissions;
+use App\Support\PlanAccess;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Rule;
 
 class CompanyController extends Controller
@@ -54,6 +56,11 @@ class CompanyController extends Controller
     {
         abort_if($request->user()->partner()->exists(), 403, 'A partner login cannot keep books. Add the client from the partner portal.');
         $data = $request->validate($this->rules());
+        $t = $request->user()->tenant;
+        $limit = $t ? PlanAccess::plan($t)?->companies_limit : null;
+        if ($limit && $t->companies()->count() >= $limit) {
+            throw ValidationException::withMessages(['name' => "Your plan allows {$limit} companies. Upgrade the plan to add more."]);
+        }
 
         return response()->json($setup->create($request->user(), $data), 201);
     }

@@ -133,6 +133,7 @@ export function Settings() {
           </div>
         </div>
       </Card>
+      <CompanyPassword />
       <h2 className="mb-3 mt-8 text-lg font-bold text-slate-900">Sales options</h2>
       <Card className="space-y-3 p-5">
         <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-0.5 size-4 accent-brand-700" checked={opts.einvoice_on} onChange={(e) => setOpts({ ...opts, einvoice_on: e.target.checked })} />
@@ -289,6 +290,37 @@ function BankAccounts() {
       </Card>
       {editing && <EditAccount ledger={editing} onClose={() => setEditing(null)} />}
       <AddAccount open={adding} onClose={() => setAdding(false)} kind="bank" />
+    </>
+  )
+}
+
+/** Optional password that must be typed to open this company (asked once per login, for 12 hours). */
+function CompanyPassword() {
+  const { company, refresh } = useAuth()
+  const has = !!(company as any)?.has_password
+  const [on, setOn] = useState(has)
+  const [pw, setPw] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [error, setError] = useState<ApiError | null>(null)
+  useEffect(() => setOn(has), [has])
+  const save = async () => {
+    setBusy(true); setError(null); setMsg('')
+    try { await put('/company/lock', { enabled: on, password: on ? pw : null }); await refresh(); setPw(''); setMsg(on ? 'Password set. It is asked when this company is opened.' : 'Password removed.') } catch (e) { setError(e as ApiError) } finally { setBusy(false) }
+  }
+  return (
+    <>
+      <h2 className="mb-3 mt-8 text-lg font-bold text-slate-900">Company password</h2>
+      <Card className="space-y-3 p-5">
+        <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-0.5 size-4 accent-brand-700" checked={on} onChange={(e) => setOn(e.target.checked)} />
+          <span><b className="text-slate-900">Ask a password to open this company</b><br /><span className="text-slate-500">Anyone opening {company?.name} (also from the company list) must type it first. Asked once per login.</span></span></label>
+        {on && <Field label={has ? 'New password (leave empty to keep the old one)' : 'Password'} hint="At least 4 characters"><Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} className="max-w-xs" /></Field>}
+        {error && <ErrorBox error={error} />}
+        <div className="flex items-center gap-3">
+          <Button variant="secondary" loading={busy} disabled={(on && !has && pw.length < 4) || (on === has && !pw)} onClick={save}>{on ? 'Save password' : 'Remove password'}</Button>
+          {msg && <span className="text-sm text-emerald-700">{msg}</span>}
+        </div>
+      </Card>
     </>
   )
 }

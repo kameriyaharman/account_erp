@@ -7,6 +7,7 @@ use App\Models\PlatformSetting;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Eway\GstinApiProvider;
+use App\Support\PlanAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -158,5 +159,18 @@ class AdminController extends Controller
         Log::info('master admin changed e-way API settings', ['by' => $request->user()->id, 'test_mode' => $data['test_mode']]);
 
         return $this->apiUsage($request);
+    }
+
+    /** Stop new entries for accounts whose plan or trial has ended (they can still see their books). */
+    public function lockSetting(Request $request)
+    {
+        $this->guard($request);
+        if ($request->isMethod('put')) {
+            $on = $request->validate(['on' => 'required|boolean'])['on'];
+            PlatformSetting::put(PlanAccess::LOCK_SETTING, $on ? '1' : null);
+            Log::info('master admin changed lock of expired accounts', ['by' => $request->user()->id, 'on' => $on]);
+        }
+
+        return ['on' => PlatformSetting::get(PlanAccess::LOCK_SETTING) === '1'];
     }
 }
