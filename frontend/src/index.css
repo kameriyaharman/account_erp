@@ -126,3 +126,9 @@ tr.row-selected > td { background: #f1f5fd; }
 tr.row-removed > td { background: repeating-linear-gradient(135deg, #fffbeb 0 8px, #fef3c7 8px 9px); color: #92400e; font-style: italic; }
 @media print { tr.row-removed { display: none; } tr.row-active > td, tr.row-selected > td { background: none !important; box-shadow: none !important; } }
 @media print { .ewb-page { break-before: page; page-break-before: always; } }
+
+/* policy pages (about, terms, privacy, refund ...) */
+.legal h2 { margin-top: 1.25rem; font-size: 1.05rem; font-weight: 700; color: rgb(15 23 42); }
+.legal ul { list-style: disc; padding-left: 1.25rem; }
+.legal ul li + li { margin-top: .25rem; }
+.legal a { color: var(--color-brand-700, #1d4ed8); font-weight: 600; }

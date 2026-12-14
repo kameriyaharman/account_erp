@@ -4,6 +4,7 @@ import { api } from '../lib/api'
 import { inr, plusGst } from './partner/common'
 import { ArrowRight, X, BarChart3, Building2, Check, FileJson, FileText, Keyboard, Landmark, LogIn, MessageCircle, Package, Receipt, ShieldCheck, Smartphone, Truck, Upload } from 'lucide-react'
 import { Wordmark } from '../components/Logo'
+import { LegalFooter } from './Legal'
 import { SUPPORT_EMAIL } from '../lib/brand'
 
 const FEATURES = [
@@ -178,18 +179,19 @@ export function Landing() {
       </section>
 
       <footer className="border-t border-slate-200">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 md:px-8 py-6 text-sm text-slate-500">
-          <span className="flex items-center gap-2"><img src="/icon.svg" className="size-6" alt="" /> © {new Date().getFullYear()} ClearTally · Powered by H.P. Associates</span>
-          <span className="flex gap-4"><Link to="/login" className="hover:text-brand-800">Log in</Link><Link to="/signup" className="hover:text-brand-800">Sign up</Link><Link to="/partner/signup" className="hover:text-brand-800">Become a partner</Link><a href={`mailto:${SUPPORT_EMAIL}`} className="font-medium text-brand-700 hover:text-brand-800">{SUPPORT_EMAIL}</a></span>
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 md:px-8 pt-6 text-sm text-slate-500">
+          <span className="flex items-center gap-2"><img src="/icon.svg" className="size-6" alt="" /> ClearTally · Powered by H.P. Associates</span>
+          <span className="flex flex-wrap gap-x-4 gap-y-1 whitespace-nowrap"><Link to="/login" className="hover:text-brand-800">Log in</Link><Link to="/signup" className="hover:text-brand-800">Sign up</Link><Link to="/partner/signup" className="hover:text-brand-800">Become a partner</Link><a href={`mailto:${SUPPORT_EMAIL}`} className="font-medium text-brand-700 hover:text-brand-800">{SUPPORT_EMAIL}</a></span>
         </div>
       </footer>
+      <LegalFooter />
     </div>
   )
 }
 
 type PublicPlan = { id: number; name: string; price: number; months: number; gst_rate: number; features: string | null }
 
-function Pricing() {
+export function Pricing() {
   const { data: plans = [] } = useQuery({ queryKey: ['public-plans'], queryFn: () => api<PublicPlan[]>('/plans'), staleTime: 300_000 })
   if (!plans.length) return null
   const best = plans.length >= 3 ? plans[1].id : null

@@ -30,6 +30,7 @@ import Bank from './pages/Bank'
 import DataTools from './pages/DataTools'
 import SharedInvoice, { SharedLedger } from './pages/Shared'
 import PayLink from './pages/PayLink'
+import Legal from './pages/Legal'
 
 const INVOICE_ROUTES = [
   { path: 'sales', type: 'sales', title: 'Sales', newLabel: 'New invoice' },
@@ -49,6 +50,7 @@ export default function App() {
   useEffect(() => { reloadIfStale() }, [pathname])
   if (pathname === '/set-password') return <SetPassword />
   if (pathname.startsWith('/share/')) return <Routes><Route path="/share/ledger/:id/:sig" element={<SharedLedger />} /><Route path="/share/:id/:sig" element={<SharedInvoice />} /></Routes>
+  if (['/about', '/contact', '/pricing', '/terms', '/privacy', '/refund-policy', '/delivery-policy'].includes(pathname)) return <Legal />
   if (pathname.startsWith('/pay/')) return <Routes><Route path="/pay/:token" element={<PayLink />} /></Routes>
   if (loading) return <Spinner />
 
