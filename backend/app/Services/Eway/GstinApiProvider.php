@@ -81,8 +81,12 @@ class GstinApiProvider implements EwayProvider
     public function generate(EwayAccount $account, array $bill): array
     {
         $d = $this->call($account, 'generate', '/v1/ewaybill', ['payload' => $bill], $bill['docNo'] ?? null);
+        if (self::text($d['ewaybill_no'] ?? $d['data']['ewaybill_no'] ?? '') === '') {
+            throw new EwayException('The e-way bill server answered without an e-way bill no. Press "Check e-way status" or try again in a minute: a retry does not make a second one.', null, true);
+        }
 
-        return ['ewb_no' => (string) $d['ewaybill_no'], 'ewb_date' => (string) ($d['ewaybill_date'] ?? now()->format('d/m/Y')), 'valid_upto' => $d['valid_upto'] ?? null, 'raw' => $d];
+        return ['ewb_no' => self::text($d['ewaybill_no'] ?? $d['data']['ewaybill_no'] ?? ''), 'ewb_date' => self::text($d['ewaybill_date'] ?? null) ?: now()->format('d/m/Y'),
+            'valid_upto' => self::text($d['valid_upto'] ?? null) ?: null, 'distance' => self::portalDistance($d), 'raw' => $d];
     }
 
     public function cancel(EwayAccount $account, string $ewbNo, int $reasonCode, string $remark): array
@@ -168,7 +172,9 @@ class GstinApiProvider implements EwayProvider
             'ack_date' => $get(['ack_date', 'AckDt', 'ack_dt', 'ackdate']) ?? ($fromQr['ack_date'] ?? null), 'signed_qr' => $qr,
             'keys' => implode(',', array_slice(array_keys($flat), 0, 30)),
             'ewb_no' => $get(['ewaybill_no', 'EwbNo', 'ewb_no']), 'ewb_date' => $get(['ewaybill_date', 'EwbDt']), 'valid_upto' => $get(['ewaybill_valid_upto', 'valid_upto', 'EwbValidTill']),
-            'ewb_error' => $get(['ewaybill_error']), 'ewb_status' => $get(['ewaybill_status']), 'already' => in_array(strtolower((string) $get(['already_existed'])), ['1', 'true'], true),
+            'ewb_error' => $get(['ewaybill_error']) ?? (is_array($d['ewaybill_error'] ?? null) ? self::text($d['ewaybill_error']) : null),
+            'ewb_status' => $get(['ewaybill_status']), 'already' => in_array(strtolower((string) $get(['already_existed'])), ['1', 'true'], true),
+            'distance' => self::portalDistance($d),
         ];
     }
 
@@ -187,7 +193,45 @@ class GstinApiProvider implements EwayProvider
             'trans_doc_no' => $t['lr_no'] ?? null,
         ], fn ($v) => $v !== null && $v !== ''), $irn, true);
 
-        return ['ewb_no' => (string) ($d['ewaybill_no'] ?? $d['EwbNo'] ?? ''), 'ewb_date' => (string) ($d['ewaybill_date'] ?? $d['EwbDt'] ?? now()->format('d/m/Y')), 'valid_upto' => $d['valid_upto'] ?? $d['EwbValidTill'] ?? null];
+        $x = is_array($d['data'] ?? null) ? [...$d['data'], ...$d] : $d;
+
+        return ['ewb_no' => self::text($x['ewaybill_no'] ?? $x['EwbNo'] ?? ''), 'ewb_date' => self::text($x['ewaybill_date'] ?? $x['EwbDt'] ?? null) ?: now()->format('d/m/Y'),
+            'valid_upto' => self::text($x['valid_upto'] ?? $x['EwbValidTill'] ?? null) ?: null, 'distance' => self::portalDistance($d)];
+    }
+
+    /** Any answer field as plain text: an object (e.g. {code, message}) becomes its message, else its JSON. */
+    public static function text($x): string
+    {
+        if (is_array($x)) {
+            $m = $x['message'] ?? $x['ErrorMessage'] ?? $x['error'] ?? $x['Desc'] ?? null;
+            $c = $x['code'] ?? $x['ErrorCode'] ?? $x['InfCd'] ?? null;
+
+            return is_scalar($m) ? trim($m.(is_scalar($c) && $c !== '' ? " (code {$c})" : '')) : (string) json_encode($x);
+        }
+
+        return is_scalar($x) ? trim((string) $x) : '';
+    }
+
+    /**
+     * The PIN-to-PIN km the government portal worked out, when its answer tells it: e-invoice gives
+     * "Pin-Pin calc distance: 1835KM" in InfoDtls, the e-way bill system an alert "distance between these two pincodes is 1835".
+     */
+    public static function portalDistance(array $d): ?int
+    {
+        $text = (string) json_encode($d, JSON_UNESCAPED_SLASHES);
+        $patterns = [
+            '/pin\s*-?\s*(?:to\s*-?\s*)?pin[^0-9"]{0,30}?(\d{1,4})\s*km/i',
+            '/distance\s+between[^0-9"]{0,60}?\bis\b[^0-9"]{0,10}(\d{1,4})/i',
+            '/calc(?:ulated)?\s+distance[^0-9"]{0,15}(\d{1,4})/i',
+            '/"(?:actualDist|actual_distance|pin_distance|calculated_distance|portal_distance)"\s*:\s*"?(\d{1,4})/i',
+        ];
+        foreach ($patterns as $re) {
+            if (preg_match($re, $text, $m) && (int) $m[1] > 0) {
+                return (int) $m[1];
+            }
+        }
+
+        return null;
     }
 
     public static function einvoiceReady(EwayAccount $account): bool
@@ -224,17 +268,19 @@ class GstinApiProvider implements EwayProvider
             throw new EwayException($msg, null, $res->serverError());
         }
         $already = (bool) ($d['already_existed'] ?? $d['data']['already_existed'] ?? false);
-        $irn = $d['irn'] ?? $d['Irn'] ?? $d['data']['irn'] ?? $d['data']['Irn'] ?? null;
-        $ewb = $d['ewaybill_no'] ?? $d['data']['ewaybill_no'] ?? null;
+        // the answer's fields can be text or objects (an error with code + message): never use them as text directly
+        $irn = self::text($d['irn'] ?? $d['Irn'] ?? $d['data']['irn'] ?? $d['data']['Irn'] ?? null) ?: null;
+        $ewb = self::text($d['ewaybill_no'] ?? $d['data']['ewaybill_no'] ?? null) ?: null;
+        $ewbError = self::text($d['ewaybill_error'] ?? $d['data']['ewaybill_error'] ?? null);
         $note = match ($action) {
             'generate', 'ewb_irn' => ($already ? 'Already made: ' : 'Made ').$ewb,
-            'einvoice' => ($already ? 'IRN already made' : 'IRN made').($ewb ? ", e-way bill {$ewb}" : '').(($d['ewaybill_error'] ?? null) ? ', e-way bill refused: '.$d['ewaybill_error'] : ''),
+            'einvoice' => ($already ? 'IRN already made' : 'IRN made').($ewb ? ", e-way bill {$ewb}" : '').($ewbError !== '' ? ', e-way bill refused: '.$ewbError : ''),
             'einvoice_cancel' => 'IRN cancelled',
             'einvoice_details' => 'IRN details fetched',
             default => ucfirst($action).' done',
         };
         $charged = $test || ($already && in_array($action, ['generate', 'einvoice', 'ewb_irn'], true)) ? 0 : self::COST[$action];
-        $this->log($account, $action, true, $test, $charged, $d['credits_remaining'] ?? null, $action === 'einvoice' ? ($irn ? substr((string) $irn, 0, 40) : $ref) : ($ewb ?? $ref), $note);
+        $this->log($account, $action, true, $test, $charged, $d['credits_remaining'] ?? null, $action === 'einvoice' ? ($irn ? substr($irn, 0, 40) : $ref) : ($ewb ?? $ref), $note);
 
         return $d;
     }

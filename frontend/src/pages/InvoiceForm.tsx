@@ -120,11 +120,8 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     enabled: edocOn && fromPin.length === 6 && toPin.length === 6, staleTime: Infinity })
   const km = dist.data?.km
   const transporters = useQuery({ queryKey: ['eway-transporters'], queryFn: () => api<{ name: string; id: string; vehicle_no: string }[]>('/eway-transporters'), enabled: edocOn, staleTime: 60_000 })
-  useEffect(() => { if (km) setEdoc((e) => (e.distance_km ? e : { ...e, distance_km: String(km) })) }, [km])
-  const distHint = km ? `Filled from PIN ${fromPin} to ${toPin} (about ${km} km by road). Change it if your route differs.`
-    : fromPin.length !== 6 ? 'Add your business PIN code in Settings and the km fills by itself.'
-      : toPin.length !== 6 ? "Add the customer's PIN code (or ship-to PIN) and the km fills by itself."
-        : 'Leave empty: the e-way bill portal fills the exact PIN-to-PIN km.'
+  // no auto-fill: our km is a rough guess and the portal's own PIN-to-PIN figure can be far off it; empty = portal fills the exact km
+  const distHint = `Leave empty: the e-way bill portal fills its exact PIN-to-PIN km${km ? ` (rough guess about ${km} km)` : ''}. Type a km only if your route is different.`
   // a customer with a saved ship-to address: use it on new bills
   useEffect(() => {
     if (id || fromId || !party) return
@@ -450,8 +447,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             <Field label="Transporter ID (GSTIN)"><Input value={edoc.transporter_id} onChange={(e) => setEdoc({ ...edoc, transporter_id: e.target.value.toUpperCase() })} className="font-mono" maxLength={15} /></Field>
             <Field label="Distance (km)" hint={distHint}>
               <div className="flex gap-2">
-                <Input value={edoc.distance_km} onChange={(e) => setEdoc({ ...edoc, distance_km: e.target.value.replace(/\D/g, '').slice(0, 4) })} inputMode="numeric" placeholder="Auto" />
-                {km && edoc.distance_km !== String(km) && <Button type="button" variant="secondary" onClick={() => setEdoc({ ...edoc, distance_km: String(km) })}>Use {km}</Button>}
+                <Input value={edoc.distance_km} onChange={(e) => setEdoc({ ...edoc, distance_km: e.target.value.replace(/\D/g, '').slice(0, 4) })} inputMode="numeric" placeholder="Auto (from portal)" />
               </div>
             </Field>
             <Field label="IRN (e-invoice)" className="md:col-span-2"><Input value={edoc.irn} onChange={(e) => setEdoc({ ...edoc, irn: e.target.value.trim() })} className="font-mono text-xs" placeholder="64-character IRN" /></Field>

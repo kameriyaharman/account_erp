@@ -173,7 +173,9 @@ export function EwayApiPanel({ v }: { v: any }) {
   const toPin = String(v.meta?.ship_to?.pincode || v.party?.pincode || '').replace(/\D/g, '')
   const dist = useQuery({ queryKey: ['distance', fromPin, toPin], queryFn: () => api<{ km: number | null }>('/distance', { query: { from: fromPin, to: toPin } }), enabled: fromPin.length === 6 && toPin.length === 6, staleTime: Infinity })
   const km = dist.data?.km
-  useEffect(() => { if (km) setT((p) => (p.distance_km ? p : { ...p, distance_km: String(km) })) }, [km])
+  // our km is only a rough guess: the portal's own PIN-to-PIN figure is often far off it (e.g. 1456 vs 1835), so
+  // send 0 and let the portal fill the exact one. A bill that got our guess saved earlier is cleared here.
+  useEffect(() => { if (km && eway.distance_from !== 'portal') setT((p) => (p.distance_km === String(km) ? { ...p, distance_km: '' } : p)) }, [km, eway.distance_from])
   const trans = useQuery({ queryKey: ['eway-transporters'], queryFn: () => api<{ name: string; id: string; vehicle_no: string }[]>('/eway-transporters'), staleTime: 60_000 })
   const pickTransporter = (name: string) => {
     const hit = trans.data?.find((x) => x.name.toLowerCase() === name.trim().toLowerCase())
@@ -238,13 +240,15 @@ export function EwayApiPanel({ v }: { v: any }) {
               <div><p className="text-xs text-slate-500">E-way bill no.</p><p className="num font-semibold text-slate-900">{eway.ewb_no}</p></div>
               <div><p className="text-xs text-slate-500">Made on</p><p className="text-slate-900">{when(eway.ewb_date)}</p></div>
               <div><p className="text-xs text-slate-500">{eway.status === 'CNL' ? 'Cancelled on' : 'Valid till'}</p><p className="text-slate-900">{when(eway.status === 'CNL' ? eway.cancelled_at : eway.valid_upto)}</p></div>
+              {!!eway.distance_km && <p className="text-xs text-slate-500 sm:col-span-3">Distance: {eway.distance_km} km{eway.distance_from === 'portal' ? ' (as worked out by the portal)' : ''}</p>}
             </div>
           )}
           {showEway && !live && (
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <Field label="Vehicle no."><Input value={t.vehicle_no} onChange={(e) => setT({ ...t, vehicle_no: e.target.value.toUpperCase() })} placeholder="MH12AB1234" /></Field>
-              <Field label="Distance (km)" hint={km ? `Filled from PIN ${fromPin} to ${toPin} (about ${km} km). Change it if your route differs.` : fromPin.length !== 6 ? 'Add your PIN code in Settings and the km fills by itself.' : toPin.length !== 6 ? "Add the customer's PIN code and the km fills by itself." : 'Leave empty: portal works it out'}>
-                <Input inputMode="numeric" value={t.distance_km} onChange={(e) => setT({ ...t, distance_km: e.target.value.replace(/\D/g, '') })} /></Field>
+              <Field label="Distance (km)" hint={t.distance_km ? 'The portal refuses a km more than 10% above its own PIN-to-PIN figure. Leave empty to use the portal\'s exact km.'
+                : `Leave empty: the portal fills its exact PIN-to-PIN km${km ? ` (rough guess about ${km} km)` : ''}. Type a km only if your route is different.`}>
+                <Input inputMode="numeric" value={t.distance_km} placeholder="Auto (from portal)" onChange={(e) => setT({ ...t, distance_km: e.target.value.replace(/\D/g, '').slice(0, 4) })} /></Field>
               <Field label="Transporter name (optional)" hint={trans.data?.length ? 'Start typing: transporters from earlier bills show up.' : undefined}>
                 <Input list="eway-transporters" value={t.transporter} onChange={(e) => pickTransporter(e.target.value)} />
                 <datalist id="eway-transporters">{(trans.data ?? []).map((x) => <option key={x.name} value={x.name}>{x.id}</option>)}</datalist></Field>
