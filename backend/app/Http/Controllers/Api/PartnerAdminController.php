@@ -120,7 +120,8 @@ class PartnerAdminController extends Controller
             'status' => $data['decision'] === 'approved' && $partner->status === 'pending' ? 'active' : $partner->status]);
         $this->svc->log($partner, 'kyc_'.$data['decision'], $data['note'] ?? null);
         $this->svc->notify($partner, 'kyc', $data['decision'] === 'approved' ? 'KYC approved. Your partner account is active.' : 'KYC rejected', $data['decision'] === 'approved'
-            ? 'You can now add customers and earn commission. Partner ID: '.$partner->code : 'Reason: '.$data['note'].'. Please upload the documents again under KYC & Bank Details.');
+            ? 'You can now add customers and earn commission. Partner ID: '.$partner->code : 'Reason: '.$data['note'].'. Please upload the documents again under KYC & Bank Details.',
+            'kyc_'.$data['decision'], ['reason' => (string) ($data['note'] ?? '')]);
 
         return $partner->fresh();
     }
@@ -209,6 +210,8 @@ class PartnerAdminController extends Controller
         $sub->update(['ref' => 'SUB'.str_pad((string) $sub->id, 6, '0', STR_PAD_LEFT)]);
         if ($data['paid'] ?? false) {
             $sub = $this->svc->activate($sub, $data['payment_ref'] ?? null);
+        } else {
+            $this->svc->mailPaymentLink($sub);
         }
 
         return response()->json($sub, 201);

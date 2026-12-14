@@ -15,7 +15,7 @@ class PartnerDaily extends Command
 {
     protected $signature = 'partners:daily';
 
-    protected $description = 'Release held commission and send trial / renewal reminders to partners';
+    protected $description = 'Release held commission, send trial / renewal reminders to partners and KYC reminder mails';
 
     public function handle(PartnerService $svc): int
     {
@@ -48,7 +48,15 @@ class PartnerDaily extends Command
                 $sent++;
             }
         }
-        $this->info("Reminders sent: {$sent}");
+        // KYC reminder by email, 2 and 7 days after sign-up, while the partner has not uploaded it
+        $kyc = 0;
+        foreach ([2, 7] as $d) {
+            Partner::whereIn('kyc_status', ['not_started', 'rejected'])->where('status', 'pending')
+                ->whereDate('created_at', today()->subDays($d))->each(function (Partner $p) use ($svc, &$kyc) {
+                    $kyc += (int) $svc->emails()->send('kyc_reminder', $p->email, $p->name, ['partner_code' => $p->code, 'kyc_url' => $svc->emails()->url('/partner/kyc')]);
+                });
+        }
+        $this->info("Reminders sent: {$sent}, KYC reminder mails: {$kyc}");
 
         return self::SUCCESS;
     }

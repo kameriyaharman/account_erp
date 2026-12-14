@@ -122,7 +122,9 @@ class PartnerAuthController extends Controller
             return $p;
         });
         $this->svc->log($partner, 'registered', 'Partner signed up');
-        $this->svc->notify($partner, 'registration', 'Welcome to the ClearTally Partner Program', "Your partner ID is {$partner->code}. Next step: upload your photo, PAN, Aadhaar and bank proof under KYC & Bank Details. Your account is activated after we approve the KYC.");
+        $this->svc->notify($partner, 'registration', 'Welcome to the ClearTally Partner Program', "Your partner ID is {$partner->code}. Next step: upload your photo, PAN, Aadhaar and bank proof under KYC & Bank Details. Your account is activated after we approve the KYC.", 'partner_welcome');
+        $this->svc->emails()->toAdmin('admin_new_partner', ['name' => $partner->name, 'partner_code' => $partner->code, 'email' => $partner->email, 'mobile' => $partner->mobile,
+            'city' => $partner->city, 'admin_url' => $this->svc->emails()->url('/admin/partners/'.$partner->id)]);
         $user = $partner->user;
 
         return response()->json(['token' => $user->createToken('partner')->plainTextToken, 'user' => $user, 'companies' => [], 'partner' => $partner->fresh()], 201);
