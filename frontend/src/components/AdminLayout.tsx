@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
-import { BadgeIndianRupee, Building2, CreditCard, FileBarChart, FileText, HandCoins, Handshake, KeyRound, LogOut, Menu, Plane, ShieldCheck, Ticket, Truck, Users } from 'lucide-react'
+import { BadgeIndianRupee, Building2, CreditCard, FileBarChart, FileText, HandCoins, Handshake, KeyRound, LogOut, Mail, Menu, Plane, ShieldCheck, Ticket, Truck, Users } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { ErrorBoundary } from './ErrorBoundary'
 import { Wordmark } from './Logo'
@@ -12,6 +12,7 @@ const NAV = [
   { to: '/admin/customers', label: 'Customers & subscriptions', icon: Building2, end: true },
   { to: '/admin/commission', label: 'Plans & commission', icon: BadgeIndianRupee, end: true },
   { to: '/admin/payments', label: 'Online payments', icon: CreditCard, end: true },
+  { to: '/admin/emails', label: 'Emails', icon: Mail, end: true },
   { to: '/admin/withdrawals', label: 'Withdrawals', icon: HandCoins, end: true },
   { to: '/admin/incentives', label: 'Thailand trip & leaderboard', icon: Plane, end: true },
   { to: '/admin/legal', label: 'Partner agreements', icon: FileText, end: true },

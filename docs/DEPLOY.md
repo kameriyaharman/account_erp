@@ -143,6 +143,7 @@ Railway's Hobby plan blocks SMTP, so ClearTally sends mail through Brevo's HTTPS
 Create a free Brevo account, verify a sender email, make an API key, then set these variables on the app service:
 
 - `BREVO_API_KEY`: the key from Brevo → SMTP & API → API keys
+- Email with Resend (preferred): the master admin saves the Resend API key, From email and admin alert email in **Admin → Emails** (stored encrypted). `RESEND_API_KEY` in .env is only a fallback. Resend wins over Brevo and SMTP when set. The same screen switches each automatic email on/off, edits its words and shows the email log.
 - `MAIL_FROM_ADDRESS`: the verified sender email
 - `MAIL_FROM_NAME`: optional, e.g. ClearTally
 

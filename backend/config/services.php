@@ -34,6 +34,11 @@ return [
         'key' => env('BREVO_API_KEY'),
     ],
 
+    // Resend (resend.com): the master admin saves the key in Admin > Emails; this is only the fallback
+    'resend' => [
+        'key' => env('RESEND_API_KEY'),
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],

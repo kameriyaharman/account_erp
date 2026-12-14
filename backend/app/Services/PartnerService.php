@@ -16,8 +16,6 @@ use App\Support\LegalDefaults;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
-use Throwable;
 
 /**
  * The partner portal's business rules: settings, commission engine, wallet, withdrawal limit,
@@ -76,18 +74,22 @@ class PartnerService
         ]);
     }
 
-    /** In-portal notification, plus an email when mail is set up on the server. */
-    public function notify(Partner $partner, string $kind, string $title, ?string $body = null): void
+    /**
+     * In-portal notification, plus an email when mail is set up. With $mailEvent the email uses that
+     * template from Admin > Emails; otherwise the general "partner updates" one.
+     */
+    public function notify(Partner $partner, string $kind, string $title, ?string $body = null, ?string $mailEvent = null, array $vars = []): void
     {
         $n = PartnerNotification::create(['partner_id' => $partner->id, 'kind' => $kind, 'title' => $title, 'body' => $body]);
-        if ($this->mail->configured()) {
-            try {
-                $this->mail->send($partner->email, 'ClearTally Partner: '.$title, $this->mailHtml($partner->name, $title, $body));
-                $n->update(['emailed' => true]);
-            } catch (Throwable $e) {
-                Log::warning('Partner mail failed', ['partner' => $partner->id, 'error' => $e->getMessage()]);
-            }
+        $vars += ['partner_code' => $partner->code, 'title' => $title, 'message' => (string) $body, 'kyc_url' => $this->emails()->url('/partner/kyc'), 'portal_url' => $this->emails()->url('/login')];
+        if ($this->emails()->send($mailEvent ?? 'partner_updates', $partner->email, $partner->name, $vars)) {
+            $n->update(['emailed' => true]);
         }
+    }
+
+    public function emails(): EmailNotifier
+    {
+        return app(EmailNotifier::class);
     }
 
     public function mailHtml(string $name, string $title, ?string $body): string
@@ -195,9 +197,42 @@ class PartnerService
                 }
                 $this->log($partner, 'subscription_paid', "{$sub->ref} {$sub->plan_name} ₹{$sub->amount}", $tenant->id);
             }
+            $sub = $sub->fresh();
+            $this->paymentMails($sub, $tenant, $partner);
 
-            return $sub->fresh();
+            return $sub;
         });
+    }
+
+    /** Values for the payment emails of one subscription. */
+    public function subscriptionVars(Subscription $sub, Tenant $tenant): array
+    {
+        return [
+            'business' => $tenant->companies()->value('name') ?? $tenant->name, 'customer_code' => $tenant->customer_code,
+            'plan' => $sub->plan_name, 'months' => $sub->months, 'ref' => $sub->ref,
+            'amount' => EmailNotifier::money($sub->amount), 'gst' => EmailNotifier::money($sub->gst_amount), 'total' => EmailNotifier::money($sub->total ?? $sub->amount),
+            'payment_ref' => $sub->rzp_payment_id ?? $sub->payment_ref ?? '-',
+            'starts_on' => $sub->starts_on?->format('d-m-Y'), 'ends_on' => $sub->ends_on?->format('d-m-Y'),
+            'pay_url' => $sub->pay_token ? $this->emails()->url('/pay/'.$sub->pay_token) : null,
+        ];
+    }
+
+    /** Receipt to the customer and an alert to the admin once a plan is paid. */
+    private function paymentMails(Subscription $sub, Tenant $tenant, ?Partner $partner): void
+    {
+        $owner = $tenant->users()->orderBy('id')->first();
+        $vars = $this->subscriptionVars($sub, $tenant) + ['partner_name' => $partner ? "{$partner->name} ({$partner->code})" : 'None (direct)'];
+        $this->emails()->send('payment_received', $owner?->email, $owner?->name, $vars);
+        $this->emails()->toAdmin('admin_payment_received', $vars);
+    }
+
+    /** Payment link mail to the customer for a subscription waiting for payment. */
+    public function mailPaymentLink(Subscription $sub): bool
+    {
+        $tenant = $sub->tenant;
+        $owner = $tenant?->users()->orderBy('id')->first();
+
+        return $owner ? $this->emails()->send('payment_link', $owner->email, $owner->name, $this->subscriptionVars($sub->fresh(), $tenant)) : false;
     }
 
     /** Cancel or refund a paid subscription: the partner's commission on it is reversed. */

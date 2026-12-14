@@ -9,6 +9,7 @@ import PartnerLayout from './components/PartnerLayout'
 import { PartnerSignup } from './pages/partner/Signup'
 import { AddClient, CommissionWallet, Leaderboard, MyClients, MyCommission, Notifications, PartnerDashboard, SalesPerformance, Support, ThailandTrip, WithdrawCommission } from './pages/partner/Portal'
 import { KycBank, PartnerProfile, Terms } from './pages/partner/Account'
+import { AdminEmails } from './pages/admin/AdminEmails'
 import { AdminCommission, AdminCustomers, AdminIncentives, AdminLegal, AdminPartner, AdminPayments, AdminPartnerReports, AdminPartners, AdminTickets, AdminWithdrawals } from './pages/admin/PartnerAdmin'
 import Dashboard from './pages/Dashboard'
 import InvoiceForm from './pages/InvoiceForm'
@@ -74,6 +75,7 @@ export default function App() {
           <Route path="admin/customers" element={<AdminCustomers />} />
           <Route path="admin/commission" element={<AdminCommission />} />
           <Route path="admin/payments" element={<AdminPayments />} />
+          <Route path="admin/emails" element={<AdminEmails />} />
           <Route path="admin/withdrawals" element={<AdminWithdrawals />} />
           <Route path="admin/incentives" element={<AdminIncentives />} />
           <Route path="admin/legal" element={<AdminLegal />} />

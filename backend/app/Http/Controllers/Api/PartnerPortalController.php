@@ -17,7 +17,6 @@ use App\Models\SupportTicket;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\CompanySetupService;
-use App\Services\MailService;
 use App\Services\PartnerReports;
 use App\Services\PartnerService;
 use App\Support\Gstin;
@@ -29,7 +28,6 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
-use Throwable;
 
 /**
  * Everything a logged-in partner does. Every query is limited to the partner's own rows, and
@@ -118,6 +116,8 @@ class PartnerPortalController extends Controller
         $this->storeFile($p, $request, 'aadhaar_doc', 'aadhaar');
         $p->fill(['aadhaar_last4' => $data['aadhaar_last4'], 'kyc_status' => 'submitted', 'kyc_submitted_at' => now(), 'kyc_note' => null])->save();
         $this->svc->log($p, 'kyc_submitted', 'KYC documents uploaded');
+        $this->svc->notify($p, 'kyc', 'KYC documents received', 'Our team will check them and tell you the result, mostly within 1 working day.', 'kyc_submitted');
+        $this->svc->emails()->toAdmin('admin_kyc_submitted', ['name' => $p->name, 'partner_code' => $p->code, 'admin_url' => $this->svc->emails()->url('/admin/partners/'.$p->id)]);
 
         return $this->profile($request);
     }
@@ -228,7 +228,7 @@ class PartnerPortalController extends Controller
     }
 
     /** Partner adds a new customer: account + first company + login invite + subscription waiting for payment. */
-    public function addClient(Request $request, CompanySetupService $setup, MailService $mail)
+    public function addClient(Request $request, CompanySetupService $setup)
     {
         $p = $this->active($request);
         $data = $request->validate([
@@ -286,15 +286,13 @@ class PartnerPortalController extends Controller
         $this->svc->log($p, 'client_created', "{$tenant->customer_code} {$tenant->name}, ".($sub ? "plan {$sub->plan_name} ₹{$sub->amount}" : 'free trial, no plan yet'), $tenant->id);
         $this->svc->notify($p, 'client', 'New customer created: '.$tenant->name, "Customer ID {$tenant->customer_code}. Free trial till ".$tenant->trial_ends_at->format('d-m-Y').'. '
             .($sub ? "Subscription {$sub->ref} ({$sub->plan_name}, ₹".number_format($sub->amount, 2).') is waiting for payment.' : 'No plan chosen yet: raise a subscription from My Clients when the client is ready.'));
-        $emailed = false;
-        if ($mail->configured()) {
-            try {
-                $url = rtrim((string) config('app.url'), '/').$link;
-                $mail->send($data['email'], 'Welcome to ClearTally', $this->svc->mailHtml($data['owner_name'], 'Your ClearTally account is ready',
-                    "Customer ID: {$tenant->customer_code}\nLogin email: {$data['email']}\n\nOpen this link to set your password (valid for 7 days):\n{$url}"));
-                $emailed = true;
-            } catch (Throwable) {
-            }
+        $emails = $this->svc->emails();
+        $vars = ['business' => $data['company_name'], 'customer_code' => $tenant->customer_code, 'email' => $data['email'], 'phone' => $data['mobile'],
+            'partner_name' => $p->firm_name ?: $p->name, 'trial_ends' => $tenant->trial_ends_at->format('d-m-Y')];
+        $emailed = $emails->send('customer_invite', $data['email'], $data['owner_name'], $vars + ['set_password_url' => $emails->url($link)]);
+        $emails->toAdmin('admin_new_customer', $vars + ['name' => $data['owner_name'], 'source' => "Added by partner {$p->name} ({$p->code})"]);
+        if ($sub) {
+            $this->svc->mailPaymentLink($sub);
         }
 
         return response()->json([
@@ -325,6 +323,7 @@ class PartnerPortalController extends Controller
         abort_if(Subscription::where('tenant_id', $t->id)->where('status', 'pending')->exists(), 422, 'A subscription for this customer is already waiting for payment.');
         $sub = $this->newSubscription($t, $p, Plan::findOrFail($data['plan_id']), (int) $data['periods'], $request->user()->id);
         $this->svc->log($p, 'renewal_requested', "{$sub->ref} {$sub->plan_name} ₹{$sub->amount}", $t->id);
+        $this->svc->mailPaymentLink($sub);
 
         return $this->svc->customerRow($t->fresh(['users', 'companies', 'subscriptions']));
     }

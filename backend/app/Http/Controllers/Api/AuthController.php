@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\CompanySetupService;
+use App\Services\EmailNotifier;
 use App\Services\MailService;
 use App\Services\PartnerService;
 use App\Support\Gstin;
@@ -59,6 +60,12 @@ class AuthController extends Controller
 
             return [$user, $company];
         });
+        $tenant = $user->tenant()->first();
+        $emails = app(EmailNotifier::class);
+        $vars = ['business' => $company->name, 'customer_code' => $tenant?->customer_code, 'trial_ends' => $tenant?->trial_ends_at?->format('d-m-Y'),
+            'email' => $user->email, 'phone' => $user->phone ?: '-', 'source' => 'Website sign-up'];
+        $emails->send('customer_welcome', $user->email, $user->name, $vars);
+        $emails->toAdmin('admin_new_customer', $vars + ['name' => $user->name]);
 
         return response()->json([
             'token' => $user->createToken('web')->plainTextToken,
