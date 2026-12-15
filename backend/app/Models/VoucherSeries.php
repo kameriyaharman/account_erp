@@ -8,6 +8,14 @@ use Illuminate\Database\Eloquent\Model;
 
 class VoucherSeries extends Model
 {
+    public const NUMBERING = ['auto', 'auto_manual'];
+
+    /** True when the bill no. can be typed on the bill (Automatic, manual override). */
+    public function manualAllowed(): bool
+    {
+        return ($this->numbering ?? 'auto_manual') !== 'auto';
+    }
+
     use StoresPlainDates;
 
     protected array $plainDates = ['fy_start'];
@@ -16,7 +24,7 @@ class VoucherSeries extends Model
 
     protected $table = 'voucher_series';
 
-    protected $fillable = ['company_id', 'voucher_type', 'name', 'prefix', 'include_fy', 'fy_start', 'next_number', 'pad'];
+    protected $fillable = ['company_id', 'voucher_type', 'name', 'prefix', 'include_fy', 'fy_start', 'next_number', 'pad', 'numbering'];
 
     protected function casts(): array
     {

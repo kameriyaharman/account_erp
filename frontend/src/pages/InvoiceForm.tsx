@@ -84,8 +84,12 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
   const nextNo = useQuery({ queryKey: ['next', type, vDate, series], queryFn: () => api('/vouchers/next-number', { query: { type, date: vDate, series: series || undefined } }), enabled: !id })
-  const allSeries = useQuery({ queryKey: ['series'], queryFn: () => api<{ voucher_type: string; name: string }[]>('/series'), enabled: !id, staleTime: 60_000 })
+  const allSeries = useQuery({ queryKey: ['series'], queryFn: () => api<{ voucher_type: string; name: string; numbering?: string }[]>('/series'), staleTime: 60_000 })
   const mySeries = (allSeries.data ?? []).filter((x) => x.voucher_type === type)
+  // Settings > Bill numbers: "Automatic" fixes the bill no.; "Automatic + manual" lets it be typed
+  const seriesName = (id ? existing.data?.series : series) || 'Main'
+  const hasOrderNo = ['sales', 'proforma', 'delivery_challan', 'purchase'].includes(type)
+  const autoOnly = mySeries.find((x) => x.name === seriesName)?.numbering === 'auto'
 
   useEffect(() => {
     const copy = !existing.data
@@ -93,13 +97,14 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     if (!v) return
     setPartyId(v.party_ledger_id); setPos(v.place_of_supply ?? ''); setNarration(v.narration ?? '')
     if (copy) {
-      // made from a quotation / order: same lines and party, new number and today's date, source no. as reference
-      setRefNo(v.number ?? ''); setRefDate(v.date ?? '')
+      // made from a quotation / order: same lines and party, new number and today's date, source no. as reference (an order's no. as order no.)
+      if (v.type === 'sales_order' || v.type === 'purchase_order') { setRefNo(v.reference_no ?? ''); setRefDate(v.reference_date ?? '') } else { setRefNo(v.number ?? ''); setRefDate(v.date ?? '') }
     } else {
       setVDate(v.date); setRefNo(v.reference_no ?? ''); setRefDate(v.reference_date ?? ''); setNumber(v.number ?? '')
     }
     const { converted_to: _c, source: _s, einvoice: _e, ...m } = v.meta ?? {}
-    setMeta(copy ? { ship_to: m.ship_to, bank_ledger_id: m.bank_ledger_id, ...(m.terms !== undefined ? { terms: m.terms } : {}), ...(m.terms_hide ? { terms_hide: true } : {}), ...(m.cash_customer ? { cash_customer: m.cash_customer } : {}) } : (v.meta ?? {}))
+    setMeta(copy ? { ship_to: m.ship_to, bank_ledger_id: m.bank_ledger_id, ...(m.terms !== undefined ? { terms: m.terms } : {}), ...(m.terms_hide ? { terms_hide: true } : {}), ...(m.cash_customer ? { cash_customer: m.cash_customer } : {}),
+      ...(v.type === 'sales_order' || v.type === 'purchase_order' ? { order_no: v.number, order_date: v.date } : m.order_no ? { order_no: m.order_no, order_date: m.order_date } : {}) } : (v.meta ?? {}))
     setShowBal(!!m.show_balance)
     if (m.tds) { setTdsOn(true); setTdsAmt(String(m.tds.amount)); if (m.tds.section) setTdsSection(m.tds.section) }
     if (m.ship_to) { setShipOn(true); setShip({ ...noShip, ...noNulls(m.ship_to) }) }
@@ -237,7 +242,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
         if (phone.length === 10) phone = '91' + phone
         waWin.location.href = `https://wa.me/${phone}?text=${encodeURIComponent(text)}`
       }
-      if (andNew) { setLines([blank()]); setCharges([]); setPartyId(null); setRefNo(''); setNarration(''); setNumber(''); setShipOn(false); setShip(noShip); setEdoc(noEDoc); setEdocOn(false); setMeta({}) } else navigate(`${cfg.base}/${v.id}${!id && type === 'sales' && !waWin ? '?sent=1' : ''}`)
+      if (andNew) { setLines([blank()]); setCharges([]); setPartyId(null); setRefNo(''); setRefDate(''); setNarration(''); setNumber(''); setShipOn(false); setShip(noShip); setEdoc(noEDoc); setEdocOn(false); setMeta({}) } else navigate(`${cfg.base}/${v.id}${!id && type === 'sales' && !waWin ? '?sent=1' : ''}`)
     } catch (e) {
       waWin?.close()
       setError(e as ApiError)
@@ -288,7 +293,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
           )}
         </Field>
         <Field label="Date" error={error?.field('date')}><Input type="date" value={vDate} onChange={(e) => setVDate(e.target.value)} /></Field>
-        <Field label={type === 'purchase' ? 'Our ref. no.' : type === 'sales' ? 'Invoice no.' : 'Note no.'} error={error?.field('number')} hint={id ? 'You can change it' : 'Leave as is for the next number'}>
+        <Field label={type === 'purchase' ? 'Our ref. no.' : type === 'sales' ? 'Invoice no.' : 'Note no.'} error={error?.field('number')} hint={autoOnly ? 'Automatic: comes from your series' : id ? 'You can change it' : 'Leave as is, or type your own no.'}>
           <div className="flex gap-2">
             {!id && mySeries.length > 1 && (
               <div className="w-28 shrink-0">
@@ -297,7 +302,9 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
                 </Select>
               </div>
             )}
-            <Input value={number} onChange={(e) => setNumber(e.target.value)} placeholder={nextNo.data?.number ?? ''} className="min-w-0 flex-1 font-mono" />
+            {autoOnly
+              ? <Input value={id ? existing.data?.number ?? '' : nextNo.data?.number ?? ''} readOnly title="Automatic bill no. (change in Settings > Bill numbers)" className="min-w-0 flex-1 bg-slate-50 font-mono text-slate-700" />
+              : <Input value={number} onChange={(e) => setNumber(e.target.value)} placeholder={nextNo.data?.number ?? ''} className="min-w-0 flex-1 font-mono" />}
           </div>
           {!id && salesSide && <Link to="/settings#series" className="mt-1 inline-block text-xs font-medium text-brand-700 hover:underline">{mySeries.length > 1 ? 'Manage series' : '+ Add another series (e.g. export, branch)'}</Link>}
         </Field>
@@ -306,10 +313,12 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             {states.map((s) => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}
           </Select>
         </Field>
-        {(type !== 'sales' || refNo) && (
+        <Field label={type === 'purchase' ? 'Supplier invoice no.' : type === 'credit_note' || type === 'debit_note' ? 'Original invoice no.' : 'Reference no.'}><Input value={refNo} onChange={(e) => setRefNo(e.target.value)} placeholder={type === 'purchase' || type === 'credit_note' || type === 'debit_note' ? '' : 'Optional'} /></Field>
+        <Field label={type === 'purchase' ? 'Supplier invoice date' : type === 'credit_note' || type === 'debit_note' ? 'Original invoice date' : 'Reference date'}><Input type="date" value={refDate} onChange={(e) => setRefDate(e.target.value)} /></Field>
+        {hasOrderNo && (
           <>
-            <Field label={type === 'purchase' ? 'Supplier invoice no.' : type === 'credit_note' || type === 'debit_note' ? 'Original invoice no.' : "Reference no. (buyer's order / quotation)"}><Input value={refNo} onChange={(e) => setRefNo(e.target.value)} /></Field>
-            <Field label={type === 'purchase' ? 'Supplier invoice date' : type === 'credit_note' || type === 'debit_note' ? 'Original invoice date' : 'Reference date'}><Input type="date" value={refDate} onChange={(e) => setRefDate(e.target.value)} /></Field>
+            <Field label={type === 'purchase' ? 'Our order (PO) no.' : "Buyer's order no."}><Input value={meta.order_no ?? ''} maxLength={50} onChange={(e) => setMeta({ ...meta, order_no: e.target.value })} placeholder="Optional" /></Field>
+            <Field label="Order date"><Input type="date" value={meta.order_date ?? ''} onChange={(e) => setMeta({ ...meta, order_date: e.target.value })} /></Field>
           </>
         )}
       </Card>
