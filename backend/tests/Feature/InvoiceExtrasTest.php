@@ -111,9 +111,9 @@ class InvoiceExtrasTest extends TestCase
             ->assertCreated()->assertJsonPath('example', 'R-007');
         $this->sale($p, ['series' => 'Retail'])->assertCreated()->assertJsonPath('number', 'R-007');
         $this->sale($p, ['series' => 'Retail'])->assertCreated()->assertJsonPath('number', 'R-008');
-        $this->sale($p)->assertCreated()->assertJsonPath('number', fn ($n) => str_starts_with($n, 'INV/'));
+        $this->sale($p)->assertCreated()->assertJsonPath('number', 'A-102'); // follows the typed A-101
 
-        $this->api('PUT', 'series', ['voucher_type' => 'sales', 'name' => 'Main', 'prefix' => 'SB', 'include_fy' => true, 'next_number' => 50])->assertOk();
+        $this->api('PUT', 'series', ['voucher_type' => 'sales', 'name' => 'Main', 'prefix' => 'SB', 'include_fy' => true, 'next_number' => 50, 'pad' => 4])->assertOk();
         $v = $this->sale($p)->assertCreated()->json();
         $this->assertStringStartsWith('SB/', $v['number']);
         $this->assertStringEndsWith('/0050', $v['number']);
@@ -122,6 +122,42 @@ class InvoiceExtrasTest extends TestCase
         $this->api('PUT', "vouchers/{$v['id']}", ['date' => $v['date'], 'number' => 'SB-SPECIAL', 'party_ledger_id' => $p,
             'items' => [['description' => 'Bottle', 'qty' => 1, 'rate' => 500, 'gst_rate' => 18]]])->assertOk()->assertJsonPath('number', 'SB-SPECIAL');
         $this->assertCount(14, $this->api('GET', 'series')->assertOk()->json()); // Main for 13 types + Retail
+    }
+
+    public function test_typed_bill_number_is_followed_and_automatic_mode_locks_it(): void
+    {
+        $p = $this->party();
+        $first = $this->sale($p)->assertCreated()->json('number'); // INV/yy-yy/0001
+        $this->assertStringEndsWith('/0001', $first);
+        $head = substr($first, 0, -4);
+
+        // Automatic + manual (default): type 547 in the same style, next bill is 548
+        $this->sale($p, ['number' => $head.'0547'])->assertCreated();
+        $this->assertSame($head.'0548', $this->api('GET', 'vouchers/next-number?type=sales&date='.now()->toDateString())->json('number'));
+        $this->sale($p)->assertCreated()->assertJsonPath('number', $head.'0548');
+        // a back-dated gap filler does not move the counter back
+        $this->sale($p, ['number' => $head.'0100'])->assertCreated();
+        $this->sale($p)->assertCreated()->assertJsonPath('number', $head.'0549');
+        // a plain 700 becomes the new style: next is 701
+        $this->sale($p, ['number' => '700'])->assertCreated();
+        $this->sale($p)->assertCreated()->assertJsonPath('number', '701');
+
+        // Automatic: a typed number is ignored, the series number is used, and it cannot be changed later
+        $this->api('PUT', 'series', ['voucher_type' => 'sales', 'name' => 'Main', 'prefix' => '', 'include_fy' => false, 'next_number' => 702, 'pad' => 1, 'numbering' => 'auto'])
+            ->assertOk()->assertJsonPath('numbering', 'auto');
+        $v = $this->sale($p, ['number' => '9999'])->assertCreated()->assertJsonPath('number', '702')->json();
+        $this->api('PUT', "vouchers/{$v['id']}", ['date' => $v['date'], 'number' => 'X-1', 'party_ledger_id' => $p,
+            'items' => [['description' => 'Bottle', 'qty' => 1, 'rate' => 500, 'gst_rate' => 18]]])->assertOk()->assertJsonPath('number', '702');
+    }
+
+    public function test_reference_and_buyer_order_no_are_kept(): void
+    {
+        $v = $this->sale($this->party(), ['reference_no' => 'REF-9', 'reference_date' => '2026-12-01', 'meta' => ['order_no' => 'PO/77', 'order_date' => '2026-11-30']])
+            ->assertCreated()->json();
+        $got = $this->api('GET', "vouchers/{$v['id']}")->assertOk();
+        $got->assertJsonPath('reference_no', 'REF-9')->assertJsonPath('reference_date', '2026-12-01')
+            ->assertJsonPath('meta.order_no', 'PO/77')->assertJsonPath('meta.order_date', '2026-11-30');
+        $this->sale($v['party_ledger_id'], ['meta' => ['order_date' => 'not a date']])->assertStatus(422)->assertJsonValidationErrors('meta.order_date');
     }
 
     public function test_shared_invoice_link_opens_without_login(): void

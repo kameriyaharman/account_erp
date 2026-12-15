@@ -76,14 +76,22 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
   const noLabel = DOC_NO[v.type] ?? (v.type === 'credit_note' ? 'Credit note no.' : v.type === 'debit_note' ? 'Debit note no.' : sales ? 'Invoice no.' : 'Our ref. no.')
   const third: [string, string] = v.type === 'purchase' ? ['Supplier bill no.', v.reference_no || '—']
     : v.type === 'credit_note' || v.type === 'debit_note' ? ['Against invoice', [v.reference_no, v.reference_date && date(v.reference_date)].filter(Boolean).join(' · ') || '—']
-    : v.due_date && !DOC_NO[v.type] ? ['Due date', date(v.due_date)] : v.due_date && (v.type === 'quotation' || v.type === 'proforma') ? ['Valid till', date(v.due_date)] : ['Reference', v.reference_no || '—']
+    : v.due_date && !DOC_NO[v.type] ? ['Due date', date(v.due_date)] : v.due_date && (v.type === 'quotation' || v.type === 'proforma') ? ['Valid till', date(v.due_date)] : ['Reference', [v.reference_no, v.reference_date && date(v.reference_date)].filter(Boolean).join(' · ') || '—']
+  // Tally-style details strip: reference no. & date (when not already in the strip above), order no. & date, dispatch
+  const both = (no?: string, d?: string) => [no, d && date(d)].filter(Boolean).join(' dt. ')
+  const extras = ([
+    v.type !== 'purchase' && v.type !== 'credit_note' && v.type !== 'debit_note' && third[0] !== 'Reference' && ['Reference no. & date', both(v.reference_no, v.reference_date)],
+    [v.type === 'purchase' ? 'Our order no. & date' : "Buyer's order no. & date", both(v.meta?.order_no, v.meta?.order_date)],
+    ['Dispatched through', v.meta?.dispatched_through],
+    ['Destination', v.meta?.destination],
+  ].filter((e) => e && e[1]) as [string, string][])
 
   usePrintPage([v.number, v.party_name ?? v.party?.name].filter(Boolean).join(' - '))
 
   // like Tally: a bill with an e-way bill prints the e-way bill on the next page
   const ewbPage = eway?.ewb_no && eway.status !== 'CNL' && <EwayBillPage {...{ v, company, party, ship, shipState, goods, eway }} />
   if (p.layout === 'classic') {
-    return <><ClassicInvoice {...{ v, p, company, title, sales, party, goods, taxedCharges, afterCharges, totalQty, goodsTaxable, goodsTax, totalTax, igst, ship, shipState, hasShip, einv, eway, fx, fm, cv, exportNote, noLabel, third }} />{ewbPage}</>
+    return <><ClassicInvoice {...{ v, p, company, title, sales, party, goods, taxedCharges, afterCharges, totalQty, goodsTaxable, goodsTax, totalTax, igst, ship, shipState, hasShip, einv, eway, fx, fm, cv, exportNote, noLabel, third, extras }} />{ewbPage}</>
   }
 
   return (<>
@@ -149,10 +157,9 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
           </div>
         )}
 
-        {(v.meta?.dispatched_through || v.meta?.destination) && (
+        {extras.length > 0 && (
           <div className="mt-3 grid gap-x-6 gap-y-1 rounded-xl border border-slate-200 px-4 py-2.5 text-[11.5px] md:grid-cols-2 print:grid-cols-2">
-            {v.meta?.dispatched_through && <p><b className="text-slate-800">Dispatched through:</b> {v.meta.dispatched_through}</p>}
-            {v.meta?.destination && <p><b className="text-slate-800">Destination:</b> {v.meta.destination}</p>}
+            {extras.map(([k, val]) => <p key={k}><b className="text-slate-800">{k}:</b> {val}</p>)}
           </div>
         )}
 
@@ -175,7 +182,7 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
               <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--inv2)]">Other details</p>
               {(party.state_name || v.place_of_supply) && <p className="mt-1 text-slate-500">State: <b className="text-slate-700">{party.state_name ?? v.place_of_supply}</b>{party.state_code && ` (${party.state_code})`}</p>}
             </>}
-            <p className="mt-1 text-slate-500">Reverse charge: <b className="text-slate-700">{v.reverse_charge ? 'Yes' : 'No'}</b>{v.type !== 'purchase' && v.reference_no && <> · Ref: <b className="text-slate-700">{v.reference_no}</b></>}</p>
+            <p className="mt-1 text-slate-500">Reverse charge: <b className="text-slate-700">{v.reverse_charge ? 'Yes' : 'No'}</b></p>
           </div>
         </div>
 
@@ -390,7 +397,7 @@ function usePrintPage(title: string) {
 
 /** Classic layout: black and white only, rounded boxes, Tally-like order. Saves printer ink. */
 function ClassicInvoice(x: any) {
-  const { v, p, company, title, sales, party, goods, taxedCharges, afterCharges, totalQty, goodsTaxable, goodsTax, totalTax, igst, ship, shipState, hasShip, einv, eway, fx, fm, cv, exportNote, noLabel, third } = x
+  const { v, p, company, title, sales, party, goods, taxedCharges, afterCharges, totalQty, goodsTaxable, goodsTax, totalTax, igst, ship, shipState, hasShip, einv, eway, fx, fm, cv, exportNote, noLabel, third, extras } = x
   const box = 'rounded-lg border border-black'
   const rate = (head: 'cgst' | 'sgst' | 'igst') => {
     const rs = [...new Set((p.hsn_summary ?? []).map((h: any) => n(h.gst_rate)).filter((r: number) => r > 0))] as number[]
@@ -454,10 +461,10 @@ function ClassicInvoice(x: any) {
         {(eway?.ewb_no || eway?.vehicle_no) && (
           <p className="mt-2 text-[12px]">{eway?.ewb_no && <><b>E-way bill:</b> {eway.ewb_no}{eway.ewb_date && ` (${date(eway.ewb_date)})`}</>}{eway?.ewb_no && eway?.vehicle_no && ' · '}{eway?.vehicle_no && <><b>Vehicle:</b> {[eway.vehicle_no, eway.transporter].filter(Boolean).join(', ')}</>}</p>
         )}
-        {(v.meta?.dispatched_through || v.meta?.destination) && (
-          <div className="mt-2 grid grid-cols-2 border border-black text-[12px] [&>div]:px-4 [&>div]:py-1.5 [&>div:first-child]:border-r [&>div:first-child]:border-black">
-            <div><p>Dispatched through</p><p className="font-bold">{v.meta?.dispatched_through || '—'}</p></div>
-            <div><p>Destination</p><p className="font-bold">{v.meta?.destination || '—'}</p></div>
+        {extras.length > 0 && (
+          <div className="mt-2 grid grid-cols-2 border-l border-t border-black text-[12px] [&>div]:border-b [&>div]:border-r [&>div]:border-black [&>div]:px-4 [&>div]:py-1.5">
+            {extras.map(([k, val]: [string, string]) => <div key={k}><p>{k}</p><p className="font-bold">{val}</p></div>)}
+            {extras.length % 2 === 1 && <div />}
           </div>
         )}
 

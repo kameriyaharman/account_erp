@@ -40,6 +40,10 @@ class VoucherService
         return DB::transaction(function () use ($data) {
             $this->assertDateOpen($data['date']);
             $number = trim((string) ($data['number'] ?? ''));
+            $row = $this->series($data['type'], $data['date'], $data['series'] ?? null);
+            if (! $row->manualAllowed()) {
+                $number = ''; // Automatic: always the series number
+            }
             if ($number !== '') {
                 $this->assertNumberFree($data['type'], $number);
             }
@@ -51,6 +55,9 @@ class VoucherService
                 'created_by' => auth()->id(),
             ]);
             $this->fillAndPost($voucher, $data);
+            if ($number !== '') {
+                $this->followTypedNumber($data['type'], $data['date'], $data['series'] ?? null, $number);
+            }
             AuditLog::record('created', $voucher, null, $this->snapshot($voucher));
             if (! empty($data['source_id'])) {
                 $this->markConverted((int) $data['source_id'], $voucher);
@@ -72,7 +79,7 @@ class VoucherService
             $old = $this->snapshot($voucher);
             $data['type'] = $voucher->type;
             $number = trim((string) ($data['number'] ?? ''));
-            if ($number !== '' && $number !== $voucher->number) {
+            if ($number !== '' && $number !== $voucher->number && $this->series($voucher->type, $voucher->date->toDateString(), $voucher->series)->manualAllowed()) {
                 $this->assertNumberFree($voucher->type, $number, $voucher->id);
                 $voucher->number = $number;
             }
@@ -695,6 +702,31 @@ class VoucherService
         return $number;
     }
 
+    /**
+     * Automatic (manual override): after a typed bill no. such as 547 (or INV/547), the next bill gets 548 (INV/548).
+     * A number in the series' own style moves the counter forward; a number in another style becomes the new style.
+     */
+    public function followTypedNumber(string $type, string $date, ?string $series, string $number): void
+    {
+        if (! preg_match('/^(.*?)(\d+)$/', $number, $m) || strlen($m[2]) > 9) {
+            return; // no number at the end, nothing to follow
+        }
+        $n = (int) $m[2];
+        $row = $this->series($type, $date, $series, true);
+        if ($m[1] === preg_replace('/\d+$/', '', $this->format($row, 1))) {
+            // same style (prefix and year); only the zeros may differ, e.g. 547 typed where 0547 was set
+            if (strlen($m[2]) < $row->pad || $this->format($row, $n) === $number) {
+                $row->next_number = max($row->next_number, $n + 1);
+            } else {
+                $row->fill(['pad' => min(8, strlen($m[2])), 'next_number' => max($row->next_number, $n + 1)]);
+            }
+            $row->save();
+
+            return;
+        }
+        $row->fill(['prefix' => mb_substr($m[1], 0, 16), 'include_fy' => false, 'pad' => min(8, max(1, strlen($m[2]))), 'next_number' => $n + 1])->save();
+    }
+
     /** The number the next voucher of this type will get, without reserving it. */
     public function peekNumber(string $type, string $date, ?string $series = null): string
     {
@@ -722,7 +754,8 @@ class VoucherService
             throw ValidationException::withMessages(['series' => "Bill series \"{$name}\" was not found."]);
         }
         $row = new VoucherSeries(['voucher_type' => $type, 'name' => $name, 'prefix' => $last->prefix ?? self::PREFIX[$type],
-            'include_fy' => $last->include_fy ?? true, 'fy_start' => $fyStart, 'next_number' => 1, 'pad' => $last->pad ?? 4]);
+            'include_fy' => $last->include_fy ?? true, 'fy_start' => $fyStart, 'next_number' => 1, 'pad' => $last->pad ?? 4,
+            'numbering' => $last->numbering ?? 'auto_manual']);
 
         return $lock ? tap($row)->save() : $row;
     }

@@ -202,6 +202,8 @@ class VoucherController extends Controller
 
     private function validated(Request $request): array
     {
+        // checked on their own: nested rules would cut the rest of meta out of the validated data
+        $request->validate(['meta.order_no' => 'nullable|string|max:50', 'meta.order_date' => 'nullable|date']);
         $companyId = app(CurrentCompany::class)->id();
         $ledgerExists = Rule::exists('ledgers', 'id')->where('company_id', $companyId);
         $invoice = Voucher::hasLines((string) $request->input('type'));

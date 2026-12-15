@@ -39,7 +39,7 @@ class SeriesController extends Controller
         $row = $this->vouchers->series($data['voucher_type'], $data['date'] ?? now()->toDateString(), 'Main');
         abort_if(VoucherSeries::where('voucher_type', $data['voucher_type'])->where('name', $data['name'])->exists(), 422, 'A series with this name already exists.');
         $new = VoucherSeries::create(['voucher_type' => $data['voucher_type'], 'name' => $data['name'], 'fy_start' => $row->fy_start,
-            'prefix' => $data['prefix'], 'include_fy' => $data['include_fy'] ?? true, 'next_number' => $data['next_number'] ?? 1, 'pad' => $data['pad'] ?? 4]);
+            'prefix' => $data['prefix'], 'include_fy' => $data['include_fy'] ?? true, 'next_number' => $data['next_number'] ?? 1, 'pad' => $data['pad'] ?? 4, 'numbering' => $data['numbering'] ?? 'auto_manual']);
 
         return response()->json($this->present($new, $new->fy_start->toDateString()), 201);
     }
@@ -49,7 +49,7 @@ class SeriesController extends Controller
         $this->ensureCan($request, 'company.edit');
         $data = $this->validated($request, false);
         $row = $this->vouchers->series($data['voucher_type'], $data['date'] ?? now()->toDateString(), $data['name']);
-        $row->fill(collect($data)->only(['prefix', 'include_fy', 'next_number', 'pad'])->all())->save();
+        $row->fill(collect($data)->only(['prefix', 'include_fy', 'next_number', 'pad', 'numbering'])->all())->save();
 
         return $this->present($row, $row->fy_start->toDateString());
     }
@@ -64,8 +64,12 @@ class SeriesController extends Controller
             'include_fy' => 'nullable|boolean',
             'next_number' => 'nullable|integer|min:1|max:99999999',
             'pad' => 'nullable|integer|min:1|max:8',
+            'numbering' => ['nullable', Rule::in(VoucherSeries::NUMBERING)],
         ], ['prefix.regex' => 'Use only letters, numbers and / - _ . in the prefix.']);
         $data['prefix'] = trim((string) ($data['prefix'] ?? ''));
+        if (empty($data['numbering'])) {
+            unset($data['numbering']);
+        }
 
         return $data;
     }
@@ -73,6 +77,6 @@ class SeriesController extends Controller
     private function present(VoucherSeries $row, string $fy): array
     {
         return ['voucher_type' => $row->voucher_type, 'name' => $row->name, 'prefix' => $row->prefix, 'include_fy' => (bool) $row->include_fy,
-            'next_number' => (int) $row->next_number, 'pad' => (int) $row->pad, 'fy_start' => $fy, 'example' => $this->vouchers->format($row, (int) $row->next_number)];
+            'next_number' => (int) $row->next_number, 'pad' => (int) $row->pad, 'numbering' => $row->numbering ?? 'auto_manual', 'fy_start' => $fy, 'example' => $this->vouchers->format($row, (int) $row->next_number)];
     }
 }

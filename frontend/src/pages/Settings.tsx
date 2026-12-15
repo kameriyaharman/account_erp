@@ -185,7 +185,7 @@ export function PasswordSettings() {
   )
 }
 
-type Series = { voucher_type: string; name: string; prefix: string; include_fy: boolean; next_number: number; pad: number; example: string }
+type Series = { voucher_type: string; name: string; prefix: string; include_fy: boolean; next_number: number; pad: number; numbering?: string; example: string }
 const SERIES_LABEL: Record<string, string> = { sales: 'Sales invoice', purchase: 'Purchase (our ref.)', credit_note: 'Credit note', debit_note: 'Debit note', receipt: 'Receipt', payment: 'Payment', contra: 'Contra (bank / cash transfer)', journal: 'Journal', quotation: 'Quotation', proforma: 'Proforma invoice', sales_order: 'Sales order', purchase_order: 'Purchase order', delivery_challan: 'Delivery challan' }
 
 /** Bill numbers: prefix, next number and extra series for sales. */
@@ -209,13 +209,13 @@ function SeriesSettings() {
   return (
     <>
       <h2 className="mb-1 mt-10 text-lg font-bold text-slate-900">Bill numbers</h2>
-      <p className="mb-3 text-sm text-slate-500">Choose how numbers look and where they start. You can also type any number yourself on a bill.</p>
+      <p className="mb-3 text-sm text-slate-500">Choose how numbers look, where they start, and if a bill no. can be typed by hand.</p>
       <Card>
         {data.map((s) => (
           <div key={s.voucher_type + s.name} className="flex items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0 md:px-5">
             <div className="min-w-0 flex-1">
               <p className="font-semibold text-slate-800">{SERIES_LABEL[s.voucher_type]}{s.name !== 'Main' && <span className="ml-2 rounded-full bg-brand-50 px-2 py-0.5 text-xs text-brand-800">{s.name}</span>}</p>
-              <p className="text-xs text-slate-500">Next number: <b className="font-mono text-slate-700">{s.example}</b></p>
+              <p className="text-xs text-slate-500">Next number: <b className="font-mono text-slate-700">{s.example}</b> · {s.numbering === 'auto' ? 'Automatic' : 'Automatic, can type own no.'}</p>
             </div>
             <button type="button" onClick={() => { setError(null); setEdit(s) }} className="rounded-lg px-3 py-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-50">Change</button>
           </div>
@@ -233,6 +233,18 @@ function SeriesSettings() {
                 <Field label="For"><Select value={edit.voucher_type} onChange={(e) => setEdit({ ...edit, voucher_type: e.target.value })}>{Object.entries(SERIES_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></Field>
               </div>
             )}
+            <div>
+              <p className="mb-1.5 text-sm font-medium text-slate-700">How bill no. is given</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {([['auto_manual', 'Automatic + manual', 'Next no. comes by itself, but you can type your own. After you type 547, the next bill gets 548.'],
+                  ['auto', 'Automatic', 'Always the next no. from this series. It cannot be changed on the bill.']] as const).map(([k, l, d]) => (
+                  <label key={k} className={`flex cursor-pointer gap-2.5 rounded-xl border p-3 text-sm ${(edit.numbering ?? 'auto_manual') === k ? 'border-brand-600 bg-brand-50/60 ring-1 ring-brand-600' : 'border-slate-200'}`}>
+                    <input type="radio" name="numbering" checked={(edit.numbering ?? 'auto_manual') === k} onChange={() => setEdit({ ...edit, numbering: k })} className="mt-0.5 size-4 shrink-0 accent-brand-700" />
+                    <span><b className="text-slate-900">{l}</b><br /><span className="text-xs text-slate-500">{d}</span></span>
+                  </label>
+                ))}
+              </div>
+            </div>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Starts with" error={error?.field('prefix')}><Input value={edit.prefix} onChange={(e) => setEdit({ ...edit, prefix: e.target.value })} className="font-mono" /></Field>
               <Field label="Next number" error={error?.field('next_number')}><Input value={String(edit.next_number)} onChange={(e) => setEdit({ ...edit, next_number: Number(e.target.value.replace(/\D/g, '')) || 1 })} inputMode="numeric" /></Field>
