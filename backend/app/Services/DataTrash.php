@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Company;
 use App\Models\DataBackup;
 use App\Models\Ledger;
+use App\Models\Tenant;
 use App\Models\User;
 use App\Models\Voucher;
 use Illuminate\Support\Facades\DB;
@@ -25,7 +26,7 @@ class DataTrash
         'gstr2a_imports', 'company_user', 'audit_logs', 'api_calls'];
 
     /** Restore order: parents first. */
-    private const RESTORE_ORDER = ['companies', 'account_groups', 'units', 'ledgers', 'items', 'vouchers', 'voucher_items', 'ledger_entries', 'stock_movements'];
+    private const RESTORE_ORDER = ['tenants', 'users', 'subscriptions', 'companies', 'account_groups', 'units', 'ledgers', 'items', 'vouchers', 'voucher_items', 'ledger_entries', 'stock_movements'];
 
     public const KEEP_DAYS = 30;
 
@@ -99,6 +100,53 @@ class DataTrash
                 }
             }
             DB::table('companies')->where('id', $company->id)->delete();
+        });
+
+        return $backup;
+    }
+
+    /**
+     * Master admin: a whole account (e.g. an old test sign-up) with its logins, companies and all their data.
+     * One copy holds everything, so "Put back" restores the account as it was.
+     */
+    public function deleteAccount(Tenant $tenant, ?User $by): DataBackup
+    {
+        $companyIds = DB::table('companies')->where('tenant_id', $tenant->id)->pluck('id')->all();
+        $userIds = DB::table('users')->where('tenant_id', $tenant->id)->pluck('id')->all();
+        $rows = [
+            'tenants' => DB::table('tenants')->where('id', $tenant->id)->get()->all(),
+            'users' => DB::table('users')->where('tenant_id', $tenant->id)->get()->all(),
+            'subscriptions' => Schema::hasTable('subscriptions') ? DB::table('subscriptions')->where('tenant_id', $tenant->id)->get()->all() : [],
+            'companies' => DB::table('companies')->where('tenant_id', $tenant->id)->get()->all(),
+        ];
+        foreach (self::COMPANY_TABLES as $t) {
+            if (Schema::hasTable($t)) {
+                $rows[$t] = $this->chunked($t, 'company_id', $companyIds);
+            }
+        }
+        $voucherIds = array_map(fn ($v) => $v->id, $rows['vouchers']);
+        $rows['voucher_items'] = $this->chunked('voucher_items', 'voucher_id', $voucherIds);
+
+        $owner = $rows['users'][0]->email ?? '';
+        $label = 'Account: '.$tenant->name.($owner ? " ({$owner})" : '').', '.count($companyIds).' companies';
+        $backup = $this->save($tenant->id, null, $by, 'account', $label, $rows);
+
+        DB::transaction(function () use ($tenant, $companyIds, $voucherIds, $userIds) {
+            foreach (array_chunk($voucherIds, 500) as $chunk) {
+                DB::table('voucher_items')->whereIn('voucher_id', $chunk)->delete();
+            }
+            DB::table('account_groups')->whereIn('company_id', $companyIds)->update(['parent_id' => null]);
+            foreach (self::COMPANY_TABLES as $t) {
+                if (Schema::hasTable($t)) {
+                    foreach (array_chunk($companyIds, 200) as $chunk) {
+                        DB::table($t)->whereIn('company_id', $chunk)->delete();
+                    }
+                }
+            }
+            DB::table('companies')->where('tenant_id', $tenant->id)->delete();
+            DB::table('personal_access_tokens')->where('tokenable_type', User::class)->whereIn('tokenable_id', $userIds)->delete();
+            DB::table('users')->where('tenant_id', $tenant->id)->delete();
+            DB::table('tenants')->where('id', $tenant->id)->delete();
         });
 
         return $backup;
@@ -184,12 +232,17 @@ class DataTrash
 
     private function store(Company $company, ?User $user, string $kind, string $label, array $rows): DataBackup
     {
+        return $this->save($company->tenant_id, $company->id, $user, $kind, $label, $rows);
+    }
+
+    private function save(?int $tenantId, ?int $companyId, ?User $user, string $kind, string $label, array $rows): DataBackup
+    {
         $rows = array_map(fn ($list) => array_map(fn ($r) => (array) $r, $list), $rows);
-        $path = 'backups/'.$company->id.'-'.$kind.'-'.now()->format('YmdHis').'-'.bin2hex(random_bytes(4)).'.json.gz';
+        $path = 'backups/'.($companyId ?? 't'.$tenantId).'-'.$kind.'-'.now()->format('YmdHis').'-'.bin2hex(random_bytes(4)).'.json.gz';
         Storage::disk('local')->put($path, gzencode(json_encode($rows), 6));
 
         return DataBackup::create([
-            'tenant_id' => $company->tenant_id, 'company_id' => $company->id, 'user_id' => $user?->id,
+            'tenant_id' => $tenantId, 'company_id' => $companyId, 'user_id' => $user?->id,
             'kind' => $kind, 'label' => mb_substr($label, 0, 250), 'path' => $path,
             'rows' => array_sum(array_map('count', $rows)),
         ]);

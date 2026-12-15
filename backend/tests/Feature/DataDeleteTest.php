@@ -107,4 +107,29 @@ class DataDeleteTest extends TestCase
         $this->assertSame('Del Co', $t['company']);
         $this->actingAs($admin)->putJson("/api/v1/admin/support/{$t['id']}", ['reply' => 'Fixed', 'status' => 'answered'])->assertOk();
     }
+    public function test_master_admin_deletes_a_whole_test_account_and_can_put_it_back(): void
+    {
+        $party = $this->api('POST', 'ledgers', ['name' => 'QA Mart', 'type' => 'party', 'party_kind' => 'customer'])->json('id');
+        $this->sale($party);
+        $tenantId = User::where('email', 'del@example.com')->value('tenant_id');
+
+        $boss = User::factory()->create(['is_super_admin' => true]);
+        $admin = fn (string $uri, array $d = []) => $this->actingAs($boss)->postJson("/api/v1/$uri", $d);
+        $other = User::factory()->create(['email' => 'demo@cleartally.in', 'tenant_id' => \App\Models\Tenant::create(['name' => 'Demo'])->id]);
+
+        $admin("admin/tenants/$tenantId/delete", ['confirm' => 'wrong@example.com'])->assertStatus(422);
+        $admin("admin/tenants/{$other->tenant_id}/delete", ['confirm' => 'demo@cleartally.in'])->assertStatus(422);
+        $admin("admin/tenants/$tenantId/delete", ['confirm' => 'DEL@example.com'])->assertOk();
+
+        $this->assertDatabaseMissing('tenants', ['id' => $tenantId]);
+        $this->assertDatabaseMissing('users', ['email' => 'del@example.com']);
+        $this->assertSame(0, Company::where('id', $this->companyId)->withoutGlobalScopes()->count());
+        $this->assertSame(0, Voucher::withoutGlobalScopes()->where('company_id', $this->companyId)->count());
+
+        $backup = $this->actingAs($boss)->getJson('/api/v1/admin/deleted')->assertOk()->json('0');
+        $this->assertStringContainsString('del@example.com', $backup['label']);
+        $admin("admin/deleted/{$backup['id']}/restore")->assertOk();
+        $this->assertDatabaseHas('users', ['email' => 'del@example.com', 'tenant_id' => $tenantId]);
+        $this->assertSame(1, Voucher::withoutGlobalScopes()->where('company_id', $this->companyId)->count());
+    }
 }

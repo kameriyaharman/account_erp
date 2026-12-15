@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\PlatformSetting;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\DataTrash;
 use App\Services\Eway\GstinApiProvider;
 use App\Support\PlanAccess;
 use Illuminate\Http\Request;
@@ -92,6 +93,28 @@ class AdminController extends Controller
      * Open a user's books as that user (for support). Gives a short-lived token marked as an admin view,
      * logged with who opened it. Another master admin cannot be opened this way.
      */
+    /**
+     * Delete a whole account (meant for old test sign-ups). The master admin types the owner's email to confirm.
+     * A copy is kept for 30 days under "Deleted data", so it can be put back.
+     */
+    public function deleteTenant(Request $request, Tenant $tenant, DataTrash $trash)
+    {
+        $this->guard($request);
+        $confirm = strtolower(trim($request->validate(['confirm' => 'required|string|max:190'])['confirm']));
+        $users = $tenant->users()->get();
+        $owner = strtolower((string) $users->first()?->email);
+        abort_if($tenant->id === $request->user()->tenant_id, 422, 'You cannot delete your own account.');
+        abort_if($users->contains(fn ($u) => $u->is_super_admin), 422, 'This account has a master admin login. It cannot be deleted here.');
+        abort_if($users->contains(fn ($u) => str_starts_with(strtolower($u->email), 'demo') && str_ends_with(strtolower($u->email), '@cleartally.in')), 422, 'The demo account cannot be deleted.');
+        abort_if(DB::table('partners')->whereIn('user_id', $users->pluck('id'))->exists(), 422, 'A login of this account is also a partner. It cannot be deleted here.');
+        abort_if($confirm === '' || ($confirm !== $owner && $confirm !== strtolower($tenant->name)), 422, 'Type the owner\'s email exactly to confirm.');
+
+        $b = $trash->deleteAccount($tenant, $request->user());
+        Log::info('Admin deleted account', ['tenant' => $tenant->id, 'owner' => $owner, 'by' => $request->user()->id, 'backup' => $b->id]);
+
+        return ['ok' => true, 'message' => "Deleted. A copy is kept for 30 days under Deleted data.", 'backup_id' => $b->id];
+    }
+
     public function impersonate(Request $request, User $user)
     {
         $this->guard($request);

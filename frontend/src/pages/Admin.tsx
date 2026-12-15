@@ -52,6 +52,13 @@ export function Admin() {
     try { await put(`/admin/tenants/${a.id}`, { status }); await qc.invalidateQueries({ queryKey: ['admin'] }) } catch (e) { setActError(e as ApiError) } finally { setBusy(null) }
   }
 
+  const removeAccount = async (a: Account) => {
+    const typed = window.prompt(`Delete the whole account "${a.name}"? All its logins, companies and entries go. A copy is kept for 30 days under Deleted data.\n\nType the owner's email to confirm: ${a.owner?.email ?? ''}`)
+    if (!typed) return
+    setBusy(a.id); setActError(null)
+    try { await post(`/admin/tenants/${a.id}/delete`, { confirm: typed }); setOpen(null); await qc.invalidateQueries({ queryKey: ['admin'] }); qc.invalidateQueries({ queryKey: ['admin-deleted'] }) } catch (e) { setActError(e as ApiError) } finally { setBusy(null) }
+  }
+
   const t = data?.totals
   const tiles = t ? [
     { label: 'Accounts', value: t.accounts, sub: `${t.active} active`, icon: UserCheck },
@@ -124,7 +131,8 @@ export function Admin() {
                             {a.users.some((u) => u.id === user.id) ? <span className="text-[11.5px] text-slate-500">This is your own account.</span> : a.status === 'active'
                               ? <button disabled={busy === a.id} onClick={() => setStatus(a, 'suspended')} className="rounded-lg bg-white px-3 py-1.5 text-[12.5px] font-semibold text-red-600 ring-1 ring-red-200 hover:bg-red-50 disabled:opacity-50">Suspend account</button>
                               : <button disabled={busy === a.id} onClick={() => setStatus(a, 'active')} className="rounded-lg bg-white px-3 py-1.5 text-[12.5px] font-semibold text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-50 disabled:opacity-50">Make active again</button>}
-                            {!a.users.some((u) => u.id === user.id) && <span className="text-[11.5px] text-slate-500">A suspended account can log in but cannot open its books.</span>}
+                            {!a.users.some((u) => u.id === user.id) && <button disabled={busy === a.id} onClick={() => removeAccount(a)} className="rounded-lg bg-red-600 px-3 py-1.5 text-[12.5px] font-semibold text-white hover:bg-red-700 disabled:opacity-50">Delete account</button>}
+                            {!a.users.some((u) => u.id === user.id) && <span className="text-[11.5px] text-slate-500">A suspended account can log in but cannot open its books. Delete is for test sign-ups.</span>}
                           </div>
                         </td>
                       </tr>
