@@ -188,6 +188,27 @@ class GstReturnsTest extends TestCase
         ]])->assertUnprocessable();
     }
 
+    public function test_item_own_fields_like_chassis_no_are_kept_on_bill_lines(): void
+    {
+        $unit = $this->api('GET', 'units')->json('0.id');
+        $bike = $this->api('POST', 'items', ['name' => 'Splendor Plus', 'type' => 'goods', 'unit_id' => $unit, 'gst_rate' => 28, 'track_stock' => true,
+            'custom_fields' => [' Chassis  no. ', 'Battery no.', 'chassis no.', '']])->assertCreated()
+            ->assertJsonPath('custom_fields', ['Chassis no.', 'Battery no.'])->json('id');
+        $cust = $this->api('POST', 'ledgers', ['name' => 'Ramesh', 'type' => 'party', 'party_kind' => 'customer'])->json('id');
+        $v = $this->api('POST', 'vouchers', ['type' => 'sales', 'date' => '2026-12-03', 'party_ledger_id' => $cust, 'items' => [
+            ['item_id' => $bike, 'qty' => 1, 'rate' => 70000, 'custom_values' => ['Chassis no.' => ' MBLHA10ABC123 ', 'Battery no.' => '', 'Colour' => 'Red']],
+        ]])->assertCreated()->assertJsonPath('items.0.custom_values', ['Chassis no.' => 'MBLHA10ABC123'])->json('id');
+
+        $found = $this->api('GET', 'vouchers?type=sales&search=ABC123')->assertOk()->json('data');
+        $this->assertSame([$v], array_column($found, 'id'));
+
+        // an item without own fields keeps nothing
+        $plain = $this->api('POST', 'items', ['name' => 'Helmet', 'type' => 'goods', 'unit_id' => $unit, 'gst_rate' => 18])->assertCreated()->json('id');
+        $this->api('POST', 'vouchers', ['type' => 'sales', 'date' => '2026-12-03', 'party_ledger_id' => $cust, 'items' => [
+            ['item_id' => $plain, 'qty' => 1, 'rate' => 900, 'custom_values' => ['Chassis no.' => 'X']],
+        ]])->assertCreated()->assertJsonPath('items.0.custom_values', null);
+    }
+
     public function test_rcm_on_payment_entry_uses_the_account_rate(): void
     {
         $group = collect($this->api('GET', 'groups')->json())->firstWhere('name', 'Indirect Expenses')['id'];

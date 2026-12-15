@@ -15,7 +15,7 @@ import { enterNav, useSaveKeys } from '../lib/shortcuts'
 import { CURRENCIES } from '../lib/countries'
 
 type Line = { key: number; item_id: number | null; description: string; hsn_sac: string; qty: string; unit: string; rate: string; discount_percent: string; gst_rate: string; incl: boolean
-  note: string; noteOn: boolean; ledger_id: number | null; rcm: boolean; rcmSet?: boolean; batch_no: string; lot_no: string; mfg_date: string; exp_date: string }
+  note: string; noteOn: boolean; ledger_id: number | null; rcm: boolean; rcmSet?: boolean; batch_no: string; lot_no: string; mfg_date: string; exp_date: string; custom: Record<string, string> }
 
 const CONFIG: Record<string, { title: string; party: string; partyKind: 'customer' | 'supplier'; base: string; priceField: 'sale_price' | 'purchase_price' }> = {
   sales: { title: 'Sale invoice', party: 'Customer', partyKind: 'customer', base: '/sales', priceField: 'sale_price' },
@@ -38,7 +38,7 @@ const noNulls = (o: Record<string, any>) => Object.fromEntries(Object.entries(o)
 const CHARGE_NAMES = ['Freight', 'Packing', 'Loading', 'Insurance', 'Transport', 'Other charges']
 
 let seq = 1
-const blank = (): Line => ({ key: seq++, item_id: null, description: '', hsn_sac: '', qty: '1', unit: '', rate: '', discount_percent: '', gst_rate: '18', incl: false, note: '', noteOn: false, ledger_id: null, rcm: false, batch_no: '', lot_no: '', mfg_date: '', exp_date: '' })
+const blank = (): Line => ({ key: seq++, item_id: null, description: '', hsn_sac: '', qty: '1', unit: '', rate: '', discount_percent: '', gst_rate: '18', incl: false, note: '', noteOn: false, ledger_id: null, rcm: false, batch_no: '', lot_no: '', mfg_date: '', exp_date: '', custom: {} })
 const r2 = (n: number) => Math.round(n * 100) / 100
 
 export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
@@ -110,7 +110,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     const nGoods = v.items.filter((i: any) => i.line_kind !== 'charge').length
     if (m.currency) setCharges((cs) => cs.map((c, k) => (fcr[nGoods + k] != null ? { ...c, amount: String(Math.abs(Number(fcr[nGoods + k]))) } : c)))
     setLines(v.items.filter((i: any) => i.line_kind !== 'charge').map((i: any, k: number) => ({ key: seq++, item_id: i.item_id, description: i.description, hsn_sac: i.hsn_sac ?? '', qty: String(Number(i.qty)), unit: i.unit ?? '', rate: String(fcr[k] != null ? Number(fcr[k]) : Number(i.rate)), discount_percent: Number(i.discount_percent) ? String(Number(i.discount_percent)) : '', gst_rate: String(Number(i.gst_rate)), incl: !!i.price_includes_tax,
-      note: i.note ?? '', noteOn: !!i.note, ledger_id: i.ledger_id ?? null, rcm: !!i.rcm, rcmSet: true, batch_no: i.batch_no ?? '', lot_no: i.lot_no ?? '', mfg_date: i.mfg_date ?? '', exp_date: i.exp_date ?? '' })))
+      note: i.note ?? '', noteOn: !!i.note, ledger_id: i.ledger_id ?? null, rcm: !!i.rcm, rcmSet: true, batch_no: i.batch_no ?? '', lot_no: i.lot_no ?? '', mfg_date: i.mfg_date ?? '', exp_date: i.exp_date ?? '', custom: i.custom_values ?? {} })))
   }, [existing.data, source.data])
 
   const party = parties.find((p) => p.id === partyId)
@@ -193,7 +193,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const pickItem = (key: number, itemId: number | null, created?: Item) => {
     const it = created ?? items.find((i) => i.id === itemId)
     if (!it) return setLine(key, { item_id: null })
-    setLine(key, { item_id: it.id, description: it.name, hsn_sac: it.hsn_sac ?? '', unit: it.unit?.name ?? '', rate: String(Number(it[cfg.priceField]) || ''), gst_rate: String(Number(it.gst_rate)), incl: !!it.price_includes_tax, batch_no: '', lot_no: '', mfg_date: '', exp_date: '' })
+    setLine(key, { item_id: it.id, description: it.name, hsn_sac: it.hsn_sac ?? '', unit: it.unit?.name ?? '', rate: String(Number(it[cfg.priceField]) || ''), gst_rate: String(Number(it.gst_rate)), incl: !!it.price_includes_tax, batch_no: '', lot_no: '', mfg_date: '', exp_date: '', custom: {} })
     if (lines[lines.length - 1].key === key) setLines((ls) => [...ls, { ...blank(), incl: ls.every((x) => x.incl) }])
   }
 
@@ -218,6 +218,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
         rate: Number(l.rate || 0), discount_percent: Number(l.discount_percent || 0), gst_rate: Number(l.gst_rate), price_includes_tax: l.incl,
         note: l.note.trim() || null, ...(purchaseSide ? { ledger_id: l.ledger_id, rcm: l.rcmSet ? l.rcm : null } : {}),
         batch_no: l.batch_no || null, lot_no: l.lot_no || null, mfg_date: l.mfg_date || null, exp_date: l.exp_date || null,
+        custom_values: Object.keys(l.custom).length ? l.custom : null,
       })),
     }
     // "Send on WhatsApp after saving" (Settings): open the window now, while the click still counts, and fill it after saving
@@ -614,6 +615,15 @@ function LineExtras({ l, item, priceField, noGst, onChange, purchaseSide, salesS
           className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[12.5px] outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-100" />
       )}
       {bf.length > 0 && <BatchFields l={l} item={item!} fields={bf} pickFromStock={salesSide} onChange={onChange} small={small} />}
+      {(item?.custom_fields ?? []).length > 0 && (
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-[repeat(auto-fit,minmax(140px,1fr))]">
+          {item!.custom_fields!.map((name) => (
+            <label key={name} className="text-[11px] text-slate-500">{name}
+              <Input className={small} value={l.custom[name] ?? ''} maxLength={100} onChange={(e) => onChange({ custom: { ...l.custom, [name]: e.target.value } })} />
+            </label>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

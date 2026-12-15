@@ -227,6 +227,7 @@ class VoucherService
                     'note' => $line['note'] ?? null,
                     'batch_no' => $line['batch_no'] ?? null, 'lot_no' => $line['lot_no'] ?? null,
                     'mfg_date' => $line['mfg_date'] ?? null, 'exp_date' => $line['exp_date'] ?? null,
+                    'custom_values' => $line['custom_values'] ?? null,
                 ]);
             }
             if ($voucher->isDocument()) {
@@ -250,6 +251,23 @@ class VoucherService
         }
 
         $this->postEntries($voucher, $entries, $data['narration'] ?? null);
+    }
+
+    /** Keep only the values for the item's own fields (e.g. Chassis no.), trimmed; null when none are filled. */
+    private function customValues(?Item $item, mixed $given): ?array
+    {
+        if (! $item || ! is_array($given)) {
+            return null;
+        }
+        $out = [];
+        foreach ($item->custom_fields ?? [] as $name) {
+            $v = trim((string) ($given[$name] ?? ''));
+            if ($v !== '') {
+                $out[$name] = $v;
+            }
+        }
+
+        return $out ?: null;
     }
 
     /** @return array{0: array, 1: array} header fields and computed lines */
@@ -280,6 +298,7 @@ class VoucherService
             }
             $lines[] = [
                 ...$batch,
+                'custom_values' => $this->customValues($item, $row['custom_values'] ?? null),
                 'note' => trim((string) ($row['note'] ?? '')) ?: null,
                 'rcm' => ! $isSalesSide && (! empty($data['reverse_charge']) || (array_key_exists('rcm', $row) && $row['rcm'] !== null ? (bool) $row['rcm'] : in_array($ledgerId, $rcmLedgers))),
                 'item_id' => $item?->id,

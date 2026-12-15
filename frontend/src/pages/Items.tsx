@@ -45,14 +45,14 @@ export function ItemForm() {
   const { data: units = [] } = useUnits()
   const { data: allItems = [] } = useItems()
   const existing = useQuery({ queryKey: ['item', id], queryFn: () => api<Item>(`/items/${id}`), enabled: !!id })
-  const [f, setF] = useState({ name: '', type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', sale_price: '', purchase_price: '', price_includes_tax: false, alt_on: false, alt_unit: '', alt_factor: '', opening_qty: '', opening_value: '', reorder_level: '', sku: '', barcode: '', batch_fields: [] as string[], item_kind: '', makes_item_id: '', makes_qty: '' })
+  const [f, setF] = useState({ name: '', type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', sale_price: '', purchase_price: '', price_includes_tax: false, alt_on: false, alt_unit: '', alt_factor: '', opening_qty: '', opening_value: '', reorder_level: '', sku: '', barcode: '', batch_fields: [] as string[], custom_fields: [] as string[], item_kind: '', makes_item_id: '', makes_qty: '' })
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((p) => ({ ...p, [k]: e.target.value }))
 
   useEffect(() => {
     const i = existing.data
-    if (i) setF({ name: i.name, type: i.type, hsn_sac: i.hsn_sac ?? '', unit_id: i.unit_id ? String(i.unit_id) : '', gst_rate: String(Number(i.gst_rate)), sale_price: String(Number(i.sale_price) || ''), purchase_price: String(Number(i.purchase_price) || ''), price_includes_tax: i.price_includes_tax, alt_on: !!i.alt_unit, alt_unit: i.alt_unit ?? '', alt_factor: i.alt_factor ? String(Number(i.alt_factor)) : '', opening_qty: String(Number(i.opening_qty) || ''), opening_value: String(Number(i.opening_value) || ''), reorder_level: i.reorder_level ? String(Number(i.reorder_level)) : '', sku: i.sku ?? '', barcode: i.barcode ?? '', batch_fields: i.batch_fields ?? [], item_kind: i.item_kind ?? '', makes_item_id: i.makes_item_id ? String(i.makes_item_id) : '', makes_qty: i.makes_qty ? String(Number(i.makes_qty)) : '' })
+    if (i) setF({ name: i.name, type: i.type, hsn_sac: i.hsn_sac ?? '', unit_id: i.unit_id ? String(i.unit_id) : '', gst_rate: String(Number(i.gst_rate)), sale_price: String(Number(i.sale_price) || ''), purchase_price: String(Number(i.purchase_price) || ''), price_includes_tax: i.price_includes_tax, alt_on: !!i.alt_unit, alt_unit: i.alt_unit ?? '', alt_factor: i.alt_factor ? String(Number(i.alt_factor)) : '', opening_qty: String(Number(i.opening_qty) || ''), opening_value: String(Number(i.opening_value) || ''), reorder_level: i.reorder_level ? String(Number(i.reorder_level)) : '', sku: i.sku ?? '', barcode: i.barcode ?? '', batch_fields: i.batch_fields ?? [], custom_fields: i.custom_fields ?? [], item_kind: i.item_kind ?? '', makes_item_id: i.makes_item_id ? String(i.makes_item_id) : '', makes_qty: i.makes_qty ? String(Number(i.makes_qty)) : '' })
   }, [existing.data])
 
   const submit = async (e: React.FormEvent) => {
@@ -134,9 +134,55 @@ export function ItemForm() {
             </div>
           </>
         )}
+        <CustomFieldsEditor value={f.custom_fields} onChange={(v) => setF((p) => ({ ...p, custom_fields: v }))} allItems={allItems} error={error?.field('custom_fields')} />
       </Card>
       <Button size="lg" className="mt-4 w-full md:w-auto" loading={busy}>Save item</Button>
     </form>
+  )
+}
+
+const FIELD_IDEAS = ['Chassis no.', 'Engine no.', 'Battery no.', 'Key no.', 'Colour', 'Serial no.', 'IMEI no.', 'Model', 'Size']
+
+/** The business's own fields for this item (e.g. Chassis no., Battery no. in a bike showroom), filled on every bill line. */
+function CustomFieldsEditor({ value, onChange, allItems, error }: { value: string[]; onChange: (v: string[]) => void; allItems: Item[]; error?: string }) {
+  const [text, setText] = useState('')
+  const has = (n: string) => value.some((v) => v.toLowerCase() === n.toLowerCase())
+  const add = (raw: string) => {
+    const n = raw.replace(/\s+/g, ' ').trim().slice(0, 30)
+    if (n && !has(n) && value.length < 8) onChange([...value, n])
+    setText('')
+  }
+  // names already used on other items come first, then common ideas
+  const used = Array.from(new Set(allItems.flatMap((i) => i.custom_fields ?? [])))
+  const ideas = [...used, ...FIELD_IDEAS.filter((x) => !used.some((u) => u.toLowerCase() === x.toLowerCase()))].filter((x) => !has(x)).slice(0, 8)
+  return (
+    <div className="rounded-xl border border-slate-200 p-3 md:col-span-3">
+      <p className="text-sm font-medium text-slate-700">Your own fields</p>
+      <p className="mb-2 text-xs text-slate-500">Make your own boxes for this item, for example Chassis no. and Battery no. for a bike. They show on every bill line for this item and print on the invoice.</p>
+      {value.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-2">
+          {value.map((v) => (
+            <span key={v} className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-3 py-1 text-sm text-brand-800 ring-1 ring-brand-200">
+              {v}
+              <button type="button" aria-label={`Remove ${v}`} className="ml-1 text-slate-400 hover:text-red-600" onClick={() => onChange(value.filter((x) => x !== v))}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
+      {value.length < 8 ? (
+        <div className="flex gap-2">
+          <Input value={text} maxLength={30} placeholder="Field name, e.g. Chassis no." onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); add(text) } }} />
+          <Button type="button" variant="secondary" onClick={() => add(text)} disabled={!text.trim()}>Add</Button>
+        </div>
+      ) : <p className="text-xs text-slate-500">You can add up to 8 fields.</p>}
+      {ideas.length > 0 && value.length < 8 && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="text-slate-500">Quick add:</span>
+          {ideas.map((x) => <button type="button" key={x} onClick={() => add(x)} className="rounded-full border border-slate-200 px-2 py-0.5 text-slate-600 hover:border-brand-300 hover:bg-brand-50">+ {x}</button>)}
+        </div>
+      )}
+      {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
+    </div>
   )
 }
 

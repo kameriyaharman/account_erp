@@ -31,7 +31,9 @@ class VoucherController extends Controller
             ->when($request->party_ledger_id, fn ($q, $p) => $q->where('party_ledger_id', $p))
             ->when($request->search, fn ($q, $s) => $q->where(fn ($q) => $q->where('number', 'like', "%{$s}%")
                 ->orWhere('party_name', 'like', "%{$s}%")->orWhere('reference_no', 'like', "%{$s}%")->orWhere('narration', 'like', "%{$s}%")
-                ->orWhereHas('entries.ledger', fn ($l) => $l->where('name', 'like', "%{$s}%"))))
+                ->orWhereHas('entries.ledger', fn ($l) => $l->where('name', 'like', "%{$s}%"))
+                // a chassis no., battery no. or batch typed on a bill line finds that bill
+                ->orWhereHas('items', fn ($i) => $i->where('custom_values', 'like', "%{$s}%")->orWhere('batch_no', $s))))
             ->orderByDesc('date')->orderByDesc('id')
             ->paginate((int) $request->input('per_page', 30));
         Voucher::labelled($page->getCollection());
@@ -252,6 +254,8 @@ class VoucherController extends Controller
             'items.*.lot_no' => 'nullable|string|max:40',
             'items.*.mfg_date' => 'nullable|date',
             'items.*.exp_date' => 'nullable|date',
+            'items.*.custom_values' => 'nullable|array',
+            'items.*.custom_values.*' => 'nullable|string|max:100',
 
             'entries' => 'nullable|array|min:2',
             'entries.*.ledger_id' => ['required_with:entries', 'integer', $ledgerExists],

@@ -667,5 +667,5 @@ export function VoucherDocument({ v, company: own }: { v: any; company: Company 
 }
 
 const dmy = (d?: string | null) => (d ? d.slice(0, 10).split('-').reverse().join('-') : '')
-/** "Batch B1 · Lot L9 · Mfg 01-01-2026 · Exp 31-12-2027", only what was entered. */
-export const batchText = (i: any) => [i.batch_no && `Batch ${i.batch_no}`, i.lot_no && `Lot ${i.lot_no}`, i.mfg_date && `Mfg ${dmy(i.mfg_date)}`, i.exp_date && `Exp ${dmy(i.exp_date)}`].filter(Boolean).join(' · ')
+/** "Batch B1 · Lot L9 · Mfg 01-01-2026 · Exp 31-12-2027 · Chassis no. MBLHA10", only what was entered (own fields last). */
+export const batchText = (i: any) => [i.batch_no && `Batch ${i.batch_no}`, i.lot_no && `Lot ${i.lot_no}`, i.mfg_date && `Mfg ${dmy(i.mfg_date)}`, i.exp_date && `Exp ${dmy(i.exp_date)}`, ...Object.entries(i.custom_values ?? {}).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`)].filter(Boolean).join(' · ')
