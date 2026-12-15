@@ -99,7 +99,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       setVDate(v.date); setRefNo(v.reference_no ?? ''); setRefDate(v.reference_date ?? ''); setNumber(v.number ?? '')
     }
     const { converted_to: _c, source: _s, einvoice: _e, ...m } = v.meta ?? {}
-    setMeta(copy ? { ship_to: m.ship_to, bank_ledger_id: m.bank_ledger_id, ...(m.terms !== undefined ? { terms: m.terms } : {}), ...(m.terms_hide ? { terms_hide: true } : {}) } : (v.meta ?? {}))
+    setMeta(copy ? { ship_to: m.ship_to, bank_ledger_id: m.bank_ledger_id, ...(m.terms !== undefined ? { terms: m.terms } : {}), ...(m.terms_hide ? { terms_hide: true } : {}), ...(m.cash_customer ? { cash_customer: m.cash_customer } : {}) } : (v.meta ?? {}))
     setShowBal(!!m.show_balance)
     if (m.tds) { setTdsOn(true); setTdsAmt(String(m.tds.amount)); if (m.tds.section) setTdsSection(m.tds.section) }
     if (m.ship_to) { setShipOn(true); setShip({ ...noShip, ...noNulls(m.ship_to) }) }
@@ -194,6 +194,9 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     if (lines[lines.length - 1].key === key) setLines((ls) => [...ls, { ...blank(), incl: ls.every((x) => x.incl) }])
   }
 
+  // cash / bank bill: an optional customer name and mobile, kept on this bill only (no party account made)
+  const cashName = party && party.type !== 'party' ? (meta.cash_customer?.name ?? '').trim() : ''
+  const cashPhone = party && party.type !== 'party' ? (meta.cash_customer?.phone ?? '').trim() : ''
   const save = async (andNew = false) => {
     setBusy(true); setError(null)
     const body = {
@@ -201,8 +204,10 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       source_id: fromId ? Number(fromId) : null,
       number: number.trim() || null, tds_amount: tdsOn && (type === 'sales' || type === 'purchase') ? Number(tdsAmt || 0) || null : null, tds_section: tdsOn ? tdsSection : null, series: !id && series ? series : null,
       charges: charges.filter((c) => Number(c.amount)).map((c) => ({ name: c.name, amount: Number(c.amount) * (c.minus ? -1 : 1), gst_rate: c.gst === '' ? null : Number(c.gst), ...(purchaseSide && !c.minus && c.ledger_id ? { ledger_id: c.ledger_id } : {}) })),
+      party_name: cashName || null,
       meta: {
         ...meta,
+        cash_customer: cashName || cashPhone ? { name: cashName, phone: cashPhone } : null,
         currency: fxOn && fxRate > 0 ? { code: fxCode, rate: fxRate } : null,
         export: abroad && salesSide ? meta.export ?? null : null,
         show_balance: type === 'sales' ? showBal : undefined,
@@ -308,6 +313,17 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
           </>
         )}
       </Card>
+
+      {party && party.type !== 'party' && (
+        <Card className="mb-4 p-4 text-sm">
+          <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-brand-700"><MapPin className="size-3.5" /> {cfg.party} name (optional)</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Input placeholder={`${cfg.party} name, if you want it on the bill`} maxLength={150} value={meta.cash_customer?.name ?? ''} onChange={(e) => setMeta({ ...meta, cash_customer: { ...meta.cash_customer, name: e.target.value } })} />
+            <Input placeholder="Mobile no. (optional)" inputMode="tel" maxLength={15} value={meta.cash_customer?.phone ?? ''} onChange={(e) => setMeta({ ...meta, cash_customer: { ...meta.cash_customer, phone: e.target.value.replace(/[^\d+ ]/g, '') } })} />
+          </div>
+          <p className="mt-1.5 text-xs text-slate-500">Leave empty for a plain cash bill. If you type a name, it prints on the bill.</p>
+        </Card>
+      )}
 
       {party && party.type === 'party' && (
         <div className={`mb-4 grid gap-4 ${salesSide && shipOn ? 'md:grid-cols-2' : ''}`}>

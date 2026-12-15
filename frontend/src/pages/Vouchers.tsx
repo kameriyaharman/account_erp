@@ -170,11 +170,12 @@ export function VoucherView({ base }: { base: string }) {
   const del = async () => {
     try { await api(`/vouchers/${v.id}`, { method: 'DELETE' }); setDelOpen(false); navigate(base); qc.removeQueries({ queryKey: ['voucher', id] }); qc.invalidateQueries({ queryKey: ['vouchers'] }); qc.invalidateQueries({ queryKey: ['dashboard'] }) } catch (e) { setError(e as ApiError); setDelOpen(false) }
   }
+  const cashCust = v.party?.type !== 'party' ? v.meta?.cash_customer : null
   const share = () => {
-    const who = v.party?.name ?? v.party_name
+    const who = cashCust?.name || v.party?.name || v.party_name
     const text = [`${who ? `Dear ${who},\n` : ''}${VOUCHER_LABEL[v.type]} *${v.number}* dated ${date(v.date)} for *${rupees(v.total)}* from ${company?.name}.`,
       link && `View / download: ${link}`, v.print?.upi && v.type === 'sales' && `Pay by UPI: ${v.print.upi}`, 'Thank you!'].filter(Boolean).join('\n')
-    let phone = (v.party?.phone ?? '').replace(/\D/g, '')
+    let phone = (cashCust?.phone || v.party?.phone || '').replace(/\D/g, '')
     if (phone.length === 10) phone = '91' + phone
     window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`, '_blank')
   }
@@ -211,7 +212,7 @@ export function VoucherView({ base }: { base: string }) {
       )}
       {justSaved && v.type === 'sales' && v.status !== 'cancelled' && (
         <div className="mx-auto mb-4 flex max-w-[860px] flex-wrap items-center gap-3 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-900 ring-1 ring-emerald-100 no-print">
-          <span className="flex-1">Saved. Send this invoice to {v.party?.name ?? v.party_name ?? 'the customer'} on WhatsApp{v.party?.phone ? ` (${v.party.phone})` : ''}?</span>
+          <span className="flex-1">Saved. Send this invoice to {cashCust?.name || v.party?.name || v.party_name || 'the customer'} on WhatsApp{(cashCust?.phone || v.party?.phone) ? ` (${cashCust?.phone || v.party?.phone})` : ''}?</span>
           <Button variant="whatsapp" onClick={share}><Share2 className="size-4" /> Send on WhatsApp</Button>
         </div>
       )}

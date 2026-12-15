@@ -47,7 +47,9 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
   const igst = n(v.igst) > 0
   const sales = v.type !== 'purchase' && v.type !== 'debit_note' && v.type !== 'purchase_order'
   const title = p.title ?? (v.type === 'sales' && !company?.gstin ? 'Bill of Supply' : TITLE[v.type] ?? VOUCHER_LABEL[v.type])
-  const party = v.party ?? {}
+  // cash bill with a customer name typed on it: print that name (and mobile) instead of "Cash"
+  const cc = v.meta?.cash_customer
+  const party = cc?.name && v.party?.type !== 'party' ? { name: cc.name, phone: cc.phone || null } : v.party ?? {}
   const goods = v.items.filter((i: any) => i.line_kind !== 'charge')
   const charges = v.items.filter((i: any) => i.line_kind === 'charge')
   const taxedCharges = charges.filter((i: any) => i.tax_category !== 'non_gst')
