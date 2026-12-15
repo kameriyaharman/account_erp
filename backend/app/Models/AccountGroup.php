@@ -33,6 +33,21 @@ class AccountGroup extends Model
         return $this->hasMany(Ledger::class, 'group_id');
     }
 
+    /** Tally-style bank OD / OCC / cash credit group names (Tally: "Bank OD A/c", "Bank OCC A/c"). */
+    public const BANK_NAME = '/\bbank\s*(od|o\.d\.|occ|cc|c\.c\.)\b|\b(od|occ|cc)\s*(a\/c|account)|overdraft|cash\s*credit/i';
+
+    /** True when ledgers in this group are bank accounts: under Bank Accounts or Bank OD, or a bank OD / CC group by name. */
+    public function isBankGroup(): bool
+    {
+        for ($g = $this, $n = 0; $g && $n < 20; $g = $g->parent, $n++) {
+            if (in_array($g->system_code, ['bank_accounts', 'bank_od'], true) || preg_match(self::BANK_NAME, $g->name)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** Top-level (primary) group this group sits under. */
     public function primary(): AccountGroup
     {

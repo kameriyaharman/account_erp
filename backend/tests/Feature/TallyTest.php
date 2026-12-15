@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Services\TallyChunkedImport;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Tests\TestCase;
@@ -80,6 +81,54 @@ class TallyTest extends TestCase
         $this->assertEquals(58, $stock['closing_qty']);
         // the upload is gone once the last step ran
         $this->withHeaders($h)->postJson('/api/v1/tally/step', ['upload_id' => 'abcdefgh12', 'step' => 0])->assertStatus(422);
+    }
+
+    public function test_file_in_packed_slices_is_read_over_several_calls(): void
+    {
+        $h = $this->company('slices@example.com');
+        $raw = mb_convert_encoding(file_get_contents(base_path('tests/fixtures/tally-sample.xml')), 'UTF-16LE', 'UTF-8');
+        // odd slice size: cuts UTF-16 characters and tags in half, like the browser's fixed-size slices do
+        $slices = str_split($raw, 1001);
+        foreach ($slices as $m => $slice) {
+            foreach (str_split(gzencode($slice), 400) as $i => $part) {
+                $this->withHeaders($h)->post('/api/v1/tally/upload-part', ['upload_id' => 'slices1234', 'member' => $m, 'index' => $i,
+                    'file' => UploadedFile::fake()->createWithContent('part', $part)], ['Accept' => 'application/json'])->assertOk();
+            }
+        }
+        TallyChunkedImport::$budget = 0; // hand back after every slice
+        $calls = 0;
+        do {
+            $plan = $this->withHeaders($h)->postJson('/api/v1/tally/prepare', ['upload_id' => 'slices1234', 'gzip' => true])->assertOk()->json();
+            $calls++;
+        } while (! $plan['done']);
+        TallyChunkedImport::$budget = 20;
+        $this->assertSame(count($slices), $calls);
+        $sum = ['vouchers' => 0, 'cancelled' => 0];
+        for ($n = 0; $n < $plan['steps']; $n++) {
+            $r = $this->withHeaders($h)->postJson('/api/v1/tally/step', ['upload_id' => 'slices1234', 'step' => $n])->assertOk()->json();
+            $this->assertSame([], $r['errors']);
+            $sum['vouchers'] += $r['vouchers'];
+            $sum['cancelled'] += $r['cancelled'];
+        }
+        $this->assertSame(['vouchers' => 4, 'cancelled' => 1], $sum);
+        $this->assertEquals(0, $this->withHeaders($h)->getJson('/api/v1/reports/trial-balance?to=2027-03-31')->json('difference'));
+    }
+
+    public function test_bank_od_group_from_tally_is_a_bank_and_earlier_year_widens_books(): void
+    {
+        $h = $this->company('od@example.com');
+        $led = fn ($n, $p, $o = '0') => '<TALLYMESSAGE><LEDGER NAME="'.$n.'"><PARENT>'.$p.'</PARENT><OPENINGBALANCE>'.$o.'</OPENINGBALANCE></LEDGER></TALLYMESSAGE>';
+        $pay = fn ($g, $d) => '<TALLYMESSAGE><VOUCHER VCHTYPE="Payment"><GUID>'.$g.'</GUID><DATE>'.$d.'</DATE><VOUCHERTYPENAME>Payment</VOUCHERTYPENAME><VOUCHERNUMBER>'.$g.'</VOUCHERNUMBER>'
+            .'<ALLLEDGERENTRIES.LIST><LEDGERNAME>Rent</LEDGERNAME><AMOUNT>-500</AMOUNT></ALLLEDGERENTRIES.LIST><ALLLEDGERENTRIES.LIST><LEDGERNAME>ICICI OD</LEDGERNAME><AMOUNT>500</AMOUNT></ALLLEDGERENTRIES.LIST></VOUCHER></TALLYMESSAGE>';
+        $wrap = fn ($body) => '<ENVELOPE><BODY><DATA>'.$body.'</DATA></BODY></ENVELOPE>';
+        $this->upload($h, $wrap('<TALLYMESSAGE><GROUP NAME="Bank OD A/c"><PARENT>Loans (Liability)</PARENT></GROUP></TALLYMESSAGE>'
+            .$led('ICICI OD', 'Bank OD A/c', '4396898.21').$led('Rent', 'Indirect Expenses').$pay('p1', '20260410')))->assertOk();
+        $banks = collect($this->withHeaders($h)->getJson('/api/v1/ledgers?type=cash,bank')->json('data'))->pluck('name');
+        $this->assertContains('ICICI OD', $banks);
+        // last year's file after this year's: books now begin a year earlier and last year's entry comes in
+        $res = $this->upload($h, $wrap($pay('p0', '20250510')))->assertOk()->json();
+        $this->assertSame(1, $res['vouchers']);
+        $this->assertSame('2025-04-01', substr((string) $this->withHeaders($h)->getJson('/api/v1/company')->json('company.books_begin'), 0, 10));
     }
 
     public function test_stock_journal_moves_stock_and_skips_explain_why(): void

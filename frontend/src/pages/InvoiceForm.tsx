@@ -88,7 +88,11 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const mySeries = (allSeries.data ?? []).filter((x) => x.voucher_type === type)
   // Settings > Bill numbers: "Automatic" fixes the bill no.; "Automatic + manual" lets it be typed
   const seriesName = (id ? existing.data?.series : series) || 'Main'
-  const hasOrderNo = ['sales', 'proforma', 'delivery_challan', 'purchase'].includes(type)
+  // Settings > Invoice: reference no./date and order no./date can be switched off (purchase and notes always keep theirs)
+  const st = company?.settings ?? {}
+  const ownRef = !['purchase', 'credit_note', 'debit_note'].includes(type)
+  const hasRef = !ownRef || !st.hide_ref_no || !!refNo || !!refDate
+  const hasOrderNo = ['sales', 'proforma', 'delivery_challan', 'purchase'].includes(type) && (type === 'purchase' || !st.hide_order_no || !!meta.order_no || !!meta.order_date)
   const autoOnly = mySeries.find((x) => x.name === seriesName)?.numbering === 'auto'
 
   useEffect(() => {
@@ -117,6 +121,12 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     setLines(v.items.filter((i: any) => i.line_kind !== 'charge').map((i: any, k: number) => ({ key: seq++, item_id: i.item_id, description: i.description, hsn_sac: i.hsn_sac ?? '', qty: String(Number(i.qty)), unit: i.unit ?? '', rate: String(fcr[k] != null ? Number(fcr[k]) : Number(i.rate)), discount_percent: Number(i.discount_percent) ? String(Number(i.discount_percent)) : '', gst_rate: String(Number(i.gst_rate)), incl: !!i.price_includes_tax,
       note: i.note ?? '', noteOn: !!i.note, ledger_id: i.ledger_id ?? null, rcm: !!i.rcm, rcmSet: true, batch_no: i.batch_no ?? '', lot_no: i.lot_no ?? '', mfg_date: i.mfg_date ?? '', exp_date: i.exp_date ?? '', custom: i.custom_values ?? {} })))
   }, [existing.data, source.data])
+
+  // Settings > Invoice: terms off -> a new bill starts with "Don't print" (can still be turned on for one bill)
+  useEffect(() => {
+    if (id || fromId || !company?.settings?.terms_off) return
+    setMeta((m) => (m.terms_hide !== undefined || typeof m.terms === 'string' ? m : { ...m, terms_hide: true }))
+  }, [company?.id, company?.settings?.terms_off])
 
   const party = parties.find((p) => p.id === partyId)
   const fromPin = ((company as any)?.pincode ?? '').replace(/\D/g, '')
@@ -242,7 +252,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
         if (phone.length === 10) phone = '91' + phone
         waWin.location.href = `https://wa.me/${phone}?text=${encodeURIComponent(text)}`
       }
-      if (andNew) { setLines([blank()]); setCharges([]); setPartyId(null); setRefNo(''); setRefDate(''); setNarration(''); setNumber(''); setShipOn(false); setShip(noShip); setEdoc(noEDoc); setEdocOn(false); setMeta({}) } else navigate(`${cfg.base}/${v.id}${!id && type === 'sales' && !waWin ? '?sent=1' : ''}`)
+      if (andNew) { setLines([blank()]); setCharges([]); setPartyId(null); setRefNo(''); setRefDate(''); setNarration(''); setNumber(''); setShipOn(false); setShip(noShip); setEdoc(noEDoc); setEdocOn(false); setMeta(company?.settings?.terms_off ? { terms_hide: true } : {}) } else navigate(`${cfg.base}/${v.id}${!id && type === 'sales' && !waWin ? '?sent=1' : ''}`)
     } catch (e) {
       waWin?.close()
       setError(e as ApiError)
@@ -313,8 +323,12 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             {states.map((s) => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}
           </Select>
         </Field>
-        <Field label={type === 'purchase' ? 'Supplier invoice no.' : type === 'credit_note' || type === 'debit_note' ? 'Original invoice no.' : 'Reference no.'}><Input value={refNo} onChange={(e) => setRefNo(e.target.value)} placeholder={type === 'purchase' || type === 'credit_note' || type === 'debit_note' ? '' : 'Optional'} /></Field>
-        <Field label={type === 'purchase' ? 'Supplier invoice date' : type === 'credit_note' || type === 'debit_note' ? 'Original invoice date' : 'Reference date'}><Input type="date" value={refDate} onChange={(e) => setRefDate(e.target.value)} /></Field>
+        {hasRef && (
+          <>
+            <Field label={type === 'purchase' ? 'Supplier invoice no.' : type === 'credit_note' || type === 'debit_note' ? 'Original invoice no.' : 'Reference no.'}><Input value={refNo} onChange={(e) => setRefNo(e.target.value)} placeholder={type === 'purchase' || type === 'credit_note' || type === 'debit_note' ? '' : 'Optional'} /></Field>
+            <Field label={type === 'purchase' ? 'Supplier invoice date' : type === 'credit_note' || type === 'debit_note' ? 'Original invoice date' : 'Reference date'}><Input type="date" value={refDate} onChange={(e) => setRefDate(e.target.value)} /></Field>
+          </>
+        )}
         {hasOrderNo && (
           <>
             <Field label={type === 'purchase' ? 'Our order (PO) no.' : "Buyer's order no."}><Input value={meta.order_no ?? ''} maxLength={50} onChange={(e) => setMeta({ ...meta, order_no: e.target.value })} placeholder="Optional" /></Field>
@@ -403,11 +417,11 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             Rates include GST <span className="text-slate-400">(GST is worked out from inside the rate)</span>
           </label>
         )}
-        <div className="hidden grid-cols-[minmax(0,1fr)_84px_72px_110px_72px_92px_110px_36px] gap-2 border-b border-slate-100 px-4 py-2 text-xs font-medium uppercase text-slate-500 xl:grid">
+        <div className="hidden grid-cols-[minmax(0,1fr)_84px_104px_110px_72px_92px_110px_36px] gap-2 border-b border-slate-100 px-4 py-2 text-xs font-medium uppercase text-slate-500 xl:grid">
           <span>Item / service</span><span>HSN</span><span className="text-right">Qty</span><span className="text-right">Rate {cur}</span><span className="text-right">Disc %</span><span className="text-right">GST %</span><span className="text-right">Amount {cur}</span><span />
         </div>
         {lines.map((l, i) => (
-          <div key={l.key} data-line-empty={!l.item_id && !l.description && i === lines.length - 1 ? 'true' : undefined} className="grid grid-cols-6 gap-2 border-b border-slate-100 p-3 xl:grid-cols-[minmax(0,1fr)_84px_72px_110px_72px_92px_110px_36px] xl:items-center xl:px-4 xl:py-2">
+          <div key={l.key} data-line-empty={!l.item_id && !l.description && i === lines.length - 1 ? 'true' : undefined} className="grid grid-cols-6 gap-2 border-b border-slate-100 p-3 xl:grid-cols-[minmax(0,1fr)_84px_104px_110px_72px_92px_110px_36px] xl:items-center xl:px-4 xl:py-2">
             <div className="col-span-6 xl:col-span-1">
               <Picker value={l.item_id} onChange={(v) => pickItem(l.key, v)} options={itemOptions} placeholder="Search item or type description" freeText={l.item_id ? undefined : l.description}
                 onCreate={(t) => setNewItem({ key: l.key, name: t })} createLabel="Create new item" onUseText={(t) => writeText(l.key, t)} />
@@ -415,7 +429,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
                 purchaseSide={purchaseSide} salesSide={salesSide || ['quotation', 'proforma', 'sales_order', 'delivery_challan'].includes(type)} bookUnder={bookUnder} />
             </div>
             <L label="HSN"><Input placeholder="HSN" value={l.hsn_sac} onChange={(e) => setLine(l.key, { hsn_sac: e.target.value })} /></L>
-            <L label="Qty"><Input className="text-right" inputMode="decimal" placeholder="Qty" value={l.qty} onChange={(e) => setLine(l.key, { qty: e.target.value })} /></L>
+            <L label="Qty"><QtyInput value={l.qty} unit={l.unit || items.find((x) => x.id === l.item_id)?.unit?.name || ''} onChange={(v) => setLine(l.key, { qty: v })} /></L>
             <L label={`Rate ${cur}`}><Input className="text-right" inputMode="decimal" placeholder="Rate" value={l.rate} onChange={(e) => setLine(l.key, { rate: e.target.value })} /></L>
             <L label="Disc %"><Input className="text-right" inputMode="decimal" placeholder="Disc %" value={l.discount_percent} onChange={(e) => setLine(l.key, { discount_percent: e.target.value })} /></L>
             <L label="GST"><Select value={l.gst_rate} onChange={(e) => setLine(l.key, { gst_rate: e.target.value })}>
@@ -556,6 +570,17 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
 /** Line cell: a small label on mobile (where there is no table header), plain on desktop. */
 function L({ label, children }: { label: string; children: React.ReactNode }) {
   return <label className="col-span-2 block xl:col-span-1"><span className="mb-0.5 block text-[11px] font-medium text-slate-500 xl:hidden">{label}</span>{children}</label>
+}
+
+/** Qty box with the item's unit (KGS, PCS, LTR…) shown inside it, on the right. */
+function QtyInput({ value, unit, onChange }: { value: string; unit: string; onChange: (v: string) => void }) {
+  const u = unit.trim()
+  return (
+    <div className="relative">
+      <Input className={`text-right ${u ? 'pr-12' : ''}`} inputMode="decimal" placeholder="Qty" value={value} onChange={(e) => onChange(e.target.value)} />
+      {u && <span className="pointer-events-none absolute right-2.5 top-1/2 max-w-10 -translate-y-1/2 truncate text-[11px] font-semibold uppercase text-slate-400" title={u}>{u}</span>}
+    </div>
+  )
 }
 
 function Row({ label, value }: { label: string; value: number }) {

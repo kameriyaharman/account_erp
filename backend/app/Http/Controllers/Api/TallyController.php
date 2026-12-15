@@ -25,9 +25,9 @@ class TallyController extends Controller
     public function uploadPart(Request $request, TallyChunkedImport $big)
     {
         $this->ensureCan($request, 'data.import');
-        $data = $request->validate(['upload_id' => 'required|alpha_num|between:8,40', 'index' => 'required|integer|min:0|max:2000', 'file' => 'required|file|max:8192']);
+        $data = $request->validate(['upload_id' => 'required|alpha_num|between:8,40', 'index' => 'required|integer|min:0|max:2000', 'member' => 'nullable|integer|min:0|max:100000', 'file' => 'required|file|max:8192']);
 
-        return ['received' => $big->addChunk($data['upload_id'], (int) $data['index'], $request->file('file'))];
+        return ['received' => $big->addChunk($data['upload_id'], (int) $data['index'], $request->file('file'), (int) ($data['member'] ?? 0))];
     }
 
     public function prepare(Request $request, TallyChunkedImport $big)
