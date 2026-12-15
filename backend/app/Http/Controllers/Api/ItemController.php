@@ -84,7 +84,7 @@ class ItemController extends Controller
     {
         $companyId = app(CurrentCompany::class)->id();
 
-        return $request->validate([
+        $data = $request->validate([
             'name' => ['required', 'string', 'max:150', Rule::unique('items')->where('company_id', $companyId)->ignore($item?->id)],
             'sku' => 'nullable|string|max:50',
             'type' => 'required|in:goods,service',
@@ -105,10 +105,25 @@ class ItemController extends Controller
             'track_stock' => 'nullable|boolean',
             'batch_fields' => 'nullable|array',
             'batch_fields.*' => 'in:batch,lot,mfg,expiry',
+            'custom_fields' => 'nullable|array|max:8',
+            'custom_fields.*' => 'nullable|string|max:30',
             'item_kind' => 'nullable|in:raw,finished',
             'makes_item_id' => ['nullable', 'integer', Rule::exists('items', 'id')->where('company_id', app(CurrentCompany::class)->id())],
             'makes_qty' => 'nullable|required_with:makes_item_id|numeric|gt:0',
             'is_active' => 'nullable|boolean',
         ]);
+        if (array_key_exists('custom_fields', $data)) {
+            // the business's own fields (e.g. Chassis no.): trimmed, no blanks, no repeats
+            $names = [];
+            foreach ($data['custom_fields'] ?? [] as $n) {
+                $n = trim(preg_replace('/\s+/', ' ', (string) $n));
+                if ($n !== '' && ! in_array(mb_strtolower($n), array_map('mb_strtolower', $names), true)) {
+                    $names[] = $n;
+                }
+            }
+            $data['custom_fields'] = $names ?: null;
+        }
+
+        return $data;
     }
 }
