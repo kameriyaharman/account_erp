@@ -5,9 +5,10 @@ import { ApiError, download, post, upload } from '../lib/api'
 import { fyStart, today } from '../lib/format'
 import { Button, Card, ErrorBox, Field, Input, PageHeader } from '../components/ui'
 
-const MAX_FILE = 1024 * 1024 * 1024 // 1 GB of Tally XML (packed in the browser before sending)
-const MAX_SENT = 400 * 1024 * 1024 // what the server takes after packing
+const MAX_FILE = 5 * 1024 ** 3 // 5 GB of Tally XML (packed in the browser before sending)
+const MAX_SENT = 1536 * 1024 ** 2 // what the server takes after packing
 const PART = 1536 * 1024 // one request: small enough for any shared host
+const SLICE = 32 * 1024 ** 2 // the file is packed and read on the server one slice at a time
 const KIND: Record<string, string> = { GROUP: 'groups', UNIT: 'units', LEDGER: 'accounts', STOCKITEM: 'items' }
 const mb = (b: number) => b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : `${Math.max(0.1, b / 1024 ** 2).toFixed(b < 10 * 1024 ** 2 ? 1 : 0)} MB`
 
@@ -45,26 +46,35 @@ export default function DataTools() {
 
     setBusy(true)
     try {
-      // 1. pack (gzip) in the browser: Tally XML shrinks about 10 times, so big files upload fast
-      let body: Blob = file
+      // 1. cut the file into slices, pack (gzip) each slice in the browser (Tally XML shrinks about 10 times)
+      //    and send it in small parts, so no host limit on one request is hit. A .zip goes as one slice.
       const zipped = /\.zip$/i.test(file.name)
-      if (canPack && !zipped) {
-        setProgress({ text: 'Packing the file…', pct: 2 })
-        body = await new Response(file.stream().pipeThrough(new CompressionStream('gzip'))).blob()
-        if (body.size > MAX_SENT) throw new ApiError(422, `Even packed, this file is ${mb(body.size)}. Please export one year at a time from Tally.`)
-      }
-      // 2. send it in small parts, so no host limit on one request is hit
+      const pack = canPack && !zipped
+      const slices = zipped ? 1 : Math.max(1, Math.ceil(file.size / SLICE))
       const id = Math.random().toString(36).slice(2) + Date.now().toString(36)
-      const parts = Math.max(1, Math.ceil(body.size / PART))
-      for (let i = 0; i < parts; i++) {
-        setProgress({ text: `Sending the file: part ${i + 1} of ${parts} (${mb(body.size)})`, pct: 5 + Math.round((i / parts) * 35) })
-        const form = new FormData()
-        form.append('upload_id', id); form.append('index', String(i)); form.append('file', body.slice(i * PART, (i + 1) * PART), 'part')
-        await retry(() => upload('/tally/upload-part', form))
+      let sent = 0
+      for (let m = 0; m < slices; m++) {
+        const raw = zipped ? file : file.slice(m * SLICE, (m + 1) * SLICE)
+        setProgress({ text: `Packing and sending the file: ${mb(Math.min(file.size, (m + 1) * SLICE))} of ${mb(file.size)}`, pct: 2 + Math.round((m / slices) * 38) })
+        const body: Blob = pack ? await new Response(raw.stream().pipeThrough(new CompressionStream('gzip'))).blob() : raw
+        sent += body.size
+        if (sent > MAX_SENT) throw new ApiError(422, `Even packed, this file is more than ${mb(MAX_SENT)}. Please export one year at a time from Tally.`)
+        const parts = Math.max(1, Math.ceil(body.size / PART))
+        for (let i = 0; i < parts; i++) {
+          const form = new FormData()
+          form.append('upload_id', id); form.append('member', String(m)); form.append('index', String(i)); form.append('file', body.slice(i * PART, (i + 1) * PART), 'part')
+          await retry(() => upload('/tally/upload-part', form))
+        }
       }
-      // 3. read it on the server, then import in small steps
-      setProgress({ text: 'Reading the file…', pct: 42 })
-      const plan = await post<{ steps: number; counts: Record<string, number>; labels: [string, number][] }>('/tally/prepare', { upload_id: id, gzip: canPack && !zipped })
+      // 2. the server reads the slices (a few each call, so no call runs too long), then we import in small steps
+      setProgress({ text: 'Reading the file…', pct: 40 })
+      type Plan = { done: boolean; pct?: number; steps: number; counts: Record<string, number>; labels: [string, number][] }
+      let plan: Plan
+      for (;;) {
+        plan = await retry(() => post<Plan>('/tally/prepare', { upload_id: id, gzip: pack }))
+        if (plan.done !== false) break
+        setProgress({ text: `Reading the file: ${plan.pct ?? 0}%`, pct: 40 + Math.round(((plan.pct ?? 0) / 100) * 5) })
+      }
       const total: any = { groups: 0, ledgers: 0, units: 0, items: 0, vouchers: 0, cancelled: 0, skipped: 0, failed: 0, errors: [], problems: [], by_type: {}, auto_ledgers: [], auto_items: [], notes: [] }
       const entries = plan.counts.VOUCHER ?? 0
       let doneEntries = 0
@@ -100,12 +110,13 @@ export default function DataTools() {
           <li>In Tally open <b>Display More Reports → Day Book</b> (for entries) or <b>List of Accounts</b> (for masters).</li>
           <li>Press <b>Alt+E</b> (Export), choose format <b>XML (Data Interchange)</b>, and export.</li>
           <li>Best: export <b>Masters + Transactions together</b>. A Day Book file alone also works: accounts it names are created for you, and you can check their group after.</li>
+          <li>Opening balances in Tally are as on the first day of your Tally books. So export entries from that first day (press <b>F2</b> in the Day Book and set the period), or import each year's file, older or newer first. Otherwise balances will not match Tally.</li>
           <li>Uploading the same file twice never creates duplicates.</li>
         </ol>
         <input ref={fileRef} type="file" accept=".xml,.zip,.txt" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
         <div className="flex flex-wrap items-center gap-3">
           <Button size="lg" loading={busy} onClick={() => fileRef.current?.click()}><Upload className="size-4" /> Upload Tally XML</Button>
-          <p className="text-xs text-slate-500">.xml or .zip, up to <b className="text-slate-700">1 GB</b>. Big files are sent in small parts.</p>
+          <p className="text-xs text-slate-500">.xml or .zip, up to <b className="text-slate-700">5 GB</b>. Big files are sent in small parts.</p>
         </div>
         {progress && (
           <div className="mt-4">

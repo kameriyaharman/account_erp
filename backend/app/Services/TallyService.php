@@ -249,6 +249,13 @@ class TallyService
     private function loadExisting(): void
     {
         $this->groups = AccountGroup::all()->keyBy(fn ($g) => mb_strtolower($g->name))->all();
+        // Tally's reserved group names that we name a little differently
+        $bySystem = collect($this->groups)->filter(fn ($g) => $g->system_code)->keyBy('system_code');
+        foreach (['bank od a/c' => 'bank_od', 'bank occ a/c' => 'bank_od', 'bank od accounts' => 'bank_od'] as $alias => $code) {
+            if (! isset($this->groups[$alias]) && $bySystem->has($code)) {
+                $this->groups[$alias] = $bySystem[$code];
+            }
+        }
         $this->ledgers = Ledger::all()->keyBy(fn ($l) => mb_strtolower($l->name))->all();
         $this->items = Item::all()->keyBy(fn ($i) => mb_strtolower($i->name))->all();
         $this->units = Unit::all()->keyBy(fn ($u) => mb_strtolower($u->name))->all();
@@ -422,7 +429,8 @@ class TallyService
             }
         }
 
-        return 'general';
+        // Tally's own "Bank OD A/c" / "Bank OCC A/c" groups (or any OD / CC group): bank accounts, used in contra
+        return $group->isBankGroup() ? 'bank' : 'general';
     }
 
     private function importItem(SimpleXMLElement $s): bool
@@ -455,12 +463,20 @@ class TallyService
         return true;
     }
 
-    /** If Tally data starts before our books, move the books-begin date back (only while the books are empty). */
+    /**
+     * If Tally data starts before our books, move the books-begin date back: while the books are empty, or when
+     * every entry in them came from Tally too (e.g. this year was imported first, last year's file comes next).
+     * Tally's opening balances are as on its own books-begin date, so the earlier year must come in for them to match.
+     */
     public function widenBooks(array $tallyDates): void
     {
         $company = $this->current->require();
         $dates = array_filter(array_map(fn ($d) => $this->date((string) $d), $tallyDates));
-        if (! $dates || Voucher::exists()) {
+        if (! $dates) {
+            return;
+        }
+        $ownEntries = Voucher::where(fn ($q) => $q->whereNull('meta')->orWhereNull('meta->source')->orWhere('meta->source', '!=', 'tally'))->exists();
+        if ($ownEntries) {
             return;
         }
         $earliest = Company::fyStartFor(min($dates));

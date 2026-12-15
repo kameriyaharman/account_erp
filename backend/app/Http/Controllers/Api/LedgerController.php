@@ -45,6 +45,7 @@ class LedgerController extends Controller
         $this->ensureCan($request, 'masters.create');
         $data = $this->validated($request);
         $data['group_id'] ??= $this->defaultGroup($data);
+        $data['type'] = $this->bankIfOd($data['type'], $data['group_id']);
         $ledger = Ledger::create($data);
         AuditLog::record('created', $ledger, null, $ledger->toArray());
 
@@ -57,6 +58,8 @@ class LedgerController extends Controller
         $data = $this->validated($request, $ledger);
         if ($ledger->system_code) {
             unset($data['type'], $data['group_id'], $data['tax_head'], $data['tax_side']);
+        } else {
+            $data['type'] = $this->bankIfOd($data['type'], $data['group_id'] ?? $ledger->group_id);
         }
         $old = $ledger->toArray();
         $ledger->update($data);
@@ -205,6 +208,12 @@ class LedgerController extends Controller
         unset($data['opening_side']);
 
         return $data;
+    }
+
+    /** An account under Bank OD / OCC / CC (or Bank Accounts) is a bank account: it shows in contra, bank book and bank statement. */
+    private function bankIfOd(string $type, ?int $groupId): string
+    {
+        return $type === 'general' && $groupId && AccountGroup::find($groupId)?->isBankGroup() ? 'bank' : $type;
     }
 
     private function defaultGroup(array $data): int
