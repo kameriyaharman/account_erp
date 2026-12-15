@@ -431,4 +431,18 @@ class InvoiceExtrasTest extends TestCase
         $w = $this->sale($party)->assertCreated()->json('id');
         $this->assertSame('111', $this->api('GET', "vouchers/{$w}")->json('print.bank.account_no'));
     }
+
+    public function test_cash_sale_can_carry_an_optional_customer_name(): void
+    {
+        $cash = collect($this->api('GET', 'ledgers?type=cash')->json('data'))->first()['id'];
+        $v = $this->sale($cash, ['party_name' => 'Ramesh Kumar', 'meta' => ['cash_customer' => ['name' => 'Ramesh Kumar', 'phone' => '9876543210']]])->assertCreated()->json();
+        $this->assertSame('Ramesh Kumar', $v['party_name']);
+        $this->assertSame('Ramesh Kumar', $this->api('GET', "vouchers/{$v['id']}")->json('meta.cash_customer.name'));
+        $row = collect($this->api('GET', 'vouchers?type=sales')->json('data'))->firstWhere('id', $v['id']);
+        $this->assertSame('Ramesh Kumar (cash)', $row['account_label']);
+
+        // without a name it stays a plain cash bill
+        $plain = $this->sale($cash)->assertCreated()->json();
+        $this->assertSame('Cash', $plain['party_name']);
+    }
 }

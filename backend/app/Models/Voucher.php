@@ -114,6 +114,10 @@ class Voucher extends Model
      */
     public function accountLabel(): ?string
     {
+        // cash bill with a customer name typed on it (meta.cash_customer): show that name
+        if ($name = trim((string) ($this->meta['cash_customer']['name'] ?? ''))) {
+            return $name.' (cash)';
+        }
         if ($this->party) {
             return $this->party->name;
         }
