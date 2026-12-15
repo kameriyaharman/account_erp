@@ -37,7 +37,7 @@ class EInvoiceService
         if ($withEway && empty($transport['vehicle_no']) && empty($transport['transporter_id'])) {
             throw new EwayException('For the e-way bill, enter the vehicle no. or the transporter ID.');
         }
-        $lock = Cache::lock("einvoice:{$v->id}", 60);
+        $lock = Cache::lock("einvoice:{$v->id}", 180);
         if (! $lock->get()) {
             throw new EwayException('An e-invoice request for this bill is already running. Wait a moment.');
         }
@@ -84,7 +84,7 @@ class EInvoiceService
                 'signed_qr' => $res['signed_qr'], 'status' => 'ACT', 'via' => $account->provider];
             if ($res['ewb_no']) {
                 $meta['eway'] = [...($meta['eway'] ?? []), 'ewb_no' => preg_replace('/\D/', '', $res['ewb_no']), 'ewb_date' => $this->isoDate($res['ewb_date']),
-                    'valid_upto' => $res['valid_upto'], 'status' => 'ACT', 'via' => $account->provider];
+                    'valid_upto' => $res['valid_upto'], 'status' => 'ACT', 'via' => $account->provider, ...self::portalKm($res['distance'] ?? null)];
             }
             $v->update(['meta' => $meta]);
             $msg = 'IRN made'.($res['ewb_no'] ? ", e-way bill {$res['ewb_no']}" : '');
@@ -172,11 +172,18 @@ class EInvoiceService
             throw $e;
         }
         $meta = $v->fresh()->meta;
-        $meta['eway'] = [...$meta['eway'], 'ewb_no' => $res['ewb_no'], 'ewb_date' => $this->isoDate($res['ewb_date']), 'valid_upto' => $res['valid_upto'], 'status' => 'ACT', 'via' => $account->provider];
+        $meta['eway'] = [...$meta['eway'], 'ewb_no' => $res['ewb_no'], 'ewb_date' => $this->isoDate($res['ewb_date']), 'valid_upto' => $res['valid_upto'], 'status' => 'ACT', 'via' => $account->provider,
+            ...self::portalKm($res['distance'] ?? null)];
         $v->update(['meta' => $meta]);
         $this->log($v, 'generate', true, "Generated {$res['ewb_no']} from the IRN");
 
         return $v->fresh();
+    }
+
+    /** The km the portal used (from its answer) replaces the typed or empty figure, so the bill prints the real one. */
+    public static function portalKm(?int $km): array
+    {
+        return $km ? ['distance_km' => $km, 'distance_from' => 'portal'] : [];
     }
 
     /** Test provider: checks the bill like the portal, gives a dummy IRN. */

@@ -39,7 +39,7 @@ class EwayService
             throw new EwayException("This bill already has e-way bill {$v->meta['eway']['ewb_no']}.");
         }
         // one request per bill at a time: a double click or retry can never make two e-way bills
-        $lock = Cache::lock("eway:{$v->id}", 60);
+        $lock = Cache::lock("eway:{$v->id}", 180);
         if (! $lock->get()) {
             throw new EwayException('An e-way bill request for this bill is already running. Wait a moment.');
         }
@@ -71,7 +71,7 @@ class EwayService
             }
             $meta = $v->fresh()->meta ?? [];
             $meta['eway'] = [...($meta['eway'] ?? []), 'ewb_no' => $res['ewb_no'], 'ewb_date' => $this->isoDate($res['ewb_date']),
-                'valid_upto' => $res['valid_upto'] ?? null, 'status' => 'ACT', 'via' => $account->provider];
+                'valid_upto' => $res['valid_upto'] ?? null, 'status' => 'ACT', 'via' => $account->provider, ...EInvoiceService::portalKm($res['distance'] ?? null)];
             $v->update(['meta' => $meta]);
             $this->log($v, 'generate', true, $found ? "Found existing e-way bill {$res['ewb_no']}" : "Generated {$res['ewb_no']}");
 

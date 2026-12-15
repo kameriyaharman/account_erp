@@ -12,6 +12,9 @@ use App\Support\CurrentCompany;
 use App\Support\PlanAccess;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Throwable;
 
 class EwayController extends Controller
 {
@@ -117,7 +120,7 @@ class EwayController extends Controller
         ]);
         $t['vehicle_no'] = isset($t['vehicle_no']) ? strtoupper(preg_replace('/\s+/', '', $t['vehicle_no'])) : null;
 
-        return $this->wrap(fn () => $this->service->generate(app(CurrentCompany::class)->require(), $voucher, $t));
+        return $this->wrap(fn () => $this->service->generate(app(CurrentCompany::class)->require(), $voucher, $t), $voucher);
     }
 
     public function cancel(Request $request, Voucher $voucher)
@@ -125,14 +128,14 @@ class EwayController extends Controller
         $this->ensureCan($request, 'vouchers.edit');
         $d = $request->validate(['reason' => 'required|integer|in:1,2,3,4', 'remark' => 'required|string|max:50']);
 
-        return $this->wrap(fn () => $this->service->cancel($voucher, (int) $d['reason'], $d['remark']));
+        return $this->wrap(fn () => $this->service->cancel($voucher, (int) $d['reason'], $d['remark']), $voucher);
     }
 
     public function status(Request $request, Voucher $voucher)
     {
         $this->ensureCan($request, 'vouchers.view');
 
-        return $this->wrap(fn () => $this->service->status($voucher));
+        return $this->wrap(fn () => $this->service->status($voucher), $voucher);
     }
 
     /** E-invoice (IRN), with the e-way bill in the same call when with_eway is on. */
@@ -144,7 +147,7 @@ class EwayController extends Controller
         $t = $this->transport($request);
         $with = $request->boolean('with_eway');
 
-        return $this->wrap(fn () => $einv->generate(app(CurrentCompany::class)->require(), $voucher, $t, $with));
+        return $this->wrap(fn () => $einv->generate(app(CurrentCompany::class)->require(), $voucher, $t, $with), $voucher);
     }
 
     public function einvoiceCancel(Request $request, Voucher $voucher, EInvoiceService $einv)
@@ -152,14 +155,14 @@ class EwayController extends Controller
         $this->ensureCan($request, 'vouchers.edit');
         $d = $request->validate(['reason' => 'required|integer|in:1,2,3,4', 'remark' => 'required|string|max:100']);
 
-        return $this->wrap(fn () => $einv->cancel($voucher, (int) $d['reason'], $d['remark']));
+        return $this->wrap(fn () => $einv->cancel($voucher, (int) $d['reason'], $d['remark']), $voucher);
     }
 
     public function einvoiceSync(Request $request, Voucher $voucher, EInvoiceService $einv)
     {
         $this->ensureCan($request, 'vouchers.edit');
 
-        return $this->wrap(fn () => $einv->sync($voucher));
+        return $this->wrap(fn () => $einv->sync($voucher), $voucher);
     }
 
     public function ewayFromIrn(Request $request, Voucher $voucher, EInvoiceService $einv)
@@ -168,7 +171,7 @@ class EwayController extends Controller
         $this->ensureCan($request, 'vouchers.edit');
         $t = $this->transport($request);
 
-        return $this->wrap(fn () => $einv->ewayFromIrn($voucher, $t));
+        return $this->wrap(fn () => $einv->ewayFromIrn($voucher, $t), $voucher);
     }
 
     private function transport(Request $request): array
@@ -182,12 +185,32 @@ class EwayController extends Controller
         return $t;
     }
 
-    private function wrap(callable $fn)
+    private function wrap(callable $fn, ?Voucher $voucher = null)
     {
+        // the government portal can take close to a minute; a shared host's 30-second PHP limit would cut the
+        // request half way (blank "Server Error") after the IRN / e-way bill was already made
+        @set_time_limit(150);
         try {
             return ['meta' => $fn()->meta];
         } catch (EwayException $e) {
             return response()->json(['message' => $e->getMessage(), 'retryable' => $e->retryable], 422);
+        } catch (HttpExceptionInterface|ValidationException $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            report($e);
+            $msg = 'Something went wrong on our side ('.mb_substr($e->getMessage(), 0, 160).'). The portal may have made it already: '
+                .'use "Already made on the portal? Get the IRN" or "Check e-way status" before you try again.';
+            if ($voucher) {
+                try {
+                    $v = $voucher->fresh();
+                    $meta = $v->meta ?? [];
+                    $meta['eway_log'] = array_slice([['at' => now()->toIso8601String(), 'what' => 'error', 'ok' => false, 'message' => $msg], ...($meta['eway_log'] ?? [])], 0, 20);
+                    $v->update(['meta' => $meta]);
+                } catch (Throwable) {
+                }
+            }
+
+            return response()->json(['message' => $msg, 'retryable' => true], 422);
         }
     }
 }

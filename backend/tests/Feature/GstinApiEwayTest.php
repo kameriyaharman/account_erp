@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\ApiCall;
 use App\Models\User;
 use App\Models\Voucher;
+use App\Services\EInvoiceJson;
 use App\Support\Gstin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -46,9 +47,11 @@ class GstinApiEwayTest extends TestCase
             'address' => '1 Station Road', 'city' => 'Pune', 'pincode' => '411002'])->assertOk();
     }
 
+    private ?int $party = null;
+
     private function bill(): array
     {
-        $party = $this->api('POST', 'ledgers', ['name' => 'Asha Stores', 'type' => 'party', 'party_kind' => 'customer', 'gstin' => $this->gstin('27', 'ABCDE1234F'),
+        $party = $this->party ??= $this->api('POST', 'ledgers', ['name' => 'Asha Stores', 'type' => 'party', 'party_kind' => 'customer', 'gstin' => $this->gstin('27', 'ABCDE1234F'),
             'address' => '12 MG Road', 'city' => 'Pune', 'pincode' => '411001', 'state_code' => '27'])->assertCreated()->json('id');
 
         return $this->api('POST', 'vouchers', ['type' => 'sales', 'date' => now()->toDateString(), 'party_ledger_id' => $party,
@@ -101,6 +104,48 @@ class GstinApiEwayTest extends TestCase
         $this->assertSame(1, $u['totals']['cancelled']);
         $this->assertSame(5, $u['totals']['credits']);
         $this->assertSame(92, $u['credits_remaining']);
+    }
+
+    public function test_portal_distance_is_saved_and_an_error_object_never_gives_server_error(): void
+    {
+        $admin = $this->admin();
+        $this->app['auth']->forgetGuards();
+        $this->withHeaders(['Authorization' => "Bearer {$admin}"])->putJson('/api/v1/admin/api-settings', ['key' => 'gak_test_123456', 'test_mode' => false])->assertOk();
+        $this->app['auth']->forgetGuards();
+        $this->api('PUT', 'eway-settings', ['provider' => 'gstinapi', 'extra' => ['use_einvoice' => '1', 'einv_username' => 'u1', 'einv_password' => 'p1']])->assertOk();
+
+        // empty km goes as 0: the portal works out its own PIN-to-PIN figure and the bill keeps that one
+        $v = $this->bill();
+        Http::fake(['gstinapi.in/v1/einvoice' => Http::sequence()->push(['success' => true, 'irn' => str_repeat('d4', 32), 'ack_no' => '1', 'ack_date' => '2026-12-14 11:50:00',
+            'ewaybill_no' => '381234567890', 'ewaybill_date' => '14/12/2026 11:51:00 AM', 'ewaybill_valid_upto' => '24/12/2026 11:59:00 PM',
+            'InfoDtls' => [['InfCd' => 'EWBPPD', 'Desc' => 'Pin-Pin calc distance: 1835KM']]])
+            ->push(['success' => true, 'irn' => str_repeat('e5', 32), 'ack_no' => '2', 'ack_date' => '2026-12-14 11:52:00',
+                'ewaybill_error' => ['code' => '702', 'message' => 'The distance between the pincodes given is too high']])]);
+        $meta = $this->api('POST', "vouchers/{$v['id']}/einvoice/generate", ['with_eway' => true, 'vehicle_no' => 'RJ50GB2922', 'distance_km' => null, 'lr_no' => '683'])->assertOk()->json('meta');
+        Http::assertSent(fn ($r) => $r['payload']['EwbDtls']['Distance'] === 0);
+        $this->assertSame(1835, $meta['eway']['distance_km']);
+        $this->assertSame('portal', $meta['eway']['distance_from']);
+
+        // the e-way bill part refused with an error object (not text): IRN saved, reason shown, no "Server Error"
+        $v = $this->bill();
+        $meta = $this->api('POST', "vouchers/{$v['id']}/einvoice/generate", ['with_eway' => true, 'vehicle_no' => 'RJ50GB2922', 'distance_km' => 3000])->assertOk()->json('meta');
+        $this->assertSame(str_repeat('e5', 32), $meta['einvoice']['irn']);
+        $this->assertStringContainsString('distance between the pincodes given is too high (code 702)', $meta['eway_log'][0]['message']);
+        $this->assertStringContainsString('too high', ApiCall::where('action', 'einvoice')->latest('id')->first()->message);
+    }
+
+    public function test_an_unexpected_failure_is_shown_in_words_not_server_error(): void
+    {
+        $admin = $this->admin();
+        $this->app['auth']->forgetGuards();
+        $this->withHeaders(['Authorization' => "Bearer {$admin}"])->putJson('/api/v1/admin/api-settings', ['key' => 'gak_test_123456', 'test_mode' => false])->assertOk();
+        $this->app['auth']->forgetGuards();
+        $this->api('PUT', 'eway-settings', ['provider' => 'gstinapi', 'extra' => ['use_einvoice' => '1', 'einv_username' => 'u1', 'einv_password' => 'p1']])->assertOk();
+        $v = $this->bill();
+        $this->mock(EInvoiceJson::class, fn ($m) => $m->shouldReceive('einvoice')->andThrow(new \RuntimeException('boom')));
+        $res = $this->api('POST', "vouchers/{$v['id']}/einvoice/generate", ['with_eway' => true, 'vehicle_no' => 'RJ50GB2922'])->assertStatus(422);
+        $this->assertStringContainsString('Something went wrong on our side (boom)', $res->json('message'));
+        $this->assertStringContainsString('boom', Voucher::find($v['id'])->meta['eway_log'][0]['message']);
     }
 
     public function test_einvoice_already_made_on_portal_is_fetched_and_saved(): void
