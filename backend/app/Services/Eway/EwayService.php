@@ -52,7 +52,7 @@ class EwayService
                 if ($built['problems'] ?? []) {
                     throw new EwayException('Fix these first: '.implode(' ', $built['problems']));
                 }
-                $bill = $built['json']['billLists'][0];
+                $bill = self::apiBill($built['json']['billLists'][0]);
                 $p = $this->provider($account);
                 // a retry after a timeout: the first try may have worked at the portal
                 $found = $p->findByDocument($account, $bill['docType'], $bill['docNo']);
@@ -111,6 +111,24 @@ class EwayService
         $v->update(['meta' => $meta]);
 
         return $v->fresh();
+    }
+
+    /**
+     * The bulk-upload JSON (portal file) and the e-way bill API use different names for a few fields:
+     * the API wants transactionType, actFromStateCode, actToStateCode and otherValue
+     * (else NIC errors 614, 371 and 372).
+     */
+    public static function apiBill(array $bill): array
+    {
+        $rename = ['transType' => 'transactionType', 'actualFromStateCode' => 'actFromStateCode', 'actualToStateCode' => 'actToStateCode', 'OthValue' => 'otherValue'];
+        $out = [];
+        foreach ($bill as $k => $val) {
+            $out[$rename[$k] ?? $k] = $val;
+        }
+        $out['actFromStateCode'] = (int) (($out['actFromStateCode'] ?? 0) ?: ($out['fromStateCode'] ?? 0));
+        $out['actToStateCode'] = (int) (($out['actToStateCode'] ?? 0) ?: ($out['toStateCode'] ?? 0));
+
+        return $out;
     }
 
     private function log(Voucher $v, string $what, bool $ok, string $message): void
