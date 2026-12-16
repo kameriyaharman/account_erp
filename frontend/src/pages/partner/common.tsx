@@ -42,16 +42,23 @@ export const inr = (v: number | string | null | undefined) => '₹' + money(v)
 
 /** Plan prices are before GST: "₹2,499/- + GST". */
 export const plusGst = (v: number | string | null | undefined) => '₹' + money(v).replace(/\.00$/, '') + '/- + GST'
-/** GST on a before-GST amount (default 18%). */
-export const withGst = (base: number, rate = 18) => { const gst = Math.round(base * rate) / 100; return { base, rate, gst, total: Math.round((base + gst) * 100) / 100 } }
+/** Whole-rupee amount as "₹2,949/-". */
+export const rupees = (v: number | string | null | undefined) => '₹' + money(v).replace(/\.00$/, '') + '/-'
+/** GST on a before-GST amount (default 18%). total is rounded to the whole rupee (₹2,948.82 → ₹2,949); roundOff is the difference. */
+export const withGst = (base: number, rate = 18) => {
+  const gst = Math.round(base * rate) / 100
+  const total = Math.round(base + gst)
+  return { base, rate, gst, roundOff: Math.round((total - base - gst) * 100) / 100, total }
+}
 
-/** "₹2,499 + GST 18% ₹449.82 = ₹2,948.82" line for checkout screens. */
+/** "₹2,499 + GST 18% ₹449.82 + round off ₹0.18 = ₹2,949" for checkout screens. */
 export function GstBreakup({ base, rate = 18, className = '' }: { base: number; rate?: number; className?: string }) {
   const g = withGst(base, rate)
   return (
     <div className={'rounded-xl bg-slate-50 p-3 text-sm ring-1 ring-slate-200 ' + className}>
       <div className="flex justify-between"><span className="text-slate-600">Plan price</span><span className="num">{inr(g.base)}</span></div>
       <div className="flex justify-between"><span className="text-slate-600">GST {g.rate}%</span><span className="num">{inr(g.gst)}</span></div>
+      {g.roundOff !== 0 && <div className="flex justify-between"><span className="text-slate-600">Round off</span><span className="num">{g.roundOff > 0 ? '+' : '−'}{inr(Math.abs(g.roundOff))}</span></div>}
       <div className="mt-1 flex justify-between border-t border-slate-200 pt-1 font-bold"><span>Total to pay</span><span className="num">{inr(g.total)}</span></div>
     </div>
   )

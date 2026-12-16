@@ -13,7 +13,7 @@ class Subscription extends Model
 
     protected $hidden = ['pay_token'];
 
-    /** amount is before GST; GST and total follow it on every save. */
+    /** amount is before GST; GST and total follow it on every save. total is rounded to the whole rupee. */
     protected static function booted(): void
     {
         static::creating(function (Subscription $s) {
@@ -24,7 +24,7 @@ class Subscription extends Model
                 $s->gst_rate = $s->plan_id ? (Plan::find($s->plan_id)?->gst_rate ?? 18) : 18;
             }
             $s->gst_amount = round((float) $s->amount * (float) $s->gst_rate / 100, 2);
-            $s->total = round((float) $s->amount + $s->gst_amount, 2);
+            $s->total = Plan::roundTotal((float) $s->amount + $s->gst_amount);
         });
     }
 

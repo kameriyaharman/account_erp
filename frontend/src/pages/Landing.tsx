@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../lib/api'
-import { inr, plusGst } from './partner/common'
+import { plusGst, rupees, withGst } from './partner/common'
 import { ArrowRight, X, BarChart3, Building2, Check, FileJson, FileText, Keyboard, Landmark, LogIn, MessageCircle, Package, Receipt, ShieldCheck, Smartphone, Truck, Upload } from 'lucide-react'
 import { Wordmark } from '../components/Logo'
 import { LegalFooter } from './Legal'
@@ -204,14 +204,14 @@ export function Pricing() {
         <div className={`mx-auto mt-10 grid gap-5 ${plans.length >= 3 ? 'md:grid-cols-3' : plans.length === 2 ? 'max-w-3xl md:grid-cols-2' : 'max-w-sm'}`}>
           {plans.map((p) => {
             const top = p.id === best
-            const total = Math.round(p.price * (100 + (p.gst_rate ?? 18))) / 100
+            const total = withGst(Number(p.price), Number(p.gst_rate ?? 18)).total
             const per = p.months === 12 ? 'per year' : `for ${p.months} months`
             return (
               <div key={p.id} className={`relative flex flex-col rounded-3xl border p-6 ${top ? 'border-brand-800 bg-white shadow-[0_20px_50px_-20px_rgb(18_36_90/.45)] ring-2 ring-brand-800' : 'border-slate-200 bg-white'}`}>
                 {top && <span className="absolute -top-3 left-1/2 -translate-x-1/2 rounded-full bg-radiant px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white">Most popular</span>}
                 <h3 className="text-sm font-bold uppercase tracking-wider text-brand-800">{p.name}</h3>
                 <p className="mt-4 text-[34px] font-extrabold leading-none tracking-tight text-slate-900">{plusGst(p.price).replace(' + GST', '')}<span className="ml-1 text-base font-bold text-slate-600">+ GST</span></p>
-                <p className="mt-1 text-sm text-slate-500">{per} · {inr(total)} with GST</p>
+                <p className="mt-1 text-sm text-slate-500">{per} · {rupees(total)} with GST</p>
                 <ul className="mt-5 flex-1 space-y-2 text-sm text-slate-700">
                   {(p.features ?? '').split('\n').map((f) => f.trim()).filter(Boolean).map((f) => {
                     const no = /not available/i.test(f)

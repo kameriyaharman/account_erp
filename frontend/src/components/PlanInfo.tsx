@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { BadgeCheck, Check, CreditCard, Crown, ShieldCheck, X } from 'lucide-react'
 import { api, post } from '../lib/api'
 import { payWithRazorpay, type PaidResult, type RzpOrder } from '../lib/razorpay'
-import { inr, plusGst, withGst } from '../pages/partner/common'
+import { inr, plusGst, rupees, withGst } from '../pages/partner/common'
 import { date } from '../lib/format'
 import { Button, ErrorBox, Modal } from './ui'
 
@@ -96,7 +96,7 @@ function PlanTable({ data }: { data: MyPlan }) {
               <tr><td>E-way bill</td>{data.plans.map((p) => <td key={p.id}>{yes(p.eway)}</td>)}</tr>
               <tr><td>Accounting features</td>{data.plans.map((p) => <td key={p.id} className="text-center">{p.accounting === 'basic' ? 'Basic' : 'All'}</td>)}</tr>
               {data.online && <>
-                <tr><td>To pay{periods > 1 ? ` (${periods} years)` : ''}</td>{data.plans.map((p) => { const g = withGst(p.price * periods, p.gst_rate ?? 18); return <td key={p.id} className="text-center"><b className="num">{inr(g.total)}</b><span className="block text-[11px] text-slate-500">incl. GST {inr(g.gst)}</span></td> })}</tr>
+                <tr><td>To pay{periods > 1 ? ` (${periods} years)` : ''}</td>{data.plans.map((p) => { const g = withGst(p.price * periods, p.gst_rate ?? 18); return <td key={p.id} className="text-center"><b className="num">{rupees(g.total)}</b><span className="block text-[11px] text-slate-500">incl. GST {inr(g.gst)}</span></td> })}</tr>
                 <tr><td />{data.plans.map((p) => <td key={p.id} className="text-center"><Button className="w-full" loading={busy === `p${p.id}`} disabled={!!busy} onClick={() => pay(`p${p.id}`, () => post<RzpOrder>('/my-plan/checkout', { plan_id: p.id, periods }))}>{current === p.name ? 'Renew' : 'Buy'}</Button></td>)}</tr>
               </>}
             </tbody>

@@ -18,9 +18,16 @@ class Plan extends Model
         return round((float) $this->price * (float) ($this->gst_rate ?? 18) / 100, 2);
     }
 
+    /** Price + GST, rounded to the whole rupee (₹2,948.82 → ₹2,949). */
     public function getTotalAttribute(): float
     {
-        return round((float) $this->price + $this->gst_amount, 2);
+        return self::roundTotal((float) $this->price + $this->gst_amount);
+    }
+
+    /** Totals with GST are always whole rupees, like a Tally bill with round off. */
+    public static function roundTotal(float $v): float
+    {
+        return (float) round($v, 0, PHP_ROUND_HALF_UP);
     }
 
     /** "₹2,499/- + GST": plan prices are always shown before GST. */
