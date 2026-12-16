@@ -6,6 +6,8 @@ use App\Models\ApiCall;
 use App\Models\User;
 use App\Models\Voucher;
 use App\Services\EInvoiceJson;
+use App\Services\Eway\EwayException;
+use App\Services\Eway\EwayService;
 use App\Support\Gstin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -197,6 +199,7 @@ class GstinApiEwayTest extends TestCase
                 ->push(['success' => false, 'error' => 'Invalid login credentials', 'code' => '108'], 400)
                 ->push(['success' => true, 'ewaybill_no' => '351000000123', 'ewaybill_date' => '11/12/2026 10:30:00 AM', 'valid_upto' => '12/12/2026 11:59:00 PM', 'already_existed' => false, 'credits_remaining' => 197]),
             'gstinapi.in/v1/ewaybill/cancel' => Http::response(['success' => true, 'ewaybill_no' => '351000000123', 'cancel_date' => '11/12/2026', 'credits_remaining' => 195]),
+            'gstinapi.in/v1/ewaybill/details' => Http::response(['success' => true, 'details' => ['status' => 'ACT', 'validUpto' => '12/12/2026 11:59:00 PM', 'actualDist' => 412]]),
         ]);
         $this->api('POST', "vouchers/{$v['id']}/eway/generate", ['vehicle_no' => 'MH12AB1234'])
             ->assertUnprocessable()->assertJsonPath('message', fn ($m) => str_contains($m, 'code 108'));
@@ -206,14 +209,50 @@ class GstinApiEwayTest extends TestCase
             // API field names, not the bulk-upload file's (NIC errors 614, 371, 372)
             && $r['payload']['transactionType'] === 1 && $r['payload']['actFromStateCode'] > 0 && $r['payload']['actToStateCode'] > 0
             && ! isset($r['payload']['transType']) && ! isset($r['payload']['actualFromStateCode']));
+        // no km in the answer: one details call fills the portal's km
+        $this->assertSame(412, Voucher::find($v['id'])->meta['eway']['distance_km']);
         $this->api('POST', "vouchers/{$v['id']}/eway/cancel", ['reason' => 2, 'remark' => 'Order cancelled'])->assertOk()->assertJsonPath('meta.eway.status', 'CNL');
 
-        $this->assertSame(3, ApiCall::count());
-        $this->assertSame(5, (int) ApiCall::sum('credits')); // 3 for the bill, 2 for the cancel, 0 for the failed try
+        $this->assertSame(4, ApiCall::count());
+        $this->assertSame(6, (int) ApiCall::sum('credits')); // 3 for the bill, 1 for details, 2 for the cancel, 0 for the failed try
         $this->app['auth']->forgetGuards();
         $u = $this->withHeaders(['Authorization' => "Bearer {$admin}"])->getJson('/api/v1/admin/api-usage')->assertOk();
-        $u->assertJsonPath('totals.made', 1)->assertJsonPath('totals.cancelled', 1)->assertJsonPath('totals.failed', 1)->assertJsonPath('totals.credits', 5)
+        $u->assertJsonPath('totals.made', 1)->assertJsonPath('totals.cancelled', 1)->assertJsonPath('totals.failed', 1)->assertJsonPath('totals.credits', 6)
             ->assertJsonPath('credits_remaining', 195)->assertJsonPath('companies.0.company', 'Ravi Traders')->assertJsonPath('recent.0.bill', $v['number']);
+    }
+
+    public function test_answer_without_valid_till_is_filled_from_details_and_bad_state_is_stopped(): void
+    {
+        $admin = $this->admin();
+        $this->app['auth']->forgetGuards();
+        $this->withHeaders(['Authorization' => "Bearer {$admin}"])->putJson('/api/v1/admin/api-settings', ['key' => 'gak_test_123456', 'test_mode' => false])->assertOk();
+        $this->app['auth']->forgetGuards();
+        $this->api('PUT', 'eway-settings', ['provider' => 'gstinapi', 'username' => 'ravi_cis', 'password' => 'Pass1234'])->assertJsonPath('ok', true);
+        Http::fake([
+            'gstinapi.in/v1/ewaybill' => Http::response(['success' => true, 'data' => ['ewaybill_no' => '721699485227', 'ewaybill_date' => '16/12/2026 03:03:00 PM']]),
+            'gstinapi.in/v1/ewaybill/details' => Http::response(['success' => true, 'data' => ['validUpto' => '17/12/2026 11:59:00 PM', 'actualDist' => '24']]),
+        ]);
+        $v = $this->bill();
+        $this->api('POST', "vouchers/{$v['id']}/eway/generate", ['vehicle_no' => 'RJ21GG0453'])->assertOk()
+            ->assertJsonPath('meta.eway.ewb_no', '721699485227')->assertJsonPath('meta.eway.valid_upto', '17/12/2026 11:59:00 PM')
+            ->assertJsonPath('meta.eway.distance_km', 24)->assertJsonPath('meta.eway.distance_from', 'portal');
+
+        // a bill with no state code never reaches the portal (no credits spent)
+        $this->assertSame(['Fix these first: Add the ship-to state.'], [self::catchMessage(fn () => EwayService::checkBill(['fromStateCode' => 8, 'actFromStateCode' => 8, 'toStateCode' => 8, 'actToStateCode' => 0, 'transactionType' => 1]))]);
+        $this->assertStringContainsString('Transaction type', self::catchMessage(fn () => EwayService::checkBill(['fromStateCode' => 8, 'actFromStateCode' => 8, 'toStateCode' => 8, 'actToStateCode' => 8])));
+        $api = EwayService::apiBill(['transType' => 2, 'actualFromStateCode' => 0, 'fromStateCode' => 8, 'actualToStateCode' => 27, 'toStateCode' => 27, 'OthValue' => 5]);
+        $this->assertSame(['transactionType' => 2, 'actFromStateCode' => 8, 'fromStateCode' => 8, 'actToStateCode' => 27, 'toStateCode' => 27, 'otherValue' => 5], $api);
+    }
+
+    private static function catchMessage(callable $f): string
+    {
+        try {
+            $f();
+        } catch (EwayException $e) {
+            return $e->getMessage();
+        }
+
+        return '';
     }
 
     public function test_test_mode_sends_flag_and_costs_nothing(): void

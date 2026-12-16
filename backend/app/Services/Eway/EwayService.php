@@ -8,6 +8,7 @@ use App\Models\Voucher;
 use App\Services\EInvoiceJson;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
+use Throwable;
 
 /**
  * E-way bill through the company's own API login: generate from a bill (once only), cancel, status.
@@ -53,6 +54,7 @@ class EwayService
                     throw new EwayException('Fix these first: '.implode(' ', $built['problems']));
                 }
                 $bill = self::apiBill($built['json']['billLists'][0]);
+                self::checkBill($bill);
                 $p = $this->provider($account);
                 // a retry after a timeout: the first try may have worked at the portal
                 $found = $p->findByDocument($account, $bill['docType'], $bill['docNo']);
@@ -73,6 +75,14 @@ class EwayService
             $meta['eway'] = [...($meta['eway'] ?? []), 'ewb_no' => $res['ewb_no'], 'ewb_date' => $this->isoDate($res['ewb_date']),
                 'valid_upto' => $res['valid_upto'] ?? null, 'status' => 'ACT', 'via' => $account->provider, ...EInvoiceService::portalKm($res['distance'] ?? null)];
             $v->update(['meta' => $meta]);
+            // the generate answer does not always carry "valid till" and the km: one details call (1 credit) fills them
+            if (empty($res['valid_upto']) || (empty($res['distance']) && empty($transport['distance_km']))) {
+                try {
+                    $this->fillDetails($v->fresh(), $p, $account, $res['ewb_no']);
+                } catch (Throwable) {
+                    // the e-way bill is made; "Check e-way status" can fill these later
+                }
+            }
             $this->log($v, 'generate', true, $found ? "Found existing e-way bill {$res['ewb_no']}" : "Generated {$res['ewb_no']}");
 
             return $v->fresh();
@@ -105,12 +115,19 @@ class EwayService
         $account = $this->account() ?? throw new EwayException('Set up the e-way bill API in Settings first.');
         $no = $v->meta['eway']['ewb_no'] ?? throw new EwayException('This bill has no e-way bill.');
         app()->instance('eway.voucher_id', $v->id);
-        $res = $this->provider($account)->status($account, $no);
-        $meta = $v->meta;
-        $meta['eway'] = [...$meta['eway'], 'status' => $res['status'], ...($res['valid_upto'] ? ['valid_upto' => $res['valid_upto']] : [])];
-        $v->update(['meta' => $meta]);
+        $this->fillDetails($v, $this->provider($account), $account, $no);
 
         return $v->fresh();
+    }
+
+    /** Status, valid till and the portal's km from the e-way bill details. */
+    private function fillDetails(Voucher $v, EwayProvider $p, EwayAccount $account, string $no): void
+    {
+        $res = $p->status($account, $no);
+        $meta = $v->fresh()->meta ?? [];
+        $meta['eway'] = [...$meta['eway'], 'status' => $res['status'] ?? 'ACT', ...(! empty($res['valid_upto']) ? ['valid_upto' => $res['valid_upto']] : []),
+            ...(empty($meta['eway']['distance_km']) || ($meta['eway']['distance_from'] ?? null) === 'portal' ? EInvoiceService::portalKm($res['distance'] ?? null) : [])];
+        $v->update(['meta' => $meta]);
     }
 
     /**
@@ -118,6 +135,25 @@ class EwayService
      * the API wants transactionType, actFromStateCode, actToStateCode and otherValue
      * (else NIC errors 614, 371 and 372).
      */
+    /** Stops a bill the portal would refuse for a missing state code or transaction type, before any credit is spent. */
+    public static function checkBill(array $bill): void
+    {
+        $bad = [];
+        foreach (['fromStateCode' => 'your company\'s state (Settings > Company)', 'actFromStateCode' => 'the dispatch-from state',
+            'toStateCode' => 'the party\'s state or place of supply', 'actToStateCode' => 'the ship-to state'] as $k => $what) {
+            $c = (int) ($bill[$k] ?? 0);
+            if ($c < 1 || $c > 99) {
+                $bad[] = "Add {$what}.";
+            }
+        }
+        if (! in_array((int) ($bill['transactionType'] ?? 0), [1, 2, 3, 4], true)) {
+            $bad[] = 'Transaction type is missing.';
+        }
+        if ($bad) {
+            throw new EwayException('Fix these first: '.implode(' ', array_unique($bad)));
+        }
+    }
+
     public static function apiBill(array $bill): array
     {
         $rename = ['transType' => 'transactionType', 'actualFromStateCode' => 'actFromStateCode', 'actualToStateCode' => 'actToStateCode', 'OthValue' => 'otherValue'];
