@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, FileCode2, FileText, Link as LinkIcon, Pencil, Plus, Printer, Share2, Trash2, Upload, XCircle } from 'lucide-react'
+import { ArrowRight, Copy, FileCode2, FileText, Link as LinkIcon, Pencil, Plus, Printer, Share2, Trash2, Upload, XCircle } from 'lucide-react'
 import { ApiError, api, post, put } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useLedgers } from '../lib/hooks'
@@ -9,7 +9,7 @@ import { date, DOC_TYPES, money, rupees, today, VOUCHER_LABEL, voucherPath } fro
 import { TDS_SECTIONS, tdsRate } from '../lib/tds'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, SearchInput, PageHeader, Select, Spinner } from '../components/ui'
 import { Picker } from '../components/Picker'
-import { InvoiceDocument, VoucherDocument } from '../components/InvoicePrint'
+import { COPY_LABELS, InvoiceDocument, VoucherDocument } from '../components/InvoicePrint'
 import { QuickLedger, type QuickKind } from './Parties'
 import { StockJournalDocument } from './StockJournal'
 import { useSaveKeys } from '../lib/shortcuts'
@@ -154,15 +154,26 @@ export function VoucherView({ base }: { base: string }) {
   const [scale, setScale] = useState(() => Number(localStorage.getItem('inv-scale')) || 1)
   const pickScale = (x: number) => { setScale(x); localStorage.setItem('inv-scale', String(x)) }
   const [reason, setReason] = useState('')
+  const [copyOf, setCopyOf] = useState('original')
   const [copied, setCopied] = useState(false)
   const [params] = useSearchParams()
   const justSaved = params.get('sent') === '1'
+  // Alt+2 (Tally): duplicate this entry
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.altKey && !e.ctrlKey && e.key === '2' && dupRef.current) { e.preventDefault(); navigate(dupRef.current) } }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [navigate])
+  const dupRef = useRef<string | null>(null)
   if (isLoading || !v) return <Spinner />
   const isDoc = DOC_TYPES.includes(v.type)
   const isInvoice = isDoc || ['sales', 'purchase', 'credit_note', 'debit_note'].includes(v.type)
   const converts: string[] = v.print?.converts_to ?? []
   const link = v.print?.share_path ? window.location.origin + v.print.share_path : ''
   const editTo = isInvoice || v.type === 'stock_journal' ? `${base}/${v.id}/edit` : v.type === 'journal' ? `/journal/${v.id}/edit` : `/money/${v.id}/edit`
+  // Duplicate (Tally's Alt+2): a new entry with the same party, lines and amounts, a new no. and today's date
+  const dupTo = isInvoice ? `${base}/new?dup=${v.id}` : v.type === 'journal' ? `/journal/new?dup=${v.id}` : MONEY_TYPES[v.type] ? `/money/new?type=${v.type}&dup=${v.id}` : null
+  dupRef.current = dupTo
 
   const cancel = async () => {
     try { await post(`/vouchers/${v.id}/cancel`, { reason: reason || null }); setCancelOpen(false); qc.invalidateQueries() } catch (e) { setError(e as ApiError); setCancelOpen(false) }
@@ -188,6 +199,7 @@ export function VoucherView({ base }: { base: string }) {
           <Button variant="secondary" onClick={() => window.print()}><Printer className="size-4" /> Print / PDF</Button>
           {v.type !== 'stock_journal' && <Button variant="whatsapp" onClick={share}><Share2 className="size-4" /> WhatsApp</Button>}
           {link && <Button variant="secondary" onClick={copy}><LinkIcon className="size-4" /> {copied ? 'Link copied' : 'Copy link'}</Button>}
+          {dupTo && <Button variant="secondary" onClick={() => navigate(dupTo)} title="Make a new entry like this one (Alt+2)"><Copy className="size-4" /> Duplicate</Button>}
           {v.status !== 'cancelled' && <Button variant="secondary" onClick={() => navigate(editTo)}><Pencil className="size-4" /> Edit</Button>}
           {v.status !== 'cancelled' && <Button variant="danger" onClick={() => { setReason(''); setCancelOpen(true) }}><XCircle className="size-4" /> Cancel</Button>}
           <Button variant="danger" onClick={() => setDelOpen(true)}><Trash2 className="size-4" /> Delete</Button>
@@ -230,8 +242,19 @@ export function VoucherView({ base }: { base: string }) {
           <span className="text-xs text-slate-400">Bill going to 2 pages? Pick a smaller size, then Print.</span>
         </div>
       )}
+      {v.type === 'sales' && (
+        <div className="mx-auto mb-3 flex max-w-[860px] flex-wrap items-center gap-2 text-sm text-slate-600 no-print">
+          <span>Print copy</span>
+          <div className="inline-flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
+            {COPY_LABELS.map(([k, label]) => (
+              <button key={k} type="button" onClick={() => setCopyOf(k)} className={`rounded-lg px-2.5 py-1 text-xs font-medium ${copyOf === k ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500'}`}>{label.split(' ')[0]} ({label.split(' ').pop()})</button>
+            ))}
+          </div>
+          <span className="text-xs text-slate-400">Prints as "{COPY_LABELS.find((c) => c[0] === copyOf)?.[1]}"</span>
+        </div>
+      )}
       <div style={{ zoom: scale }}>
-        {v.type === 'stock_journal' ? <StockJournalDocument v={v} company={company} /> : isInvoice ? <InvoiceDocument v={v} company={company} /> : <VoucherDocument v={v} company={company} />}
+        {v.type === 'stock_journal' ? <StockJournalDocument v={v} company={company} /> : isInvoice ? <InvoiceDocument v={v} company={company} copy={copyOf} /> : <VoucherDocument v={v} company={company} />}
       </div>
 
       {['sales', 'credit_note', 'debit_note', 'delivery_challan'].includes(v.type) && v.status !== 'cancelled' && <EwayApiPanel v={v} />}
@@ -260,7 +283,9 @@ export function MoneyForm() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const qc = useQueryClient()
-  const existing = useQuery({ queryKey: ['voucher', id], queryFn: () => api(`/vouchers/${id}`), enabled: !!id })
+  // ?dup=<id>: a copy of a saved entry (Duplicate), with today's date
+  const dupId = !id ? params.get('dup') : null
+  const existing = useQuery({ queryKey: ['voucher', id ?? dupId], queryFn: () => api(`/vouchers/${id ?? dupId}`), enabled: !!(id ?? dupId) })
   const [type, setType] = useState(params.get('type') ?? 'receipt')
   const cfg = MONEY_TYPES[type] ?? MONEY_TYPES.receipt
   const { data: all = [] } = useLedgers()
@@ -291,7 +316,7 @@ export function MoneyForm() {
   useEffect(() => {
     const v = existing.data
     if (!v) return
-    setType(v.type); setVDate(v.date); setRefNo(v.reference_no ?? ''); setNarration(v.narration ?? ''); setAmount(String(Number(v.total)))
+    setType(v.type); if (!dupId) { setVDate(v.date); setRefNo(v.reference_no ?? '') } setNarration(v.narration ?? ''); setAmount(String(Number(v.total)))
     const tdsE = v.entries.find((e: any) => e.ledger?.name === 'TDS Payable' || e.ledger?.name === 'TDS Receivable')
     const rest = v.entries.filter((e: any) => e !== tdsE)
     if (!tdsE && rest.length > 2 && (v.type === 'receipt' || v.type === 'payment')) {
@@ -332,7 +357,7 @@ export function MoneyForm() {
   useSaveKeys(() => { save() })
   return (
     <div className="mx-auto max-w-xl">
-      <PageHeader title={id ? `Edit ${cfg.title.toLowerCase()}` : cfg.title} back="/money" />
+      <PageHeader title={id ? `Edit ${cfg.title.toLowerCase()}` : cfg.title} subtitle={dupId && existing.data ? `Copy of ${existing.data.number}: check the amount and date, then save` : undefined} back="/money" />
       {!id && (
         <div className="mb-4 grid grid-cols-4 gap-1 rounded-2xl bg-slate-100 p-1 text-sm">
           {Object.entries(MONEY_TYPES).map(([k, c]) => (
@@ -418,10 +443,12 @@ function kindsFor(types: string, type: string, side?: 'from' | 'to'): QuickKind[
 /** Journal: free debit/credit lines for adjustments. */
 export function JournalForm() {
   const { id } = useParams()
+  const [params] = useSearchParams()
   const navigate = useNavigate()
   const qc = useQueryClient()
   const { data: all = [] } = useLedgers()
-  const existing = useQuery({ queryKey: ['voucher', id], queryFn: () => api(`/vouchers/${id}`), enabled: !!id })
+  const dupId = !id ? params.get('dup') : null
+  const existing = useQuery({ queryKey: ['voucher', id ?? dupId], queryFn: () => api(`/vouchers/${id ?? dupId}`), enabled: !!(id ?? dupId) })
   const [rows, setRows] = useState([{ ledger_id: null as number | null, side: 'debit', amount: '' }, { ledger_id: null as number | null, side: 'credit', amount: '' }])
   const [vDate, setVDate] = useState(today())
   const [narration, setNarration] = useState('')
@@ -431,7 +458,8 @@ export function JournalForm() {
   useEffect(() => {
     const v = existing.data
     if (!v) return
-    setVDate(v.date); setNarration(v.narration ?? '')
+    if (!dupId) setVDate(v.date)
+    setNarration(v.narration ?? '')
     setRows(v.entries.map((e: any) => ({ ledger_id: e.ledger_id, side: Number(e.debit) > 0 ? 'debit' : 'credit', amount: String(Number(e.debit) || Number(e.credit)) })))
   }, [existing.data])
 
@@ -452,7 +480,7 @@ export function JournalForm() {
   useSaveKeys(() => { save() })
   return (
     <div className="mx-auto max-w-2xl">
-      <PageHeader title={id ? 'Edit journal' : 'Journal entry'} subtitle="For adjustments. Total debit must equal total credit." back="/money" />
+      <PageHeader title={id ? 'Edit journal' : 'Journal entry'} subtitle={dupId && existing.data ? `Copy of ${existing.data.number}. Total debit must equal total credit.` : 'For adjustments. Total debit must equal total credit.'} back="/money" />
       <ErrorBox error={error} />
       <Card className="space-y-3 p-5">
         <Field label="Date"><Input type="date" value={vDate} onChange={(e) => setVDate(e.target.value)} /></Field>

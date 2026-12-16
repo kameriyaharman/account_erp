@@ -21,6 +21,7 @@ export const OTHER_KEYS: [string, string][] = [
   ['Ctrl A', 'Save (accept) the entry you are on'],
   ['Ctrl Enter', 'Save, same as Ctrl A'],
   ['F2', 'In any report or ledger: change period (start and end date)'], ['Alt C', 'In a party / account / item box: create a new one'],
+  ['Alt 2', 'On a saved bill or entry: duplicate it (new no., today\'s date)'],
   ['Esc', 'Go back'],
   ['Ctrl K', 'Search or jump anywhere'],
   ['?', 'Show this list'],

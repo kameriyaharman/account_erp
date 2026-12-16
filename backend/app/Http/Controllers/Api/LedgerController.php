@@ -24,27 +24,37 @@ class LedgerController extends Controller
     {
         $this->ensureCan($request, 'masters.view');
 
-        return Ledger::with('group:id,name')
+        $page = Ledger::with('group:id,name,parent_id')
             ->when(! $request->boolean('with_inactive'), fn ($q) => $q->where(fn ($q) => $q->where('is_active', true)->orWhereNull('is_active')))
             ->when($request->type, fn ($q, $t) => $q->whereIn('type', explode(',', $t)))
             ->when($request->search, fn ($q, $s) => $q->where(fn ($q) => $q->where('name', 'like', "%{$s}%")
                 ->orWhere('gstin', 'like', "%{$s}%")->orWhere('phone', 'like', "%{$s}%")))
+            ->when($request->group_id, fn ($q, $g) => $q->whereIn('group_id', app(\App\Services\ReportService::class)->groupIds((int) $g)))
             ->orderBy('name')
             ->paginate((int) $request->input('per_page', 50));
+        // customer or supplier, also for parties in a sub-group (Dealers, Merta City...)
+        $sides = AccountGroup::partySides();
+        $page->getCollection()->each(fn (Ledger $l) => $l->setAttribute('side', $l->type === 'party' ? ($sides[$l->group_id] ?? null) : null));
+
+        return $page;
     }
 
     public function show(Request $request, Ledger $ledger)
     {
         $this->ensureCan($request, 'masters.view');
+        $ledger->load('group');
+        if ($ledger->type === 'party') {
+            $ledger->setAttribute('side', AccountGroup::partySides()[$ledger->group_id] ?? null);
+        }
 
-        return $ledger->load('group');
+        return $ledger;
     }
 
     public function store(Request $request)
     {
         $this->ensureCan($request, 'masters.create');
         $data = $this->validated($request);
-        $data['group_id'] ??= $this->defaultGroup($data);
+        $data['group_id'] = $this->partyGroup($data) ?? $data['group_id'] ?? $this->defaultGroup($data);
         $data['type'] = $this->bankIfOd($data['type'], $data['group_id']);
         $ledger = Ledger::create($data);
         AuditLog::record('created', $ledger, null, $ledger->toArray());
@@ -59,8 +69,12 @@ class LedgerController extends Controller
         if ($ledger->system_code) {
             unset($data['type'], $data['group_id'], $data['tax_head'], $data['tax_side']);
         } else {
+            if ($data['type'] === 'party' && ! empty($data['party_kind'])) {
+                $data['group_id'] = $this->partyGroup(['group_id' => ($data['group_id'] ?? null) ?: $ledger->group_id] + $data) ?? (($data['group_id'] ?? null) ?: $ledger->group_id);
+            }
             $data['type'] = $this->bankIfOd($data['type'], $data['group_id'] ?? $ledger->group_id);
         }
+        unset($data['party_kind']);
         $old = $ledger->toArray();
         $ledger->update($data);
         AuditLog::record('updated', $ledger, $old, $ledger->toArray());
@@ -117,7 +131,8 @@ class LedgerController extends Controller
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100', Rule::unique('account_groups')->where('company_id', app(CurrentCompany::class)->id())],
             'parent_id' => 'required|integer',
-        ]);
+        ], ['name.unique' => 'A group with this name already exists.']);
+        $data['name'] = trim($data['name']);
         $parent = AccountGroup::findOrFail($data['parent_id']);
 
         return response()->json(AccountGroup::create([
@@ -214,6 +229,24 @@ class LedgerController extends Controller
     private function bankIfOd(string $type, ?int $groupId): string
     {
         return $type === 'general' && $groupId && AccountGroup::find($groupId)?->isBankGroup() ? 'bank' : $type;
+    }
+
+    /**
+     * A customer / supplier goes under Sundry Debtors / Creditors or one of their sub-groups.
+     * Returns the main group when the given group is not on the chosen side (or none was given), else null (keep it).
+     */
+    private function partyGroup(array $data): ?int
+    {
+        if (($data['type'] ?? null) !== 'party') {
+            return null;
+        }
+        $want = ($data['party_kind'] ?? 'customer') === 'supplier' ? 'supplier' : 'customer';
+        $gid = $data['group_id'] ?? null;
+        if ($gid && (AccountGroup::partySides()[$gid] ?? null) === $want) {
+            return null;
+        }
+
+        return $this->defaultGroup($data);
     }
 
     private function defaultGroup(array $data): int
