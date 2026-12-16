@@ -6,7 +6,7 @@ import { ApiError, api, post, put } from '../../lib/api'
 import { date } from '../../lib/format'
 import { useAuth } from '../../lib/auth'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, PageHeader, SearchInput, Select, Spinner, Stat, cx } from '../../components/ui'
-import { GstBreakup, ReportButtons, StatusBadge, actionLabel, inr, nice, openFile, plusGst, useFileUrl, waLink, when, withGst } from '../partner/common'
+import { GstBreakup, ReportButtons, StatusBadge, actionLabel, inr, nice, openFile, plusGst, rupees, useFileUrl, waLink, when, withGst } from '../partner/common'
 
 const useInvalidate = () => {
   const qc = useQueryClient()
@@ -282,7 +282,7 @@ export function AdminCommission() {
         {plan && <form onSubmit={savePlan} className="space-y-4">
           <Field label="Plan name"><Input value={plan.name} onChange={(e) => setPlan({ ...plan, name: e.target.value })} required placeholder="ClearTally Yearly" /></Field>
           <div className="grid grid-cols-2 gap-3"><Field label="Price ₹ (before GST)"><Input type="number" step="0.01" value={plan.price} onChange={(e) => setPlan({ ...plan, price: e.target.value })} required /></Field><Field label="Months"><Input type="number" value={plan.months} onChange={(e) => setPlan({ ...plan, months: e.target.value })} required /></Field></div>
-          <Field label="GST %" hint={plan.price ? `Shown as ${plusGst(plan.price)}. Customer pays ${inr(withGst(Number(plan.price), Number(plan.gst_rate ?? 18)).total)}.` : 'Price is shown as "₹2,499/- + GST".'}><Input type="number" step="0.01" value={plan.gst_rate ?? 18} onChange={(e) => setPlan({ ...plan, gst_rate: e.target.value })} required /></Field>
+          <Field label="GST %" hint={plan.price ? `Shown as ${plusGst(plan.price)}. Customer pays ${rupees(withGst(Number(plan.price), Number(plan.gst_rate ?? 18)).total)}.` : 'Price is shown as "₹2,499/- + GST".'}><Input type="number" step="0.01" value={plan.gst_rate ?? 18} onChange={(e) => setPlan({ ...plan, gst_rate: e.target.value })} required /></Field>
           <Field label="Features (one per line)" hint="Shown on the price cards on the home page."><textarea className="min-h-28 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100" value={plan.features ?? ''} onChange={(e) => setPlan({ ...plan, features: e.target.value })} placeholder={'12 months validity\n1 user\nMaximum 2 companies'} /></Field>
           <div className="grid grid-cols-2 gap-3"><Field label="Users (empty = any)"><Input type="number" value={plan.users_limit ?? ''} onChange={(e) => setPlan({ ...plan, users_limit: e.target.value })} /></Field><Field label="Companies (empty = any)"><Input type="number" value={plan.companies_limit ?? ''} onChange={(e) => setPlan({ ...plan, companies_limit: e.target.value })} /></Field></div>
           <div className="flex flex-wrap gap-4 text-sm">

@@ -46,6 +46,7 @@ export default function PayLink() {
             {row('Reference', data.ref)}
             {row('Plan price', inr(data.amount))}
             {row(`GST ${data.gst_rate}%`, inr(data.gst_amount))}
+            {(() => { const r = Math.round((Number(data.total) - Number(data.amount) - Number(data.gst_amount)) * 100) / 100; return r !== 0 ? row('Round off', `${r > 0 ? '+' : '−'}${inr(Math.abs(r))}`) : null })()}
             {row('Total to pay', inr(data.total), true)}
           </div>
           <ErrorBox error={err} />

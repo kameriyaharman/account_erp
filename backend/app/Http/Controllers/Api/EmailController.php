@@ -112,7 +112,7 @@ class EmailController extends Controller
             'business' => 'Gupta Stores', 'customer_code' => 'CT000123', 'email' => 'amit@example.com', 'phone' => '98XXXXXX10', 'mobile' => '98XXXXXX10',
             'trial_ends' => now()->addDays(14)->format('d-m-Y'), 'partner_name' => 'Ravi Sharma', 'partner_code' => 'CTP00012', 'city' => 'Indore',
             'source' => 'Website sign-up', 'reason' => 'PAN photo is not clear', 'plan' => 'ClearTally Professional', 'months' => 12, 'ref' => 'SUB000045',
-            'amount' => EmailNotifier::money(7999), 'gst' => EmailNotifier::money(1439.82), 'total' => EmailNotifier::money(9438.82), 'payment_ref' => 'pay_XXXXXXXX',
+            'amount' => EmailNotifier::money(7999), 'gst' => EmailNotifier::money(1439.82), 'total' => EmailNotifier::money(9439), 'payment_ref' => 'pay_XXXXXXXX',
             'starts_on' => now()->format('d-m-Y'), 'ends_on' => now()->addMonths(12)->subDay()->format('d-m-Y'),
             'title' => 'Commission credited: ₹1,599.80', 'message' => 'Customer Gupta Stores paid for ClearTally Professional.',
             'set_password_url' => $this->notifier->url('/set-password'), 'kyc_url' => $this->notifier->url('/partner/kyc'), 'portal_url' => $this->notifier->url('/partner'),

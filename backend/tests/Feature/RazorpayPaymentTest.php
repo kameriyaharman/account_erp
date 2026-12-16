@@ -29,7 +29,7 @@ class RazorpayPaymentTest extends TestCase
         Http::fake(['api.razorpay.com/v1/orders' => function () use (&$n) {
             $n++;
 
-            return Http::response(['id' => 'order_TEST'.$n, 'amount' => 294882, 'currency' => 'INR', 'status' => 'created']);
+            return Http::response(['id' => 'order_TEST'.$n, 'amount' => 294900, 'currency' => 'INR', 'status' => 'created']);
         }]);
     }
 
@@ -65,9 +65,9 @@ class RazorpayPaymentTest extends TestCase
         // checkout: amount is price + 18% GST, in paise
         $o = $this->as($this->owner)->postJson('/api/v1/my-plan/checkout', ['plan_id' => $basic->id])->assertOk()->json();
         $this->assertSame('rzp_test_abc', $o['key']);
-        $this->assertSame(294882, $o['amount']);
+        $this->assertSame(294900, $o['amount']);
         $this->assertSame('order_TEST1', $o['order_id']);
-        Http::assertSent(fn ($r) => $r->url() === 'https://api.razorpay.com/v1/orders' && $r['amount'] === 294882 && $r['currency'] === 'INR');
+        Http::assertSent(fn ($r) => $r->url() === 'https://api.razorpay.com/v1/orders' && $r['amount'] === 294900 && $r['currency'] === 'INR');
         // asking again reuses the same order
         $this->assertSame('order_TEST1', $this->as($this->owner)->postJson('/api/v1/my-plan/checkout', ['plan_id' => $basic->id])->json('order_id'));
         $this->assertSame(1, Subscription::where('status', 'pending')->count());
@@ -82,7 +82,7 @@ class RazorpayPaymentTest extends TestCase
         $sub = Subscription::where('rzp_order_id', 'order_TEST1')->first();
         $this->assertSame('razorpay', $sub->paid_via);
         $this->assertSame('Razorpay pay_1', $sub->payment_ref);
-        $this->assertEquals(2948.82, $sub->total);
+        $this->assertEquals(2949.0, $sub->total);
         $this->as($this->owner)->getJson('/api/v1/my-plan')->assertJsonPath('status', 'active')->assertJsonPath('plan', 'ClearTally Basic')->assertJsonPath('pending', null);
 
         // the webhook for the same payment does nothing more
@@ -102,7 +102,7 @@ class RazorpayPaymentTest extends TestCase
 
         // link works without login and shows price + GST
         $link = $this->getJson("/api/v1/pay/{$sub->pay_token}")->assertOk()->json();
-        $this->assertEquals(9438.82, $link['total']);
+        $this->assertEquals(9439, $link['total']);
         $this->assertTrue($link['online']);
         $this->getJson('/api/v1/pay/wrong-token')->assertNotFound();
         $o = $this->postJson("/api/v1/pay/{$sub->pay_token}/order")->assertOk()->json();

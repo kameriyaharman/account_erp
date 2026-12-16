@@ -103,7 +103,7 @@ class EmailNotificationsTest extends TestCase
         $this->as($this->admin)->postJson('/api/v1/admin/email/test', ['to' => 'me@example.com'])->assertStatus(422);
         $this->setUpResend();
         $p = $this->as($this->admin)->postJson('/api/v1/admin/email/templates/payment_received/preview', ['subject' => 'Paid {total}', 'body' => 'Hi <b>{plan}</b>'])->assertOk()->json();
-        $this->assertSame('Paid ₹9,438.82', $p['subject']);
+        $this->assertSame('Paid ₹9,439.00', $p['subject']);
         $this->assertStringContainsString('Hi &lt;b&gt;ClearTally Professional&lt;/b&gt;', $p['html']);
         $this->as($this->admin)->postJson('/api/v1/admin/email/test', ['to' => 'me@example.com', 'key' => 'payment_link'])->assertOk()->assertJsonPath('id', 'msg_1');
         $this->assertSame(['[Test] Pay for your ClearTally plan: ClearTally Professional'], $this->sentTo('me@example.com'));
