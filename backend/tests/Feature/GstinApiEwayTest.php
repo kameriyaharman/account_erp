@@ -202,7 +202,10 @@ class GstinApiEwayTest extends TestCase
             ->assertUnprocessable()->assertJsonPath('message', fn ($m) => str_contains($m, 'code 108'));
         $this->api('POST', "vouchers/{$v['id']}/eway/generate", ['vehicle_no' => 'MH12AB1234'])->assertOk()->assertJsonPath('meta.eway.ewb_no', '351000000123');
         Http::assertSent(fn ($r) => $r->url() === 'https://gstinapi.in/v1/ewaybill' && $r->header('x-api-key')[0] === 'gak_test_123456'
-            && $r['gstin_username'] === 'ravi_cis' && $r['payload']['docNo'] === $v['number'] && ! isset($r['test_mode']));
+            && $r['gstin_username'] === 'ravi_cis' && $r['payload']['docNo'] === $v['number'] && ! isset($r['test_mode'])
+            // API field names, not the bulk-upload file's (NIC errors 614, 371, 372)
+            && $r['payload']['transactionType'] === 1 && $r['payload']['actFromStateCode'] > 0 && $r['payload']['actToStateCode'] > 0
+            && ! isset($r['payload']['transType']) && ! isset($r['payload']['actualFromStateCode']));
         $this->api('POST', "vouchers/{$v['id']}/eway/cancel", ['reason' => 2, 'remark' => 'Order cancelled'])->assertOk()->assertJsonPath('meta.eway.status', 'CNL');
 
         $this->assertSame(3, ApiCall::count());

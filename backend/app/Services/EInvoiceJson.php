@@ -106,7 +106,7 @@ class EInvoiceJson
             'SellerDtls' => array_filter([
                 'Gstin' => $company->gstin, 'LglNm' => $company->legal_name ?: $company->name, 'TrdNm' => $company->name,
                 'Addr1' => $this->addr($company->address), 'Addr2' => $this->addr2($company->address), 'Loc' => $this->loc($company->city, $company->address, $company->state_code),
-                'Pin' => $sellerPin, 'Stcd' => $company->state_code, 'Ph' => $this->phone($company->phone), 'Em' => $company->email,
+                'Pin' => $sellerPin, 'Stcd' => $company->state_code ?: ($company->gstin ? substr($company->gstin, 0, 2) : null), 'Ph' => $this->phone($company->phone), 'Em' => $company->email,
             ], fn ($x) => $x !== null && $x !== ''),
             'BuyerDtls' => array_filter([
                 'Gstin' => $buyerGstin, 'LglNm' => $v->party_name ?: $v->party?->name, 'TrdNm' => $v->party?->name, 'Pos' => $pos,
