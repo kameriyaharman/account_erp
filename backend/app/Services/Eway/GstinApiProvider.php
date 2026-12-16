@@ -81,12 +81,13 @@ class GstinApiProvider implements EwayProvider
     public function generate(EwayAccount $account, array $bill): array
     {
         $d = $this->call($account, 'generate', '/v1/ewaybill', ['payload' => $bill], $bill['docNo'] ?? null);
-        if (self::text($d['ewaybill_no'] ?? $d['data']['ewaybill_no'] ?? '') === '') {
+        $no = self::pick($d, ['ewaybill_no', 'ewayBillNo', 'EwbNo', 'ewb_no']);
+        if ($no === null) {
             throw new EwayException('The e-way bill server answered without an e-way bill no. Press "Check e-way status" or try again in a minute: a retry does not make a second one.', null, true);
         }
 
-        return ['ewb_no' => self::text($d['ewaybill_no'] ?? $d['data']['ewaybill_no'] ?? ''), 'ewb_date' => self::text($d['ewaybill_date'] ?? null) ?: now()->format('d/m/Y'),
-            'valid_upto' => self::text($d['valid_upto'] ?? null) ?: null, 'distance' => self::portalDistance($d), 'raw' => $d];
+        return ['ewb_no' => $no, 'ewb_date' => self::pick($d, ['ewaybill_date', 'ewayBillDate', 'EwbDt']) ?? now()->format('d/m/Y'),
+            'valid_upto' => self::pick($d, ['valid_upto', 'validUpto', 'ewaybill_valid_upto', 'EwbValidTill', 'valid_till']), 'distance' => self::portalDistance($d), 'raw' => $d];
     }
 
     public function cancel(EwayAccount $account, string $ewbNo, int $reasonCode, string $remark): array
@@ -99,9 +100,29 @@ class GstinApiProvider implements EwayProvider
     public function status(EwayAccount $account, string $ewbNo): array
     {
         $d = $this->call($account, 'details', '/v1/ewaybill/details', ['ewaybill_no' => $ewbNo], $ewbNo);
-        $x = $d['details'] ?? [];
 
-        return ['status' => $x['status'] ?? 'ACT', 'valid_upto' => $x['validUpto'] ?? null, 'raw' => $x];
+        return ['status' => self::pick($d, ['status', 'ewaybill_status']) ?? 'ACT', 'valid_upto' => self::pick($d, ['validUpto', 'valid_upto', 'ewaybill_valid_upto', 'EwbValidTill', 'valid_till']),
+            'distance' => self::portalDistance($d), 'raw' => $d['details'] ?? $d];
+    }
+
+    /** First non-empty value for any of these keys, at any level of the answer (gstinapi nests some fields under data / details). */
+    public static function pick(array $d, array $keys): ?string
+    {
+        $want = array_map('strtolower', $keys);
+        $found = [];
+        $walk = function (array $a) use (&$walk, &$found, $want) {
+            foreach ($a as $k => $v) {
+                if (is_array($v)) {
+                    $walk($v);
+                } elseif (is_scalar($v) && trim((string) $v) !== '' && ($i = array_search(strtolower((string) $k), $want, true)) !== false) {
+                    $found[$i] ??= trim((string) $v);
+                }
+            }
+        };
+        $walk($d);
+        ksort($found);
+
+        return $found ? reset($found) : null;
     }
 
     /** Not needed: generate answers with the existing bill (already_existed) when the document was filed before. */
@@ -223,7 +244,7 @@ class GstinApiProvider implements EwayProvider
             '/pin\s*-?\s*(?:to\s*-?\s*)?pin[^0-9"]{0,30}?(\d{1,4})\s*km/i',
             '/distance\s+between[^0-9"]{0,60}?\bis\b[^0-9"]{0,10}(\d{1,4})/i',
             '/calc(?:ulated)?\s+distance[^0-9"]{0,15}(\d{1,4})/i',
-            '/"(?:actualDist|actual_distance|pin_distance|calculated_distance|portal_distance)"\s*:\s*"?(\d{1,4})/i',
+            '/"(?:actualDist|actual_distance|pin_distance|calculated_distance|portal_distance|transDistance|distance)"\s*:\s*"?(\d{1,4})/i',
         ];
         foreach ($patterns as $re) {
             if (preg_match($re, $text, $m) && (int) $m[1] > 0) {

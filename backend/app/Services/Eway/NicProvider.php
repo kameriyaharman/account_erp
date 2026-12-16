@@ -75,7 +75,7 @@ class NicProvider implements EwayProvider
     {
         $d = $this->call($account, 'GET', '/ewayapi/v1.03/ewayapi/GetEwayBill?ewbNo='.urlencode($ewbNo));
 
-        return ['status' => $d['status'] ?? 'ACT', 'valid_upto' => $d['validUpto'] ?? null, 'raw' => $d];
+        return ['status' => $d['status'] ?? 'ACT', 'valid_upto' => $d['validUpto'] ?? null, 'distance' => (int) ($d['actualDist'] ?? 0) ?: null, 'raw' => $d];
     }
 
     public function findByDocument(EwayAccount $account, string $docType, string $docNo): ?array
