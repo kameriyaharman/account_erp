@@ -41,7 +41,11 @@ function Qr({ text, className = 'size-24', dark = '#0d2d57' }: { text: string; c
 const upiUrl = (upi: string, name: string, amount: number) => `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(name)}&am=${amount.toFixed(2)}&cu=INR`
 
 /** A4-style GST invoice used for sales, purchases, credit and debit notes. Prints cleanly with Ctrl+P. */
-export function InvoiceDocument({ v, company: own }: { v: any; company: Company | null }) {
+/** Copy label printed under the title of a sale invoice (GST rule 48: original, duplicate, triplicate). */
+export const COPY_LABELS: [string, string][] = [['original', 'Original for recipient'], ['duplicate', 'Duplicate for transporter'], ['triplicate', 'Triplicate for supplier']]
+
+export function InvoiceDocument({ v, company: own, copy = 'original' }: { v: any; company: Company | null; copy?: string }) {
+  const copyLabel = (COPY_LABELS.find((c) => c[0] === copy) ?? COPY_LABELS[0])[1]
   const p: Print = v.print ?? {}
   const company = (p.company ?? own) as Company | null
   const igst = n(v.igst) > 0
@@ -91,7 +95,7 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
   // like Tally: a bill with an e-way bill prints the e-way bill on the next page
   const ewbPage = eway?.ewb_no && eway.status !== 'CNL' && <EwayBillPage {...{ v, company, party, ship, shipState, goods, eway }} />
   if (p.layout === 'classic') {
-    return <><ClassicInvoice {...{ v, p, company, title, sales, party, goods, taxedCharges, afterCharges, totalQty, goodsTaxable, goodsTax, totalTax, igst, ship, shipState, hasShip, einv, eway, fx, fm, cv, exportNote, noLabel, third, extras }} />{ewbPage}</>
+    return <><ClassicInvoice {...{ v, p, company, title, sales, party, goods, taxedCharges, afterCharges, totalQty, goodsTaxable, goodsTax, totalTax, igst, ship, shipState, hasShip, einv, eway, fx, fm, cv, exportNote, noLabel, third, extras, copyLabel }} />{ewbPage}</>
   }
 
   return (<>
@@ -131,7 +135,7 @@ export function InvoiceDocument({ v, company: own }: { v: any; company: Company 
           </div>
           <div className="text-right">
             <p className="font-display text-[26px] font-extrabold uppercase leading-none tracking-tight text-[var(--inv1)]">{title}</p>
-            {v.type === 'sales' && <p className="mt-1 text-[11px] font-semibold uppercase tracking-[.18em] text-[var(--inv2)]">Original for recipient</p>}
+            {v.type === 'sales' && <p className="mt-1 text-[11px] font-semibold uppercase tracking-[.18em] text-[var(--inv2)]">{copyLabel}</p>}
           </div>
         </div>
 
@@ -438,7 +442,7 @@ function ClassicInvoice(x: any) {
             <div>
               {einv?.irn && <span className="mb-1.5 inline-block rounded-md border border-black px-2.5 py-0.5 text-[12px] font-bold">E-Invoice</span>}
               <p className="text-[26px] font-extrabold uppercase leading-none">{title}</p>
-              {v.type === 'sales' && <p className="mt-1.5">Original for Recipient</p>}
+              {v.type === 'sales' && <p className="mt-1.5">{x.copyLabel}</p>}
             </div>
             {einv?.signed_qr && <Qr text={einv.signed_qr} className="size-28 print:size-[28mm]" dark="#000000" />}
           </div>

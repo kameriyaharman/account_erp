@@ -635,27 +635,51 @@ export function Outstanding() {
   const { to, bar } = usePeriod(true)
   const { data } = useQuery({ queryKey: ['outstanding', kind, to], queryFn: () => api(`/reports/outstanding/${kind}`, { query: { to } }) })
   const title = kind === 'receivable' ? 'Sundry debtors' : 'Sundry creditors'
+  // sub-groups (Customers, Dealers, a city...): pick one, or see the list group by group with totals
+  const [group, setGroup] = useState('')
+  const [byGroup, setByGroup] = useState(false)
+  const all: any[] = Array.isArray(data) ? data : []
+  const groupNames = [...new Set(all.map((r) => r.group ?? ''))].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b)))
+  const hasGroups = groupNames.some((g) => g !== '')
+  const rows = group ? all.filter((r) => (r.group ?? '') === (group === '-' ? '' : group)) : all
+  const total = (rs: any[]) => Math.round(rs.reduce((s: number, r: any) => s + r.balance, 0) * 100) / 100
+  const other = kind === 'receivable' ? 'Other debtors' : 'Other creditors'
+  const sections: [string, any[]][] = byGroup && !group ? groupNames.map((g) => [g || other, all.filter((r) => (r.group ?? '') === g)]) : [['', rows]]
+  const row = (r: any) => (
+    <tr key={r.ledger_id} className="border-t border-slate-100 hover:bg-slate-50/70">
+      <td className="px-4"><Link to={`/reports/ledger/${r.ledger_id}`} className="hover:text-brand-700 hover:underline">{r.name}</Link>{r.city && <span className="ml-1.5 text-xs text-slate-400">{r.city}</span>}</td>
+      <td className="no-print px-3">{r.phone && r.balance > 0 && kind === 'receivable' && <a href={`https://wa.me/${r.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Namaste, a payment of ₹${money(r.balance)} is pending. Kindly arrange. Thank you.`)}`} target="_blank" className="text-emerald-700">{r.phone} · Remind</a>}{r.phone && !(r.balance > 0 && kind === 'receivable') && r.phone}</td>
+      <td className="no-print px-3">{r.balance <= 0 ? <Badge tone="slate">Advance</Badge> : r.overdue_days > 0 ? <Badge tone={r.overdue_days > 45 ? 'red' : 'amber'}>{r.overdue_days} days</Badge> : <Badge tone="green">Not due</Badge>}</td>
+      <td className="px-4 text-right num">{amt(r.balance)}</td>
+    </tr>
+  )
   return (
     <div>
       <PageHeader title={kind === 'receivable' ? 'Sundry debtors (who owes me)' : 'Sundry creditors (whom I owe)'} back="/reports" actions={<Actions />} />
       {bar}
       <p className="no-print -mt-2 mb-3 text-xs text-slate-500">Same as the balance sheet. (-) means {kind === 'receivable' ? 'you got an advance from this customer' : 'you paid this supplier in advance'}.</p>
+      {hasGroups && (
+        <div className="no-print mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-slate-600">Group</span>
+          <div className="w-full sm:w-64"><Select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Group">
+            <option value="">All groups ({all.length})</option>
+            {groupNames.map((g) => <option key={g || '-'} value={g || '-'}>{g || other} ({all.filter((r) => (r.group ?? '') === g).length})</option>)}
+          </Select></div>
+          {!group && <label className="flex items-center gap-2 text-slate-700"><input type="checkbox" checked={byGroup} onChange={(e) => setByGroup(e.target.checked)} className="size-4 accent-brand-700" /> Show group-wise with totals</label>}
+        </div>
+      )}
       {!data ? <Spinner /> : (
         <Card className="print-area print-black overflow-x-auto text-slate-900">
-          <PrintHead title={title} sub={`As at ${date(to)}`} />
+          <PrintHead title={group ? `${title}: ${group === '-' ? other : group}` : title} sub={`As at ${date(to)}`} />
           <table className="w-full min-w-[600px] text-sm [&_td]:py-2.5">
             <thead className="bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-700"><tr><th className="px-4 py-2.5">Party</th><th className="no-print px-3">Phone</th><th className="no-print px-3">Overdue</th><th className="px-4 text-right">Amount ₹</th></tr></thead>
-            <tbody>
-              {data.map((r: any) => (
-                <tr key={r.ledger_id} className="border-t border-slate-100 hover:bg-slate-50/70">
-                  <td className="px-4"><Link to={`/reports/ledger/${r.ledger_id}`} className="hover:text-brand-700 hover:underline">{r.name}</Link></td>
-                  <td className="no-print px-3">{r.phone && r.balance > 0 && kind === 'receivable' && <a href={`https://wa.me/${r.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Namaste, a payment of ₹${money(r.balance)} is pending. Kindly arrange. Thank you.`)}`} target="_blank" className="text-emerald-700">{r.phone} · Remind</a>}{r.phone && !(r.balance > 0 && kind === 'receivable') && r.phone}</td>
-                  <td className="no-print px-3">{r.balance <= 0 ? <Badge tone="slate">Advance</Badge> : r.overdue_days > 0 ? <Badge tone={r.overdue_days > 45 ? 'red' : 'amber'}>{r.overdue_days} days</Badge> : <Badge tone="green">Not due</Badge>}</td>
-                  <td className="px-4 text-right num">{amt(r.balance)}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot className="border-t-2 border-slate-800 bg-slate-50 font-bold"><tr><td className="px-4">Total</td><td colSpan={2} className="no-print" /><td className="px-4 text-right num">{amt(Math.round(data.reduce((s: number, r: any) => s + r.balance, 0) * 100) / 100)}</td></tr></tfoot>
+            {sections.map(([name, rs]) => (
+              <tbody key={name || 'all'}>
+                {name && <tr className="border-t border-slate-200 bg-slate-50/80"><td className="px-4 font-bold" colSpan={3}>{name} <span className="font-normal text-slate-500">({rs.length})</span></td><td className="px-4 text-right font-bold num">{amt(total(rs))}</td></tr>}
+                {rs.map(row)}
+              </tbody>
+            ))}
+            <tfoot className="border-t-2 border-slate-800 bg-slate-50 font-bold"><tr><td className="px-4">Total</td><td colSpan={2} className="no-print" /><td className="px-4 text-right num">{amt(total(rows))}</td></tr></tfoot>
           </table>
         </Card>
       )}

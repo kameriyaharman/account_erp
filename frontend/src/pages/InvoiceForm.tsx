@@ -54,7 +54,10 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const existing = useQuery({ queryKey: ['voucher', id], queryFn: () => api(`/vouchers/${id}`), enabled: !!id })
   const [params] = useSearchParams()
   const fromId = !id ? params.get('from') : null
-  const source = useQuery({ queryKey: ['voucher', fromId], queryFn: () => api(`/vouchers/${fromId}`), enabled: !!fromId })
+  // "Duplicate" on a saved bill (like Tally's Duplicate Vch): same party, lines and charges, new no. and today's date
+  const dupId = !id && !fromId ? params.get('dup') : null
+  const srcId = fromId ?? dupId
+  const source = useQuery({ queryKey: ['voucher', srcId], queryFn: () => api(`/vouchers/${srcId}`), enabled: !!srcId })
 
   const [partyId, setPartyId] = useState<number | null>(null)
   const [partyUnlocked, setPartyUnlocked] = useState(false)
@@ -100,19 +103,23 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     const v = existing.data ?? source.data
     if (!v) return
     setPartyId(v.party_ledger_id); setPos(v.place_of_supply ?? ''); setNarration(v.narration ?? '')
-    if (copy) {
+    if (copy && dupId) {
+      // a duplicate: the supplier's bill no. / reference is not copied (it is a new bill)
+      setRefNo(''); setRefDate('')
+    } else if (copy) {
       // made from a quotation / order: same lines and party, new number and today's date, source no. as reference (an order's no. as order no.)
       if (v.type === 'sales_order' || v.type === 'purchase_order') { setRefNo(v.reference_no ?? ''); setRefDate(v.reference_date ?? '') } else { setRefNo(v.number ?? ''); setRefDate(v.date ?? '') }
     } else {
       setVDate(v.date); setRefNo(v.reference_no ?? ''); setRefDate(v.reference_date ?? ''); setNumber(v.number ?? '')
     }
     const { converted_to: _c, source: _s, einvoice: _e, ...m } = v.meta ?? {}
-    setMeta(copy ? { ship_to: m.ship_to, bank_ledger_id: m.bank_ledger_id, ...(m.terms !== undefined ? { terms: m.terms } : {}), ...(m.terms_hide ? { terms_hide: true } : {}), ...(m.cash_customer ? { cash_customer: m.cash_customer } : {}),
+    setMeta(copy && dupId ? { ship_to: m.ship_to, bank_ledger_id: m.bank_ledger_id, currency: m.currency, export: m.export, ...(m.terms !== undefined ? { terms: m.terms } : {}), ...(m.terms_hide ? { terms_hide: true } : {}), ...(m.cash_customer ? { cash_customer: m.cash_customer } : {}), ...(m.dispatched_through ? { dispatched_through: m.dispatched_through } : {}), ...(m.destination ? { destination: m.destination } : {}) }
+      : copy ? { ship_to: m.ship_to, bank_ledger_id: m.bank_ledger_id, ...(m.terms !== undefined ? { terms: m.terms } : {}), ...(m.terms_hide ? { terms_hide: true } : {}), ...(m.cash_customer ? { cash_customer: m.cash_customer } : {}),
       ...(v.type === 'sales_order' || v.type === 'purchase_order' ? { order_no: v.number, order_date: v.date } : m.order_no ? { order_no: m.order_no, order_date: m.order_date } : {}) } : (v.meta ?? {}))
     setShowBal(!!m.show_balance)
     if (m.tds) { setTdsOn(true); setTdsAmt(String(m.tds.amount)); if (m.tds.section) setTdsSection(m.tds.section) }
     if (m.ship_to) { setShipOn(true); setShip({ ...noShip, ...noNulls(m.ship_to) }) }
-    if (m.einvoice || m.eway) { setEdocOn(true); setEdoc({ ...noEDoc, ...noNulls(m.einvoice ?? {}), ...noNulls(m.eway ?? {}) }) }
+    if (!copy && (m.einvoice || m.eway)) { setEdocOn(true); setEdoc({ ...noEDoc, ...noNulls(m.einvoice ?? {}), ...noNulls(m.eway ?? {}) }) }
     setCharges(v.items.filter((i: any) => i.line_kind === 'charge').map((i: any) => ({ key: seq++, name: i.description, amount: String(Math.abs(Number(i.rate))), minus: Number(i.rate) < 0, gst: i.tax_category === 'taxable' ? String(Number(i.gst_rate)) : '', ledger_id: i.ledger_id ?? null })))
     // a foreign-currency bill: show the rates as typed (in that currency), not the rupee value
     const fcr: (number | null)[] = m.currency?.fc_rates ?? []
@@ -124,7 +131,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
 
   // Settings > Invoice: terms off -> a new bill starts with "Don't print" (can still be turned on for one bill)
   useEffect(() => {
-    if (id || fromId || !company?.settings?.terms_off) return
+    if (id || srcId || !company?.settings?.terms_off) return
     setMeta((m) => (m.terms_hide !== undefined || typeof m.terms === 'string' ? m : { ...m, terms_hide: true }))
   }, [company?.id, company?.settings?.terms_off])
 
@@ -139,7 +146,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const distHint = `Leave empty: the e-way bill portal fills its exact PIN-to-PIN km${km ? ` (rough guess about ${km} km)` : ''}. Type a km only if your route is different.`
   // a customer with a saved ship-to address: use it on new bills
   useEffect(() => {
-    if (id || fromId || !party) return
+    if (id || srcId || !party) return
     const st = party.ship_to
     if (st?.address) { setShipOn(true); setShip({ ...noShip, ...noNulls(st as Record<string, unknown>) } as Ship) } else { setShipOn(false); setShip(noShip) }
   }, [partyId])
@@ -263,7 +270,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
 
   useSaveKeys(() => { if (!busy) save() })
 
-  if ((id && existing.isLoading) || (fromId && source.isLoading)) return <Spinner />
+  if ((id && existing.isLoading) || (srcId && source.isLoading)) return <Spinner />
   const itemOptions = items.map((i) => ({ id: i.id, label: i.name, sub: [i.hsn_sac && `HSN ${i.hsn_sac}`, `GST ${Number(i.gst_rate)}%`, `₹${money(i[cfg.priceField])}`].filter(Boolean).join(' · ') }))
 
   // Enter moves field to field (Tally style); Enter on the empty last line ends the items and goes to the note
@@ -279,7 +286,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
 
   return (
     <div data-enter-nav="" onKeyDown={onEnter}>
-      <PageHeader title={(id ? 'Edit ' : 'New ') + cfg.title.toLowerCase()} subtitle={id ? existing.data?.number : `No. ${number || nextNo.data?.number || '…'}${source.data ? ` · from ${VOUCHER_LABEL[source.data.type].toLowerCase()} ${source.data.number}` : ''}`} back={cfg.base} />
+      <PageHeader title={(id ? 'Edit ' : 'New ') + cfg.title.toLowerCase()} subtitle={id ? existing.data?.number : `No. ${number || nextNo.data?.number || '…'}${source.data ? ` · ${dupId ? 'copy of' : 'from'} ${VOUCHER_LABEL[source.data.type].toLowerCase()} ${source.data.number}` : ''}`} back={cfg.base} />
       {noGst && (
         <div className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
           {salesSide ? `Your business is ${company?.gst_type === 'composition' ? 'under the composition scheme' : 'not registered for GST'}, so no GST is added. The bill prints as "Bill of Supply".` : `This supplier is ${pg === 'composition' ? 'under composition' : 'not registered for GST'}, so their bill has no GST.`}

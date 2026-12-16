@@ -417,14 +417,28 @@ class ReportService
         }
         $sign = $kind === 'receivable' ? 1 : -1;
         $moves = $this->movements(null, $asOf);
+        // the sub-group right under Sundry Debtors / Creditors that each ledger sits in (Customers, Dealers, a city...)
+        $groups = AccountGroup::get(['id', 'parent_id', 'name'])->keyBy('id');
+        $top = function (int $gid) use ($groups, $root) {
+            for ($g = $groups->get($gid), $n = 0; $g && $n < 20; $g = $groups->get($g->parent_id), $n++) {
+                if ((int) $g->parent_id === (int) $root->id) {
+                    return $g;
+                }
+            }
 
-        return Ledger::whereIn('group_id', $this->groupIds($root->id))->orderBy('name')->get()->map(function (Ledger $l) use ($moves, $asOf, $sign) {
+            return null;
+        };
+
+        return Ledger::whereIn('group_id', $this->groupIds($root->id))->orderBy('name')->get()->map(function (Ledger $l) use ($moves, $asOf, $sign, $top) {
             $m = $moves->get($l->id);
             $bal = round($sign * ((float) $l->opening_balance + ($m ? $m->debit - $m->credit : 0)), 2);
             $oldestDue = $bal > 0 ? Voucher::where('party_ledger_id', $l->id)->where('status', 'posted')->whereNotNull('due_date')
                 ->where('due_date', '<', $asOf)->min('due_date') : null;
 
-            return ['ledger_id' => $l->id, 'name' => $l->name, 'phone' => $l->phone, 'balance' => $bal,
+            $sub = $top($l->group_id);
+
+            return ['ledger_id' => $l->id, 'name' => $l->name, 'phone' => $l->phone, 'city' => $l->city, 'balance' => $bal,
+                'group_id' => $sub?->id, 'group' => $sub?->name,
                 'overdue_days' => $oldestDue ? Carbon::parse($oldestDue)->diffInDays(Carbon::parse($asOf)) : 0];
         })->filter(fn ($r) => $r['balance'] != 0)->sortByDesc('balance')->values();
     }

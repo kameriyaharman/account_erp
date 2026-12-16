@@ -48,6 +48,26 @@ class AccountGroup extends Model
         return false;
     }
 
+    /**
+     * Group id => 'customer' (under Sundry Debtors) or 'supplier' (under Sundry Creditors), sub-groups included.
+     * A party in a sub-group like "Dealers" or "Merta City" is still a customer or supplier.
+     */
+    public static function partySides(): array
+    {
+        $groups = static::get(['id', 'parent_id', 'system_code'])->keyBy('id');
+        $sides = [];
+        foreach ($groups as $g) {
+            for ($x = $g, $n = 0; $x && $n < 20; $x = $groups->get($x->parent_id), $n++) {
+                if ($x->system_code === 'sundry_debtors' || $x->system_code === 'sundry_creditors') {
+                    $sides[$g->id] = $x->system_code === 'sundry_creditors' ? 'supplier' : 'customer';
+                    break;
+                }
+            }
+        }
+
+        return $sides;
+    }
+
     /** Top-level (primary) group this group sits under. */
     public function primary(): AccountGroup
     {
