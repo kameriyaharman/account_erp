@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Download, Upload } from 'lucide-react'
+import { AlertTriangle, Download, Upload } from 'lucide-react'
 import { ApiError, download, post, upload } from '../lib/api'
 import { fyStart, today } from '../lib/format'
 import { Button, Card, ErrorBox, Field, Input, PageHeader } from '../components/ui'
@@ -93,6 +93,7 @@ export default function DataTools() {
           const row = (total.by_type[t] ??= { imported: 0, cancelled: 0, skipped: 0, failed: 0 })
           for (const k of ['imported', 'cancelled', 'skipped', 'failed']) row[k] += c[k] ?? 0
         }
+        for (const k of ['first_date', 'last_date', 'books_begin', 'warnings']) if (r[k] !== undefined) total[k] = r[k]
       }
       setResult(total)
       qc.invalidateQueries()
@@ -110,7 +111,7 @@ export default function DataTools() {
           <li>In Tally open <b>Display More Reports → Day Book</b> (for entries) or <b>List of Accounts</b> (for masters).</li>
           <li>Press <b>Alt+E</b> (Export), choose format <b>XML (Data Interchange)</b>, and export.</li>
           <li>Best: export <b>Masters + Transactions together</b>. A Day Book file alone also works: accounts it names are created for you, and you can check their group after.</li>
-          <li>Opening balances in Tally are as on the first day of your Tally books. So export entries from that first day (press <b>F2</b> in the Day Book and set the period), or import each year's file, older or newer first. Otherwise balances will not match Tally.</li>
+          <li>Opening balances in Tally are as on the first day of your Tally books. So in the Day Book press <b>F2</b> and set the period <b>from that first day up to today</b> before you export (Tally exports only the period shown), or import each year's file, older or newer first. Otherwise balances will not match Tally.</li>
           <li>Uploading the same file twice never creates duplicates.</li>
         </ol>
         <input ref={fileRef} type="file" accept=".xml,.zip,.txt" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
@@ -147,6 +148,8 @@ export default function DataTools() {
 }
 
 /** What the Tally import did: totals, a count per voucher type (to match with Tally), and a report of what failed. */
+const dmy = (d?: string) => (d ? d.slice(0, 10).split('-').reverse().join('-') : '')
+
 function ImportResult({ result }: { result: any }) {
   const types = Object.entries<any>(result.by_type ?? {}).sort((a, b) => a[0].localeCompare(b[0]))
   const problems: any[] = result.problems ?? []
@@ -166,6 +169,15 @@ function ImportResult({ result }: { result: any }) {
   return (
     <div className="mt-4 space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-3 text-sm text-slate-800">
       <p className="font-medium text-emerald-800">Import finished. {result.ledgers} accounts, {result.groups} groups, {result.items} items and {result.units} units are in.</p>
+      {result.books_begin && (
+        <p className="text-slate-700">
+          {result.first_date ? <>Entries in this file: <b>{dmy(result.first_date)}</b> to <b>{dmy(result.last_date)}</b>. </> : null}
+          Opening balances are taken as on <b>{dmy(result.books_begin)}</b> (books begin).
+        </p>
+      )}
+      {result.warnings?.map((w: string, i: number) => (
+        <div key={i} className="flex gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 font-medium text-amber-900"><AlertTriangle className="mt-0.5 size-4 shrink-0" /><p>{w}</p></div>
+      ))}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {stat('Entries imported', result.vouchers, 'border-emerald-200 text-emerald-800')}
         {stat('Cancelled (kept as cancelled)', result.cancelled, 'border-slate-200 text-slate-700')}

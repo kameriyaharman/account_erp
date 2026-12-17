@@ -147,6 +147,10 @@ class TallyService
         $summary['problems'] = array_slice($summary['problems'], 0, 500);
         $summary['auto_items'] = array_slice($this->autoItems, 0, 200);
         $summary['items'] += count($this->autoItems);
+        if ($voucherDates === null) { // the whole file came in one go
+            $dates = array_filter(array_map(fn ($v) => preg_match('/^\d{8}$/', $d = trim((string) $v->DATE)) ? $d : null, $byKind['VOUCHER']));
+            $summary += $this->periodCheck($dates ? min($dates) : null, $dates ? max($dates) : null);
+        }
 
         return $summary;
     }
@@ -464,8 +468,8 @@ class TallyService
     }
 
     /**
-     * If Tally data starts before our books, move the books-begin date back: while the books are empty, or when
-     * every entry in them came from Tally too (e.g. this year was imported first, last year's file comes next).
+     * If Tally data starts before our books, move the books-begin date back (e.g. this year was imported first, or the
+     * company was made here for this year and last year's Tally file comes next).
      * Tally's opening balances are as on its own books-begin date, so the earlier year must come in for them to match.
      */
     public function widenBooks(array $tallyDates): void
@@ -475,14 +479,36 @@ class TallyService
         if (! $dates) {
             return;
         }
-        $ownEntries = Voucher::where(fn ($q) => $q->whereNull('meta')->orWhereNull('meta->source')->orWhere('meta->source', '!=', 'tally'))->exists();
-        if ($ownEntries) {
-            return;
-        }
+        // Entries typed here are all on or after books-begin, so an earlier start keeps their balances the same; Tally's
+        // openings replace the ones typed for the same accounts. Without this, the older year's entries would fail.
         $earliest = Company::fyStartFor(min($dates));
         if ($earliest->lt($company->books_begin)) {
             $company->update(['books_begin' => $earliest]);
         }
+    }
+
+    /**
+     * Which dates the file's entries cover, and a warning when it cannot match Tally: no entries at all, or entries that
+     * stop well before today (Tally exports only the period set with F2, often last year's).
+     *
+     * @return array{first_date: ?string, last_date: ?string, books_begin: string, warnings: list<string>}
+     */
+    public function periodCheck(?string $firstYmd, ?string $lastYmd): array
+    {
+        $first = $firstYmd ? $this->date($firstYmd) : null;
+        $last = $lastYmd ? $this->date($lastYmd) : null;
+        $begin = Carbon::parse($this->current->require()->books_begin);
+        $dmy = fn (string|Carbon $d) => Carbon::parse($d)->format('d-m-Y');
+        $warnings = [];
+        if (! $last) {
+            $warnings[] = 'This file has accounts and items but no entries (vouchers), so balances show only the opening balance. To bring the entries: in Tally open the Day Book, press F2, set the period from '
+                .$dmy($begin).' to '.$dmy(now()).', press Alt+E and export as XML (Data Interchange). Then upload that file here.';
+        } elseif (Carbon::parse($last)->lt(now()->subDays(31)->startOfDay())) {
+            $warnings[] = 'This file has entries only up to '.$dmy($last).'. Entries after that date are not in the file, so they are not in ClearTally yet. In Tally open the Day Book, press F2, set the period from '
+                .$dmy($begin).' to '.$dmy(now()).', export again and upload it here. Entries already in are not added twice.';
+        }
+
+        return ['first_date' => $first, 'last_date' => $last, 'books_begin' => $begin->toDateString(), 'warnings' => $warnings];
     }
 
     private function date(string $value): ?string

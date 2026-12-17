@@ -111,6 +111,8 @@ class TallyTest extends TestCase
             $sum['cancelled'] += $r['cancelled'];
         }
         $this->assertSame(['vouchers' => 4, 'cancelled' => 1], $sum);
+        $this->assertArrayHasKey('warnings', $r); // the last step tells which dates the file covers
+        $this->assertNotNull($r['last_date']);
         $this->assertEquals(0, $this->withHeaders($h)->getJson('/api/v1/reports/trial-balance?to=2027-03-31')->json('difference'));
     }
 
@@ -129,6 +131,36 @@ class TallyTest extends TestCase
         $res = $this->upload($h, $wrap($pay('p0', '20250510')))->assertOk()->json();
         $this->assertSame(1, $res['vouchers']);
         $this->assertSame('2025-04-01', substr((string) $this->withHeaders($h)->getJson('/api/v1/company')->json('company.books_begin'), 0, 10));
+    }
+
+    public function test_last_year_tally_file_after_own_entries_and_period_warnings(): void
+    {
+        $h = $this->company('own@example.com');
+        $bank = $this->withHeaders($h)->postJson('/api/v1/ledgers', ['name' => 'SBI Current', 'type' => 'bank'])->json('id');
+        $cash = collect($this->withHeaders($h)->getJson('/api/v1/ledgers?type=cash')->json('data'))->first()['id'];
+        $this->withHeaders($h)->postJson('/api/v1/vouchers', ['type' => 'contra', 'date' => '2026-05-04', 'from_ledger_id' => $bank,
+            'to_ledger_id' => $cash, 'amount' => 100])->assertCreated();
+
+        // Tally opening as on 1-4-25, and a file that stops at 30-06-25 (Tally's F2 period was last year)
+        $xml = '<ENVELOPE><BODY><DATA><TALLYMESSAGE><LEDGER NAME="New Shiv Sagar Agro"><PARENT>Sundry Debtors</PARENT><OPENINGBALANCE>-393445</OPENINGBALANCE></LEDGER></TALLYMESSAGE>'
+            .'<TALLYMESSAGE><LEDGER NAME="Owner Capital"><PARENT>Capital Account</PARENT><OPENINGBALANCE>393445</OPENINGBALANCE></LEDGER></TALLYMESSAGE>'
+            .'<TALLYMESSAGE><VOUCHER VCHTYPE="Receipt"><GUID>r-25</GUID><DATE>20250402</DATE><VOUCHERTYPENAME>Receipt</VOUCHERTYPENAME><VOUCHERNUMBER>25</VOUCHERNUMBER>'
+            .'<ALLLEDGERENTRIES.LIST><LEDGERNAME>New Shiv Sagar Agro</LEDGERNAME><AMOUNT>10000</AMOUNT></ALLLEDGERENTRIES.LIST><ALLLEDGERENTRIES.LIST><LEDGERNAME>Cash</LEDGERNAME><AMOUNT>-10000</AMOUNT></ALLLEDGERENTRIES.LIST></VOUCHER></TALLYMESSAGE>'
+            .'<TALLYMESSAGE><VOUCHER VCHTYPE="Receipt"><GUID>r-26</GUID><DATE>20250630</DATE><VOUCHERTYPENAME>Receipt</VOUCHERTYPENAME><VOUCHERNUMBER>26</VOUCHERNUMBER>'
+            .'<ALLLEDGERENTRIES.LIST><LEDGERNAME>New Shiv Sagar Agro</LEDGERNAME><AMOUNT>5000</AMOUNT></ALLLEDGERENTRIES.LIST><ALLLEDGERENTRIES.LIST><LEDGERNAME>Cash</LEDGERNAME><AMOUNT>-5000</AMOUNT></ALLLEDGERENTRIES.LIST></VOUCHER></TALLYMESSAGE>'
+            .'</DATA></BODY></ENVELOPE>';
+        $res = $this->upload($h, $xml)->assertOk()->json();
+        $this->assertSame([], $res['errors']);
+        $this->assertSame(2, $res['vouchers']); // last year's entries come in even though this year already has own entries
+        $this->assertSame(['2025-04-02', '2025-06-30', '2025-04-01'], [$res['first_date'], $res['last_date'], substr($res['books_begin'], 0, 10)]);
+        $this->assertCount(1, $res['warnings']);
+        $this->assertStringContainsString('only up to 30-06-2025', $res['warnings'][0]);
+        $this->assertEquals(0, $this->withHeaders($h)->getJson('/api/v1/reports/trial-balance?to=2027-03-31')->json('difference'));
+
+        // a masters-only file says the entries are missing
+        $masters = $this->upload($h, '<ENVELOPE><BODY><DATA><TALLYMESSAGE><LEDGER NAME="Rent"><PARENT>Indirect Expenses</PARENT></LEDGER></TALLYMESSAGE></DATA></BODY></ENVELOPE>')->assertOk()->json();
+        $this->assertNull($masters['last_date']);
+        $this->assertStringContainsString('no entries', $masters['warnings'][0]);
     }
 
     public function test_stock_journal_moves_stock_and_skips_explain_why(): void
