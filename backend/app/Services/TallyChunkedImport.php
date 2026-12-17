@@ -84,7 +84,7 @@ class TallyChunkedImport
         }
         @set_time_limit(300);
         $started = microtime(true);
-        $st ??= ['members' => count($slices), 'done' => 0, 'enc' => null, 'head' => '', 'carry' => '', 'buf' => '', 'total' => 0, 'bad' => 0, 'min_date' => null,
+        $st ??= ['members' => count($slices), 'done' => 0, 'enc' => null, 'head' => '', 'carry' => '', 'buf' => '', 'total' => 0, 'bad' => 0, 'min_date' => null, 'max_date' => null,
             'batch' => array_fill_keys(self::KINDS, 0), 'fill' => array_fill_keys(self::KINDS, 0), 'counts' => array_fill_keys(self::KINDS, [])];
         $carry = base64_decode($st['carry']);
         $buf = base64_decode($st['buf']);
@@ -140,7 +140,7 @@ class TallyChunkedImport
                 $steps[] = [$k, $b, $n];
             }
         }
-        file_put_contents("$dir/meta.json", json_encode(['steps' => $steps, 'min_date' => $st['min_date']]));
+        file_put_contents("$dir/meta.json", json_encode(['steps' => $steps, 'min_date' => $st['min_date'], 'max_date' => $st['max_date'] ?? null]));
 
         return ['done' => true, 'steps' => count($steps), 'counts' => array_map('array_sum', $st['counts']),
             'labels' => array_map(fn ($s) => [$s[0], $s[2]], $steps)];
@@ -217,8 +217,9 @@ class TallyChunkedImport
                 $st['fill'][$kind]++;
                 $st['counts'][$kind][$b] = ($st['counts'][$kind][$b] ?? 0) + 1;
                 $st['total']++;
-                if ($kind === 'VOUCHER' && preg_match('/^(\d{8})$/', trim((string) $child->DATE), $d) && ($st['min_date'] === null || $d[1] < $st['min_date'])) {
-                    $st['min_date'] = $d[1];
+                if ($kind === 'VOUCHER' && preg_match('/^\d{8}$/', $d = trim((string) $child->DATE))) {
+                    $st['min_date'] = $st['min_date'] === null ? $d : min($st['min_date'], $d);
+                    $st['max_date'] = max($st['max_date'] ?? $d, $d);
                 }
             }
         }
@@ -249,6 +250,7 @@ class TallyChunkedImport
         $result = $this->tally->importPart("<ENVELOPE><BODY><DATA>\n{$body}</DATA></BODY></ENVELOPE>");
         if ($n === count($meta['steps']) - 1) {
             File::deleteDirectory($dir);
+            $result += $this->tally->periodCheck($meta['min_date'] ?? null, $meta['max_date'] ?? null);
         }
 
         return $result + ['step' => $n, 'done' => $n === count($meta['steps']) - 1];
