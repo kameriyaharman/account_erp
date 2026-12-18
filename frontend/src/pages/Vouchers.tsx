@@ -14,19 +14,49 @@ import { QuickLedger, type QuickKind } from './Parties'
 import { StockJournalDocument } from './StockJournal'
 import { useSaveKeys } from '../lib/shortcuts'
 import { EwayApiPanel } from '../components/EwayApi'
+import { fyLabel, fyList, fyMonths, monthLabel, monthRange, usePeriodFilter } from '../components/PeriodFilter'
+
+const GROUP_CHIPS: Record<string, [string, string][]> = {
+  sales: [['sales', 'Sale invoices'], ['credit_note', 'Sales returns (credit notes)'], ['sales_debit_note', 'Debit notes to customers']],
+  purchase: [['purchase', 'Purchase bills'], ['debit_note', 'Purchase returns (debit notes)']],
+}
+const PRINTABLE = ['sales', 'purchase', 'credit_note', 'debit_note', 'sales_debit_note', 'quotation', 'proforma', 'sales_order', 'delivery_challan', 'purchase_order']
 
 /** List page shared by sales, purchases, returns and money entries. */
 export function VoucherList({ types, title, base, newLabel }: { types: string; title: string; base: string; newLabel: string }) {
+  const navigate = useNavigate()
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
-  const { data, isLoading } = useQuery({ queryKey: ['vouchers', types, search, page], queryFn: () => api('/vouchers', { query: { type: types, search, page } }) })
+  // monthly / quarterly / year-wise (like Tally's period), and a month-wise summary view
+  const period = usePeriodFilter(types)
+  const [view, setView] = useState<'list' | 'months'>(() => (sessionStorage.getItem(`view:${types}`) as 'list' | 'months') || 'list')
+  useEffect(() => { sessionStorage.setItem(`view:${types}`, view) }, [types, view])
+  useEffect(() => { setPage(1) }, [period.from, period.to])
+  const q = { type: types, search, page, from: period.from || undefined, to: period.to || undefined }
+  const { data, isLoading } = useQuery({ queryKey: ['vouchers', types, search, page, period.from, period.to], queryFn: () => api('/vouchers', { query: q }), enabled: view === 'list' })
+  const fy = period.year
+  const fyEnd = `${Number(fy.slice(0, 4)) + 1}-03-31`
+  const months = useQuery({ queryKey: ['vouchers-months', types, search, fy], queryFn: () => api<{ month: string; count: number; taxable: number; tax: number; total: number }[]>('/vouchers/month-wise', { query: { type: types, search, from: fy, to: fyEnd } }), enabled: view === 'months' })
+  const [printAsk, setPrintAsk] = useState(false)
   const newTo = types.includes(',') ? `${base}/new?type=receipt` : `${base}/new`
+  const group = Object.entries(GROUP_CHIPS).find(([, list]) => list.some(([t]) => t === types))?.[1]
+  const canPrint = PRINTABLE.includes(types)
+  const withTax = !types.split(',').some((t) => ['receipt', 'payment', 'contra', 'journal', 'stock_journal'].includes(t))
   return (
     <div>
-      <PageHeader title={title} subtitle={DOC_TYPES.includes(types) ? 'These do not change your books or stock. Turn them into a bill in one tap.' : undefined} actions={<Link to={newTo}><Button><Plus className="size-4" /> {newLabel}</Button></Link>} />
+      <PageHeader title={title} subtitle={DOC_TYPES.includes(types) ? 'These do not change your books or stock. Turn them into a bill in one tap.' : undefined}
+        actions={<>
+          {canPrint && <Button variant="secondary" onClick={() => setPrintAsk(true)} title="Print many bills at once, month-wise or by dates"><Printer className="size-4" /> Print bills</Button>}
+          <Link to={newTo}><Button><Plus className="size-4" /> {newLabel}</Button></Link>
+        </>} />
       {DOC_TYPES.includes(types) && (
         <div className="mb-4 flex flex-wrap gap-1.5">
           {DOC_TYPES.map((t) => <Link key={t} to={`/${voucherPath(t)}`} className={`whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-medium ring-1 ${t === types ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'}`}>{VOUCHER_LABEL[t]}</Link>)}
+        </div>
+      )}
+      {group && (
+        <div className="mb-4 flex flex-wrap gap-1.5">
+          {group.map(([t, label]) => <Link key={t} to={`/${voucherPath(t)}`} className={`whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-medium ring-1 ${t === types ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'}`}>{label}</Link>)}
         </div>
       )}
       {types.split(',').includes('journal') && (
@@ -37,10 +67,22 @@ export function VoucherList({ types, title, base, newLabel }: { types: string; t
         </div>
       )}
       {types === 'stock_journal' && <p className="mb-4 text-sm text-slate-500">Use it to turn raw material into finished goods, repack items, or write off damaged stock. It changes only stock, not your accounts. <Link to="/reports/register/stock_journal" className="text-brand-700 underline">Stock journal register</Link></p>}
-      <SearchInput placeholder="Search by number, party or reference" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }} className="mb-4" />
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm">
+          <button type="button" onClick={() => setView('list')} className={`rounded-lg px-3 py-1.5 font-medium ${view === 'list' ? 'bg-white shadow-sm' : 'text-slate-500'}`}>List</button>
+          <button type="button" onClick={() => setView('months')} className={`rounded-lg px-3 py-1.5 font-medium ${view === 'months' ? 'bg-white shadow-sm' : 'text-slate-500'}`}>Month-wise</button>
+        </div>
+        {view === 'list' && data?.sum && <p className="text-sm text-slate-600">{period.label}: <b className="text-slate-900">{data.sum.count}</b> {data.sum.count === 1 ? 'entry' : 'entries'} · total <b className="text-slate-900 num">{rupees(data.sum.total)}</b></p>}
+      </div>
+      {view === 'list' && period.bar}
+      {view === 'list' && <SearchInput placeholder="Search by number, party or reference" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }} className="mb-4" />}
+      {view === 'months' ? (
+        <MonthWise data={months.data} loading={months.isLoading} fy={fy} setFy={period.setYear} withTax={withTax}
+          onOpen={(m) => { period.pickMonth(m); setView('list') }} />
+      ) : (
       <Card>
         {isLoading ? <Spinner /> : data.data.length === 0 ? (
-          <Empty icon={<FileText className="size-6" />} title="Nothing here yet" action={<Link to={newTo}><Button>{newLabel}</Button></Link>} />
+          <Empty icon={<FileText className="size-6" />} title={period.mode === 'all' && !search ? 'Nothing here yet' : `Nothing in ${period.label.toLowerCase() === 'all' ? 'this search' : period.label}`} action={<Link to={newTo}><Button>{newLabel}</Button></Link>} />
         ) : (
           <>
             <table className="hidden w-full text-sm md:table [&_td]:py-3">
@@ -51,7 +93,7 @@ export function VoucherList({ types, title, base, newLabel }: { types: string; t
                     <td className="px-4 py-2.5">{date(v.date)}</td>
                     <td><Link to={`${base}/${v.id}`} className="font-medium text-brand-700">{v.number}</Link></td>
                     <td>{v.account_label ?? v.party?.name ?? v.party_name ?? '—'}</td>
-                    <td>{VOUCHER_LABEL[v.type]} <StatusBadge v={v} /></td>
+                    <td>{VOUCHER_LABEL[v.type]} {v.reverse_charge && ['sales', 'credit_note', 'sales_debit_note'].includes(v.type) && <Badge tone="amber">RCM</Badge>} <StatusBadge v={v} /></td>
                     <td className="px-4 text-right font-semibold text-slate-900 num">{money(v.total)}</td>
                   </tr>
                 ))}
@@ -75,6 +117,137 @@ export function VoucherList({ types, title, base, newLabel }: { types: string; t
           </>
         )}
       </Card>
+      )}
+      {canPrint && <BulkPrintAsk open={printAsk} onClose={() => setPrintAsk(false)} from={period.from} to={period.to} onGo={(f, t) => navigate(`${base}/print?from=${f}&to=${t}`)} />}
+    </div>
+  )
+}
+
+/** Month-wise summary of a financial year, with quarter subtotals and the year total. Tap a month to see its entries. */
+function MonthWise({ data, loading, fy, setFy, withTax, onOpen }: { data?: { month: string; count: number; taxable: number; tax: number; total: number }[]; loading: boolean; fy: string; setFy: (y: string) => void; withTax: boolean; onOpen: (m: string) => void }) {
+  const byMonth = new Map((data ?? []).map((r) => [r.month, r]))
+  const months = fyMonths(fy)
+  const zero = { count: 0, taxable: 0, tax: 0, total: 0 }
+  const add = (a: typeof zero, b?: typeof zero) => (b ? { count: a.count + b.count, taxable: a.taxable + Number(b.taxable), tax: a.tax + Number(b.tax), total: a.total + Number(b.total) } : a)
+  const quarters = [0, 1, 2, 3].map((q) => months.slice(q * 3, q * 3 + 3))
+  const year = months.reduce((s, m) => add(s, byMonth.get(m)), zero)
+  const cells = (r: typeof zero) => <>
+    <td className="text-right num">{r.count || '—'}</td>
+    {withTax && <td className="text-right num">{r.count ? money(r.taxable) : '—'}</td>}
+    {withTax && <td className="text-right num">{r.count ? money(r.tax) : '—'}</td>}
+    <td className="px-4 text-right font-semibold num">{r.count ? money(r.total) : '—'}</td>
+  </>
+  return (
+    <Card className="overflow-x-auto">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+        <p className="text-sm text-slate-600">Tap a month to see its entries.</p>
+        <Select aria-label="Financial year" value={fy} onChange={(e) => setFy(e.target.value)} className="!h-9 !w-36">{fyList().map((y) => <option key={y} value={y}>{fyLabel(y)}</option>)}</Select>
+      </div>
+      {loading ? <Spinner /> : (
+        <table className="w-full min-w-[420px] text-sm [&_td]:py-2.5">
+          <thead className="bg-slate-50/80 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500 [&_th]:py-3">
+            <tr><th className="px-4">Month</th><th className="text-right">Entries</th>{withTax && <th className="text-right">Taxable ₹</th>}{withTax && <th className="text-right">GST ₹</th>}<th className="px-4 text-right">Total ₹</th></tr>
+          </thead>
+          <tbody>
+            {quarters.map((qm, q) => {
+              const qt = qm.reduce((s, m) => add(s, byMonth.get(m)), zero)
+              return [
+                ...qm.map((m) => (
+                  <tr key={m} onClick={() => onOpen(m)} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50/70">
+                    <td className="px-4 font-medium text-brand-700">{monthLabel(m)}</td>{cells(byMonth.get(m) ?? zero)}
+                  </tr>
+                )),
+                <tr key={`q${q}`} className="border-t border-slate-200 bg-slate-50/60 text-slate-700">
+                  <td className="px-4 text-xs font-semibold uppercase tracking-wider">Quarter {q + 1} total</td>{cells(qt)}
+                </tr>,
+              ]
+            })}
+          </tbody>
+          <tfoot className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-900">
+            <tr><td className="px-4">{fyLabel(fy)} total</td>{cells(year)}</tr>
+          </tfoot>
+        </table>
+      )}
+    </Card>
+  )
+}
+
+/** Ask the period for bulk printing: one month, or own dates. */
+function BulkPrintAsk({ open, onClose, from, to, onGo }: { open: boolean; onClose: () => void; from: string; to: string; onGo: (from: string, to: string) => void }) {
+  const t = today()
+  const [mode, setMode] = useState<'month' | 'dates'>('month')
+  const [month, setMonth] = useState(t.slice(0, 7))
+  const [d1, setD1] = useState(from || t.slice(0, 8) + '01')
+  const [d2, setD2] = useState(to || t)
+  useEffect(() => { if (open && from && to) { setMode('dates'); setD1(from); setD2(to) } }, [open])
+  const months = fyList(3).flatMap((fy) => fyMonths(fy).reverse()).filter((m) => m <= t.slice(0, 7))
+  const [f, tt] = mode === 'month' ? monthRange(month) : [d1, d2]
+  const bad = !f || !tt || f > tt
+  return (
+    <Modal open={open} onClose={onClose} title="Print bills in bulk">
+      <form onSubmit={(e) => { e.preventDefault(); if (!bad) onGo(f, tt) }} className="space-y-4">
+        <div className="inline-grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm">
+          <button type="button" onClick={() => setMode('month')} className={`rounded-lg px-3 py-1.5 font-medium ${mode === 'month' ? 'bg-white shadow-sm' : 'text-slate-500'}`}>One month</button>
+          <button type="button" onClick={() => setMode('dates')} className={`rounded-lg px-3 py-1.5 font-medium ${mode === 'dates' ? 'bg-white shadow-sm' : 'text-slate-500'}`}>From date to date</button>
+        </div>
+        {mode === 'month'
+          ? <Field label="Month"><Select value={month} onChange={(e) => setMonth(e.target.value)}>{months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}</Select></Field>
+          : <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="From"><Input type="date" value={d1} onChange={(e) => setD1(e.target.value)} /></Field>
+              <Field label="To" error={bad ? 'To date is before the from date.' : undefined}><Input type="date" value={d2} onChange={(e) => setD2(e.target.value)} /></Field>
+            </div>}
+        <p className="text-xs text-slate-500">All bills of this period open one below the other, each on its own page. Then press Print (or save as one PDF). Cancelled bills are left out.</p>
+        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" disabled={bad}><Printer className="size-4" /> Open for print</Button></div>
+      </form>
+    </Modal>
+  )
+}
+
+/** All bills of a period, one per page, ready to print together. */
+export function BulkPrint({ type, base, title }: { type: string; base: string; title: string }) {
+  const { company } = useAuth()
+  const [params] = useSearchParams()
+  const from = params.get('from') ?? today()
+  const to = params.get('to') ?? today()
+  const { data, isLoading, error } = useQuery({ queryKey: ['vouchers-bulk', type, from, to], queryFn: () => api<any[]>('/vouchers/bulk', { query: { type, from, to } }) })
+  const [copyOf, setCopyOf] = useState('original')
+  const [scale, setScale] = useState(() => Number(localStorage.getItem('inv-scale')) || 1)
+  useEffect(() => {
+    const old = document.title
+    document.title = `${title} ${date(from)} to ${date(to)}`
+    return () => { document.title = old }
+  }, [title, from, to, data])
+  const total = (data ?? []).reduce((s, v) => s + Number(v.total), 0)
+  return (
+    <div>
+      <div className="no-print">
+        <PageHeader title={`Print ${title.toLowerCase()}`} subtitle={`${date(from)} to ${date(to)}${data ? ` · ${data.length} bills · total ${rupees(total)}` : ''}`} back={base}
+          actions={<Button disabled={!data?.length} onClick={() => window.print()}><Printer className="size-4" /> Print all / PDF</Button>} />
+        <div className="mx-auto mb-4 flex max-w-[860px] flex-wrap items-center gap-2 text-sm text-slate-600">
+          <span>Text size</span>
+          <div className="inline-grid grid-cols-4 gap-1 rounded-xl bg-slate-100 p-1">
+            {[[0.8, 'Smallest'], [0.9, 'Small'], [1, 'Normal'], [1.1, 'Large']].map(([x, label]) => (
+              <button key={label} type="button" onClick={() => { setScale(x as number); localStorage.setItem('inv-scale', String(x)) }} className={`rounded-lg px-2.5 py-1 text-xs font-medium ${scale === x ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500'}`}>{label}</button>
+            ))}
+          </div>
+          {type === 'sales' && <>
+            <span className="ml-2">Copy</span>
+            <div className="inline-flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
+              {COPY_LABELS.map(([k, label]) => (
+                <button key={k} type="button" onClick={() => setCopyOf(k)} className={`rounded-lg px-2.5 py-1 text-xs font-medium ${copyOf === k ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500'}`}>{label.split(' ')[0]}</button>
+              ))}
+            </div>
+          </>}
+        </div>
+      </div>
+      <ErrorBox error={error as ApiError | null} />
+      {isLoading ? <Spinner /> : data && data.length === 0 ? (
+        <Card className="no-print"><Empty icon={<FileText className="size-6" />} title="No bills in this period" action={<Link to={base}><Button variant="secondary">Back</Button></Link>} /></Card>
+      ) : (
+        <div style={{ zoom: scale }}>
+          {(data ?? []).map((v) => <div key={v.id} className="bulk-bill"><InvoiceDocument v={v} company={company} copy={copyOf} /></div>)}
+        </div>
+      )}
     </div>
   )
 }
@@ -167,7 +340,7 @@ export function VoucherView({ base }: { base: string }) {
   const dupRef = useRef<string | null>(null)
   if (isLoading || !v) return <Spinner />
   const isDoc = DOC_TYPES.includes(v.type)
-  const isInvoice = isDoc || ['sales', 'purchase', 'credit_note', 'debit_note'].includes(v.type)
+  const isInvoice = isDoc || ['sales', 'purchase', 'credit_note', 'debit_note', 'sales_debit_note'].includes(v.type)
   const converts: string[] = v.print?.converts_to ?? []
   const link = v.print?.share_path ? window.location.origin + v.print.share_path : ''
   const editTo = isInvoice || v.type === 'stock_journal' ? `${base}/${v.id}/edit` : v.type === 'journal' ? `/journal/${v.id}/edit` : `/money/${v.id}/edit`
@@ -258,7 +431,7 @@ export function VoucherView({ base }: { base: string }) {
       </div>
 
       {['sales', 'credit_note', 'debit_note', 'delivery_challan'].includes(v.type) && v.status !== 'cancelled' && <EwayApiPanel v={v} />}
-      {['sales', 'credit_note', 'debit_note'].includes(v.type) && v.status !== 'cancelled' && <EInvoicePanel v={v} />}
+      {['sales', 'credit_note', 'debit_note', 'sales_debit_note'].includes(v.type) && v.status !== 'cancelled' && <EInvoicePanel v={v} />}
       {isInvoice && !isDoc && (
         <details className="mx-auto mt-4 max-w-[860px] no-print">
           <summary className="cursor-pointer text-sm text-slate-500">See accounting entries</summary>

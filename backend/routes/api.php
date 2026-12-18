@@ -176,6 +176,8 @@ Route::prefix('v1')->group(function () {
             Route::apiResource('items', ItemController::class);
 
             Route::get('vouchers/next-number', [VoucherController::class, 'nextNumber']);
+            Route::get('vouchers/month-wise', [VoucherController::class, 'monthWise']);
+            Route::get('vouchers/bulk', [VoucherController::class, 'bulk']);
             Route::post('vouchers/preview', [VoucherController::class, 'preview']);
             Route::post('vouchers/{voucher}/cancel', [VoucherController::class, 'cancel']);
             Route::get('vouchers/{voucher}/einvoice-json', [VoucherController::class, 'einvoiceJson']);

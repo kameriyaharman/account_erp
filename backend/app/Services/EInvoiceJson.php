@@ -14,7 +14,7 @@ use App\Support\Uqc;
  */
 class EInvoiceJson
 {
-    private const DOC = ['sales' => 'INV', 'credit_note' => 'CRN', 'debit_note' => 'DBN'];
+    private const DOC = ['sales' => 'INV', 'credit_note' => 'CRN', 'debit_note' => 'DBN', 'sales_debit_note' => 'DBN'];
 
     /** @return array{json: array, problems: string[]} */
     public function einvoice(Company $company, Voucher $v): array

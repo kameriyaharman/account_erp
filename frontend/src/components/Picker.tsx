@@ -9,7 +9,7 @@ export type Option = { id: number; label: string; sub?: string | null }
  * Searchable dropdown that works with keyboard (type, arrows, Enter) and touch.
  * Used for picking parties, accounts and items.
  */
-export function Picker({ options, value, onChange, placeholder = 'Search…', onCreate, createLabel, autoFocus, freeText, onUseText }: {
+export function Picker({ options, value, onChange, placeholder = 'Search…', onCreate, createLabel, autoFocus, freeText, onUseText, selectOnOpen }: {
   options: Option[]
   value: number | null | undefined
   onChange: (id: number | null, option?: Option) => void
@@ -21,6 +21,8 @@ export function Picker({ options, value, onChange, placeholder = 'Search…', on
   freeText?: string
   /** Offers "Use as description" for what was typed. */
   onUseText?: (text: string) => void
+  /** Select the written text when the list opens, so typing searches afresh (e.g. ship-to name). */
+  selectOnOpen?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
@@ -55,7 +57,7 @@ export function Picker({ options, value, onChange, placeholder = 'Search…', on
           className="w-full h-11 md:h-10 rounded-xl border border-slate-200 bg-white pl-3.5 pr-8 text-slate-800 shadow-[0_1px_2px_rgb(15_23_42/.04)] outline-none transition hover:border-slate-300 focus:border-brand-500 focus:ring-4 focus:ring-brand-100 placeholder:text-slate-400"
           placeholder={selected ? selected.label : freeText || placeholder}
           value={open ? text : selected?.label ?? freeText ?? ''}
-          onMouseDown={() => { if (!open) { setText(selected ? '' : freeText ?? ''); setOpen(true); setActive(0) } }}
+          onMouseDown={() => { if (!open) { setText(selected ? '' : freeText ?? ''); setOpen(true); setActive(0); if (selectOnOpen) setTimeout(() => input.current?.select(), 0) } }}
           onBlur={() => setTimeout(() => setOpen(false), 150)}
           onChange={(e) => { setText(e.target.value); setOpen(true); setActive(0) }}
           onKeyDown={(e) => {

@@ -13,7 +13,7 @@ import { AdminEmails } from './pages/admin/AdminEmails'
 import { AdminCommission, AdminCustomers, AdminIncentives, AdminLegal, AdminPartner, AdminPayments, AdminPartnerReports, AdminPartners, AdminTickets, AdminWithdrawals } from './pages/admin/PartnerAdmin'
 import Dashboard from './pages/Dashboard'
 import InvoiceForm from './pages/InvoiceForm'
-import { JournalForm, MoneyForm, VoucherList, VoucherView } from './pages/Vouchers'
+import { BulkPrint, JournalForm, MoneyForm, VoucherList, VoucherView } from './pages/Vouchers'
 import { StockJournalForm } from './pages/StockJournal'
 import { PartyForm, PartyList } from './pages/Parties'
 import { ItemForm, ItemList } from './pages/Items'
@@ -37,6 +37,7 @@ const INVOICE_ROUTES = [
   { path: 'purchases', type: 'purchase', title: 'Purchases', newLabel: 'New bill' },
   { path: 'sales-returns', type: 'credit_note', title: 'Sales returns', newLabel: 'New credit note' },
   { path: 'purchase-returns', type: 'debit_note', title: 'Purchase returns', newLabel: 'New debit note' },
+  { path: 'sales-debit-notes', type: 'sales_debit_note', title: 'Debit notes to customers', newLabel: 'New debit note' },
   { path: 'quotations', type: 'quotation', title: 'Quotations', newLabel: 'New quotation' },
   { path: 'proforma-invoices', type: 'proforma', title: 'Proforma invoices', newLabel: 'New proforma' },
   { path: 'sales-orders', type: 'sales_order', title: 'Sales orders', newLabel: 'New sales order' },
@@ -126,6 +127,7 @@ export default function App() {
         {INVOICE_ROUTES.map((r) => [
           <Route key={r.path} path={r.path} element={<VoucherList types={r.type} title={r.title} base={`/${r.path}`} newLabel={r.newLabel} />} />,
           <Route key={r.path + 'n'} path={`${r.path}/new`} element={<InvoiceForm key="new" type={r.type} />} />,
+          <Route key={r.path + 'p'} path={`${r.path}/print`} element={<BulkPrint type={r.type} base={`/${r.path}`} title={r.title} />} />,
           <Route key={r.path + 'e'} path={`${r.path}/:id/edit`} element={<InvoiceForm type={r.type} />} />,
           <Route key={r.path + 'v'} path={`${r.path}/:id`} element={<VoucherView base={`/${r.path}`} />} />,
         ])}

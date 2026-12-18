@@ -132,3 +132,6 @@ tr.row-removed > td { background: repeating-linear-gradient(135deg, #fffbeb 0 8p
 .legal ul { list-style: disc; padding-left: 1.25rem; }
 .legal ul li + li { margin-top: .25rem; }
 .legal a { color: var(--color-brand-700, #1d4ed8); font-weight: 600; }
+/* bulk print: every bill starts on a new page; on screen a gap between bills */
+.bulk-bill + .bulk-bill { margin-top: 24px; }
+@media print { .bulk-bill + .bulk-bill { margin-top: 0; break-before: page; page-break-before: always; } }

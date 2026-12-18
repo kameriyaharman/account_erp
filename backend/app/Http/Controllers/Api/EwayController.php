@@ -143,7 +143,7 @@ class EwayController extends Controller
     {
         $this->planAllows($request, 'einvoice');
         $this->ensureCan($request, 'vouchers.edit');
-        abort_unless(in_array($voucher->type, ['sales', 'credit_note', 'debit_note'], true) && $voucher->status !== 'cancelled', 422, 'E-invoice is only for live sales bills, credit notes and debit notes.');
+        abort_unless(in_array($voucher->type, ['sales', 'credit_note', 'debit_note', 'sales_debit_note'], true) && $voucher->status !== 'cancelled', 422, 'E-invoice is only for live sales bills, credit notes and debit notes.');
         $t = $this->transport($request);
         $with = $request->boolean('with_eway');
 

@@ -48,6 +48,7 @@ export const QUICK = [
   { to: '/purchase-orders/new', label: 'New purchase order', key: '' },
   { to: '/sales-returns/new', label: 'Sales return (credit note)', key: '' },
   { to: '/purchase-returns/new', label: 'Purchase return (debit note)', key: '' },
+  { to: '/sales-debit-notes/new', label: 'Debit note to customer (extra amount)', key: '' },
   { to: '/parties/new', label: 'Add customer / supplier', key: '' },
   { to: '/items/new', label: 'Add item', key: '' },
 ]

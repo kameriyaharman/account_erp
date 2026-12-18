@@ -10,7 +10,7 @@ export const TALLY_KEYS: { keys: string; label: string; to: string; match: (e: K
   { keys: 'F8', label: 'Sales', to: '/sales/new', match: (e) => e.key === 'F8' && !e.ctrlKey && !e.altKey },
   { keys: 'Ctrl F8', label: 'Credit note (sales return)', to: '/sales-returns/new', match: (e) => e.key === 'F8' && e.ctrlKey },
   { keys: 'F9', label: 'Purchase', to: '/purchases/new', match: (e) => e.key === 'F9' && !e.ctrlKey && !e.altKey },
-  { keys: 'Ctrl F9', label: 'Debit note (purchase return)', to: '/purchase-returns/new', match: (e) => e.key === 'F9' && e.ctrlKey },
+  { keys: 'Ctrl F9', label: 'Debit note (purchase return, or extra amount to a customer)', to: '/purchase-returns/new', match: (e) => e.key === 'F9' && e.ctrlKey },
   { keys: 'F10', label: 'Quotation / other documents', to: '/quotations/new', match: (e) => e.key === 'F10' && !e.ctrlKey && !e.altKey },
 ]
 

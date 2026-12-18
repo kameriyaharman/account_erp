@@ -57,7 +57,7 @@ class Gstr1Service
         $company = $this->current->require();
         $own = $company->state_code;
         $docs = Voucher::with(['items', 'party:id,gst_type,gstin'])
-            ->whereIn('type', ['sales', 'credit_note'])->whereBetween('date', [$from, $to])
+            ->whereIn('type', ['sales', 'credit_note', 'sales_debit_note'])->whereBetween('date', [$from, $to])
             ->orderBy('date')->orderBy('id')->get();
         $posted = $docs->where('status', 'posted');
 
@@ -67,8 +67,9 @@ class Gstr1Service
         $zeroRated = 0;
 
         foreach ($posted as $v) {
-            $isNote = $v->type === 'credit_note';
-            $sign = $isNote ? -1 : 1;
+            // a debit note to a customer (extra amount billed later) adds to the supply, like a sale; it is reported as a note (type D)
+            $isNote = in_array($v->type, ['credit_note', 'sales_debit_note'], true);
+            $sign = $v->type === 'credit_note' ? -1 : 1;
             $gstin = $v->party_gstin ? strtoupper($v->party_gstin) : null;
             $kind = $v->party?->gst_type;
             $pos = $v->place_of_supply ?: ($gstin ? substr($gstin, 0, 2) : $own);
@@ -153,7 +154,7 @@ class Gstr1Service
                     $this->addB2cs($b2cs, $pos, $inter, $byRate, 1);
                 }
             } else {
-                $note = ['ntty' => 'C', 'nt_num' => $v->number, 'nt_dt' => $this->d($v->date), ...$base];
+                $note = ['ntty' => $v->type === 'credit_note' ? 'C' : 'D', 'nt_num' => $v->number, 'nt_dt' => $this->d($v->date), ...$base];
                 if ($registered) {
                     $cdnr[$gstin][] = [...$note, 'inv_typ' => $sez ? ((float) $v->igst > 0 ? 'SEWP' : 'SEWOP') : 'R', 'itms' => $itms];
                 } elseif ($export) {
@@ -163,7 +164,7 @@ class Gstr1Service
                     unset($note['rchrg']);
                     $cdnur[] = ['typ' => 'B2CL', ...$note, 'itms' => $itms];
                 } else {
-                    $this->addB2cs($b2cs, $pos, $inter, $byRate, -1);
+                    $this->addB2cs($b2cs, $pos, $inter, $byRate, $sign);
                 }
             }
             if (! $pos) {
@@ -337,7 +338,7 @@ class Gstr1Service
     private function docIssue(Collection $docs): array
     {
         $det = [];
-        foreach ([['sales', 1, 'Invoices for outward supply'], ['credit_note', 5, 'Credit Note']] as [$type, $no, $label]) {
+        foreach ([['sales', 1, 'Invoices for outward supply'], ['sales_debit_note', 4, 'Debit Note'], ['credit_note', 5, 'Credit Note']] as [$type, $no, $label]) {
             $series = $docs->where('type', $type)->groupBy(fn ($v) => $v->series ?: preg_replace('/\d+$/', '', $v->number));
             $rows = [];
             foreach ($series->values() as $n => $list) {

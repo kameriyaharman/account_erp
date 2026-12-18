@@ -301,10 +301,11 @@ class ReportController extends Controller
 
     public function register(Request $request, string $type)
     {
-        abort_unless(in_array($type, ['sales', 'purchase', 'credit_note', 'debit_note', 'receipt', 'payment', 'contra', 'journal', 'stock_journal'], true), 404);
+        abort_unless(in_array($type, ['sales', 'purchase', 'credit_note', 'debit_note', 'sales_debit_note', 'receipt', 'payment', 'contra', 'journal', 'stock_journal'], true), 404);
         [$from, $to] = $this->period($request);
 
-        return $this->reports->register($type, $from, $to);
+        // ?rcm=1: only bills under reverse charge (the RCM sales register); ?rcm=0: only normal bills
+        return $this->reports->register($type, $from, $to, $request->has('rcm') ? $request->boolean('rcm') : null);
     }
 
     public function outstanding(Request $request, string $kind)

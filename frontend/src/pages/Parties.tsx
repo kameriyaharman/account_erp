@@ -83,8 +83,8 @@ export function PartyList() {
   )
 }
 
-type PartyFields = { name: string; party_kind: string; group_id: string; country: string; currency: string; gstin: string; gst_type: string; state_code: string; phone: string; email: string; pan: string; tan: string; tds_section: string; address: string; city: string; pincode: string; credit_days: string; opening_balance: string; opening_side: string; bank_account_no: string; bank_ifsc: string; bank_name: string; bank_branch: string; ship_same: boolean; ship_name: string; ship_address: string; ship_city: string; ship_state: string; ship_pincode: string; ship_gstin: string }
-const empty: PartyFields = { name: '', party_kind: 'customer', group_id: '', country: 'India', currency: '', gstin: '', gst_type: 'unregistered', state_code: '', phone: '', email: '', pan: '', tan: '', tds_section: '', address: '', city: '', pincode: '', credit_days: '', opening_balance: '', opening_side: 'dr', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '', ship_same: true, ship_name: '', ship_address: '', ship_city: '', ship_state: '', ship_pincode: '', ship_gstin: '' }
+type PartyFields = { name: string; party_kind: string; group_id: string; country: string; currency: string; gstin: string; gst_type: string; state_code: string; phone: string; email: string; pan: string; tan: string; tds_section: string; address: string; city: string; pincode: string; credit_days: string; opening_balance: string; opening_side: string; bank_account_no: string; bank_ifsc: string; bank_name: string; bank_branch: string; ship_same: boolean; ship_name: string; ship_address: string; ship_city: string; ship_state: string; ship_pincode: string; ship_gstin: string; rcm_sales: boolean }
+const empty: PartyFields = { name: '', party_kind: 'customer', group_id: '', country: 'India', currency: '', gstin: '', gst_type: 'unregistered', state_code: '', phone: '', email: '', pan: '', tan: '', tds_section: '', address: '', city: '', pincode: '', credit_days: '', opening_balance: '', opening_side: 'dr', bank_account_no: '', bank_ifsc: '', bank_name: '', bank_branch: '', ship_same: true, ship_name: '', ship_address: '', ship_city: '', ship_state: '', ship_pincode: '', ship_gstin: '', rcm_sales: false }
 const GST_TYPES: [string, string][] = [['regular', 'Regular (has GSTIN)'], ['composition', 'Composition'], ['unregistered', 'Unregistered (no GSTIN)'], ['consumer', 'Consumer'], ['sez', 'SEZ'], ['overseas', 'Overseas / export']]
 
 /** Form fields without the ship-to inputs (those go as one ship_to object). */
@@ -193,6 +193,12 @@ function PartyFieldsView({ form, error, full = true }: { form: ReturnType<typeof
           <Field label="Deduct TDS when paying them" hint="Pre-fills TDS on payments to this party">
             <Select value={f.tds_section} onChange={set('tds_section')}><option value="">No TDS</option>{TDS_SECTIONS.map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}</Select>
           </Field>
+          {f.party_kind !== 'supplier' && (
+            <label className="flex items-start gap-2 rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-700 md:col-span-2">
+              <input type="checkbox" checked={f.rcm_sales} onChange={(e) => setF((p) => ({ ...p, rcm_sales: e.target.checked }))} className="mt-0.5 size-4 accent-brand-700" />
+              <span><b>Reverse charge (RCM) on my bills to this customer</b><span className="block text-xs text-slate-500">For transporters (GTA) and other RCM services: the customer pays the GST to the government. New bills to this customer start with RCM on (you can turn it off on a bill).</span></span>
+            </label>
+          )}
           <Field label="Credit days" hint="Payment due after these many days"><Input value={f.credit_days} onChange={set('credit_days')} inputMode="numeric" /></Field>
           <Field label="Opening balance ₹"><Input value={f.opening_balance} onChange={set('opening_balance')} inputMode="decimal" /></Field>
           <Field label="Opening balance is">
@@ -235,7 +241,7 @@ export function PartyForm() {
     form.setF({ name: l.name, party_kind: kind, group_id: rootGroup || !l.group_id ? '' : String(l.group_id), country: l.country || 'India', currency: l.currency ?? '', gstin: t('gstin'), gst_type: l.gst_type ?? (l.gstin ? 'regular' : 'unregistered'), state_code: t('state_code'), phone: t('phone'), email: t('email'), pan: t('pan'), tan: t('tan'), tds_section: t('tds_section'),
       address: t('address'), city: t('city'), pincode: t('pincode'), credit_days: l.credit_days ? String(l.credit_days) : '', opening_balance: ob ? String(Math.abs(ob)) : '', opening_side: ob < 0 ? 'cr' : 'dr',
       bank_account_no: t('bank_account_no'), bank_ifsc: t('bank_ifsc'), bank_name: t('bank_name'), bank_branch: t('bank_branch'),
-      ship_same: !l.ship_to?.address, ship_name: l.ship_to?.name ?? '', ship_address: l.ship_to?.address ?? '', ship_city: l.ship_to?.city ?? '', ship_state: l.ship_to?.state_code ?? '', ship_pincode: l.ship_to?.pincode ?? '', ship_gstin: l.ship_to?.gstin ?? '' })
+      ship_same: !l.ship_to?.address, ship_name: l.ship_to?.name ?? '', ship_address: l.ship_to?.address ?? '', ship_city: l.ship_to?.city ?? '', ship_state: l.ship_to?.state_code ?? '', ship_pincode: l.ship_to?.pincode ?? '', ship_gstin: l.ship_to?.gstin ?? '', rcm_sales: !!(l as any).rcm_sales })
   }, [existing.data])
 
   const submit = async (e: React.FormEvent) => {

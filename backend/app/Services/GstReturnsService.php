@@ -29,7 +29,7 @@ class GstReturnsService
             ->whereIn('type', Voucher::INVOICE_TYPES)->where('status', 'posted')
             ->whereBetween('date', [$from, $to])->orderBy('date')->orderBy('id')->get()
             ->flatMap(function (Voucher $v) {
-                $sales = in_array($v->type, ['sales', 'credit_note'], true);
+                $sales = in_array($v->type, Voucher::SALES_INVOICE_TYPES, true);
                 $sign = in_array($v->type, ['credit_note', 'debit_note'], true) ? -1 : 1;
                 $kind = $v->party?->gst_type;
                 $pos = $v->place_of_supply;
@@ -133,7 +133,9 @@ class GstReturnsService
     {
         $company = $this->current->require();
         $all = $this->lines($from, $to);
-        $out = $all->where('sales', true);
+        // sales under reverse charge (e.g. GTA): the customer pays that GST, so it is not our 3B liability
+        $out = $all->where('sales', true)->where('rcm', false);
+        $outRcm = $all->where('sales', true)->where('rcm', true);
         $in = $all->where('sales', false);
 
         $zero = fn ($l) => $l->export || $l->sez;
@@ -150,6 +152,7 @@ class GstReturnsService
             '3.2' => $taxableOut->reject($zero)->filter(fn ($l) => $l->inter && ! $l->registered),
             '4a1' => $imports->reject(fn ($l) => $l->rcm), '4a2' => $imports->filter(fn ($l) => $l->rcm),
             '4a3' => $itcLines->filter(fn ($l) => $l->rcm && ! $l->export), '4a5' => $itcLines->reject(fn ($l) => $l->rcm || $l->export),
+            'out_rcm' => $outRcm,
             '5nil' => $inNil, '5ngst' => $in->where('category', 'non_gst'),
             '_no_credit' => $noCredit,
         ];
@@ -227,7 +230,7 @@ class GstReturnsService
 
         return [
             'source' => 'books', 'from' => $from, 'to' => $to, 'gstin' => $company->gstin, 'no_credit' => $noCredit,
-            's3_1' => $s31, 's3_2' => $s32, 'itc' => $itc, 'itc_available' => $available, 'itc_reversed' => $reversed, 'itc_net' => $net,
+            's3_1' => $s31, 'outward_rcm' => $this->sum($b['out_rcm']), 's3_2' => $s32, 'itc' => $itc, 'itc_available' => $available, 'itc_reversed' => $reversed, 'itc_net' => $net,
             's5' => $s5, 'payment' => $payment, 'rcm_outside' => $this->rcmOutside($from, $to), 'unticked' => $this->rcmUnticked($from, $to),
         ];
     }

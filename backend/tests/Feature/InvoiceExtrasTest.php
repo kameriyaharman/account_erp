@@ -121,7 +121,7 @@ class InvoiceExtrasTest extends TestCase
         // change the number of a saved bill
         $this->api('PUT', "vouchers/{$v['id']}", ['date' => $v['date'], 'number' => 'SB-SPECIAL', 'party_ledger_id' => $p,
             'items' => [['description' => 'Bottle', 'qty' => 1, 'rate' => 500, 'gst_rate' => 18]]])->assertOk()->assertJsonPath('number', 'SB-SPECIAL');
-        $this->assertCount(14, $this->api('GET', 'series')->assertOk()->json()); // Main for 13 types + Retail
+        $this->assertCount(15, $this->api('GET', 'series')->assertOk()->json()); // Main for 14 types + Retail
     }
 
     public function test_typed_bill_number_is_followed_and_automatic_mode_locks_it(): void
