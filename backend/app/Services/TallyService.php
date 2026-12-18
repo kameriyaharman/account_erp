@@ -46,6 +46,9 @@ class TallyService
 
     private array $skipNotes = [];
 
+    /** The file read in one go was a BUSY export (only changes the wording of hints). */
+    private bool $fromBusy = false;
+
     /** Stock items created on the fly because a voucher names an item the file has no master for. */
     private array $autoItems = [];
 
@@ -149,7 +152,7 @@ class TallyService
         $summary['items'] += count($this->autoItems);
         if ($voucherDates === null) { // the whole file came in one go
             $dates = array_filter(array_map(fn ($v) => preg_match('/^\d{8}$/', $d = trim((string) $v->DATE)) ? $d : null, $byKind['VOUCHER']));
-            $summary += $this->periodCheck($dates ? min($dates) : null, $dates ? max($dates) : null);
+            $summary += $this->periodCheck($dates ? min($dates) : null, $dates ? max($dates) : null, $this->fromBusy);
         }
 
         return $summary;
@@ -184,6 +187,10 @@ class TallyService
         $raw = ltrim($raw);
         // the declaration may still say UTF-16 after we converted the text
         $raw = preg_replace('/^<\?xml[^>]*\?>/i', '', $raw);
+        $this->fromBusy = BusyXml::is($raw);
+        if ($this->fromBusy) {
+            $raw = (new BusyXml)->toTally($raw); // BUSY .dat data export
+        }
         $raw = self::clean($raw);
 
         if (! str_starts_with(ltrim($raw), '<')) {
@@ -221,7 +228,7 @@ class TallyService
             if ($zip->open($tmp) === true) {
                 for ($i = 0; $i < $zip->numFiles; $i++) {
                     $name = $zip->getNameIndex($i);
-                    if (preg_match('/\.xml$/i', $name)) {
+                    if (preg_match('/\.(xml|dat)$/i', $name)) {
                         $out = $zip->getFromIndex($i);
                         $zip->close();
                         @unlink($tmp);
@@ -493,14 +500,18 @@ class TallyService
      *
      * @return array{first_date: ?string, last_date: ?string, books_begin: string, warnings: list<string>}
      */
-    public function periodCheck(?string $firstYmd, ?string $lastYmd): array
+    public function periodCheck(?string $firstYmd, ?string $lastYmd, bool $busy = false): array
     {
         $first = $firstYmd ? $this->date($firstYmd) : null;
         $last = $lastYmd ? $this->date($lastYmd) : null;
         $begin = Carbon::parse($this->current->require()->books_begin);
         $dmy = fn (string|Carbon $d) => Carbon::parse($d)->format('d-m-Y');
         $warnings = [];
-        if (! $last) {
+        if ($busy && ! $last) {
+            $warnings[] = 'This file has accounts and items but no entries (vouchers), so balances show only the opening balance. Now upload the vouchers .dat file from the same BUSY export.';
+        } elseif ($busy && Carbon::parse($last)->lt(now()->subDays(31)->startOfDay())) {
+            $warnings[] = 'This file has entries only up to '.$dmy($last).'. Entries after that date are not in the file. In BUSY export the vouchers again up to '.$dmy(now()).' and upload that file here. Entries already in are not added twice.';
+        } elseif (! $last) {
             $warnings[] = 'This file has accounts and items but no entries (vouchers), so balances show only the opening balance. To bring the entries: in Tally open the Day Book, press F2, set the period from '
                 .$dmy($begin).' to '.$dmy(now()).', press Alt+E and export as XML (Data Interchange). Then upload that file here.';
         } elseif (Carbon::parse($last)->lt(now()->subDays(31)->startOfDay())) {
