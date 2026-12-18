@@ -39,7 +39,7 @@ export default function DataTools() {
     setError(null); setResult(null)
     if (fileRef.current) fileRef.current.value = ''
     const fail = (msg: string) => setError(new ApiError(422, msg))
-    if (!/\.(xml|zip|txt)$/i.test(file.name)) return fail(`"${file.name}" is not a Tally XML file. In Tally press Alt+E (Export), choose format "XML (Data Interchange)" and upload that .xml file (or a .zip of it).`)
+    if (!/\.(xml|zip|txt|dat)$/i.test(file.name)) return fail(`"${file.name}" is not a Tally XML or BUSY .dat file. In Tally press Alt+E (Export), choose format "XML (Data Interchange)" and upload that .xml file (or a .zip of it).`)
     if (file.size > MAX_FILE) return fail(`This file is ${mb(file.size)}. The limit is ${mb(MAX_FILE)}. Please export one year at a time from Tally.`)
     const canPack = typeof CompressionStream !== 'undefined'
     if (!canPack && file.size > MAX_SENT) return fail(`This file is ${mb(file.size)}. This browser can send up to ${mb(MAX_SENT)}. Please zip the file first, or use Chrome / Edge.`)
@@ -104,7 +104,7 @@ export default function DataTools() {
 
   return (
     <div className="max-w-3xl">
-      <PageHeader title="Tally import / export" subtitle="Move your data between Tally (ERP 9 or Prime) and ClearTally." />
+      <PageHeader title="Tally import / export" subtitle="Move your data between Tally (ERP 9 or Prime) and ClearTally. BUSY data files (.dat) can be imported too." />
       <Card className="mb-4 p-5">
         <p className="mb-1 font-semibold">Import from Tally</p>
         <ol className="mb-4 list-decimal space-y-1 pl-5 text-sm text-slate-600">
@@ -113,11 +113,12 @@ export default function DataTools() {
           <li>Best: export <b>Masters + Transactions together</b>. A Day Book file alone also works: accounts it names are created for you, and you can check their group after.</li>
           <li>Opening balances in Tally are as on the first day of your Tally books. So in the Day Book press <b>F2</b> and set the period <b>from that first day up to today</b> before you export (Tally exports only the period shown), or import each year's file, older or newer first. Otherwise balances will not match Tally.</li>
           <li>Uploading the same file twice never creates duplicates.</li>
+          <li><b>From BUSY:</b> BUSY data export gives two .dat files (masters and vouchers). Upload the masters file first, then the vouchers file.</li>
         </ol>
-        <input ref={fileRef} type="file" accept=".xml,.zip,.txt" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+        <input ref={fileRef} type="file" accept=".xml,.zip,.txt,.dat" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
         <div className="flex flex-wrap items-center gap-3">
-          <Button size="lg" loading={busy} onClick={() => fileRef.current?.click()}><Upload className="size-4" /> Upload Tally XML</Button>
-          <p className="text-xs text-slate-500">.xml or .zip, up to <b className="text-slate-700">5 GB</b>. Big files are sent in small parts.</p>
+          <Button size="lg" loading={busy} onClick={() => fileRef.current?.click()}><Upload className="size-4" /> Upload Tally XML or BUSY file</Button>
+          <p className="text-xs text-slate-500">.xml, .dat or .zip, up to <b className="text-slate-700">5 GB</b>. Big files are sent in small parts.</p>
         </div>
         {progress && (
           <div className="mt-4">

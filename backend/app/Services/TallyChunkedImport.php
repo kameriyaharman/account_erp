@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Big Tally XML files (up to 5 GB) on a small shared server:
+ * Big Tally XML files (up to 5 GB) on a small shared server (BUSY .dat exports too, see BusyXml):
  * 1. the browser cuts the file into slices of a few MB, packs (gzips) each slice on its own, and sends every
  *    slice in small parts -> one m-NNNNN.part file per slice;
  * 2. prepare() reads the slices one by one (never the whole file in memory), converts UTF-16 to UTF-8 and sorts every
@@ -33,7 +33,7 @@ class TallyChunkedImport
     /** Seconds one prepare() call works before it hands back to the browser. */
     public static float $budget = 20;
 
-    public function __construct(private CurrentCompany $current, private TallyService $tally) {}
+    public function __construct(private CurrentCompany $current, private TallyService $tally, private BusyXml $busy) {}
 
     public function dir(string $id): string
     {
@@ -84,7 +84,7 @@ class TallyChunkedImport
         }
         @set_time_limit(300);
         $started = microtime(true);
-        $st ??= ['members' => count($slices), 'done' => 0, 'enc' => null, 'head' => '', 'carry' => '', 'buf' => '', 'total' => 0, 'bad' => 0, 'min_date' => null, 'max_date' => null,
+        $st ??= ['members' => count($slices), 'done' => 0, 'enc' => null, 'busy' => null, 'head' => '', 'carry' => '', 'buf' => '', 'total' => 0, 'bad' => 0, 'min_date' => null, 'max_date' => null,
             'batch' => array_fill_keys(self::KINDS, 0), 'fill' => array_fill_keys(self::KINDS, 0), 'counts' => array_fill_keys(self::KINDS, [])];
         $carry = base64_decode($st['carry']);
         $buf = base64_decode($st['buf']);
@@ -103,7 +103,14 @@ class TallyChunkedImport
                 }
                 [$text, $carry, $st['enc']] = $this->decode($carry.$block, $st['enc']);
                 $buf .= $text;
-                $buf = $this->split($buf, $st, $out, $dir);
+                $st['busy'] ??= BusyXml::is($buf);
+                if ($st['busy']) {
+                    // BUSY data export: each record is turned into the TALLYMESSAGE Tally would write
+                    [$messages, $buf] = $this->busy->take($buf);
+                    $this->split($messages, $st, $out, $dir);
+                } else {
+                    $buf = $this->split($buf, $st, $out, $dir);
+                }
             }
             $close();
             @unlink($slice);
@@ -140,7 +147,7 @@ class TallyChunkedImport
                 $steps[] = [$k, $b, $n];
             }
         }
-        file_put_contents("$dir/meta.json", json_encode(['steps' => $steps, 'min_date' => $st['min_date'], 'max_date' => $st['max_date'] ?? null]));
+        file_put_contents("$dir/meta.json", json_encode(['steps' => $steps, 'min_date' => $st['min_date'], 'max_date' => $st['max_date'] ?? null, 'busy' => (bool) ($st['busy'] ?? false)]));
 
         return ['done' => true, 'steps' => count($steps), 'counts' => array_map('array_sum', $st['counts']),
             'labels' => array_map(fn ($s) => [$s[0], $s[2]], $steps)];
@@ -250,7 +257,7 @@ class TallyChunkedImport
         $result = $this->tally->importPart("<ENVELOPE><BODY><DATA>\n{$body}</DATA></BODY></ENVELOPE>");
         if ($n === count($meta['steps']) - 1) {
             File::deleteDirectory($dir);
-            $result += $this->tally->periodCheck($meta['min_date'] ?? null, $meta['max_date'] ?? null);
+            $result += $this->tally->periodCheck($meta['min_date'] ?? null, $meta['max_date'] ?? null, $meta['busy'] ?? false);
         }
 
         return $result + ['step' => $n, 'done' => $n === count($meta['steps']) - 1];
@@ -278,7 +285,7 @@ class TallyChunkedImport
             $zip = new \ZipArchive;
             if ($zip->open($path) === true) {
                 for ($i = 0; $i < $zip->numFiles; $i++) {
-                    if (preg_match('/\.(xml|txt)$/i', (string) $zip->getNameIndex($i))) {
+                    if (preg_match('/\.(xml|txt|dat)$/i', (string) $zip->getNameIndex($i))) {
                         $s = $zip->getStream((string) $zip->getNameIndex($i));
 
                         return [$s, function () use ($s, $zip) {
@@ -289,7 +296,7 @@ class TallyChunkedImport
                 }
                 $zip->close();
             }
-            throw ValidationException::withMessages(['file' => 'No .xml file was found inside this zip.']);
+            throw ValidationException::withMessages(['file' => 'No .xml or .dat file was found inside this zip.']);
         }
         $fh = $gzipped ? gzopen($path, 'rb') : fopen($path, 'rb');
 
