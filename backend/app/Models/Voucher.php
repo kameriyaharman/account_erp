@@ -16,8 +16,11 @@ class Voucher extends Model
 
     use BelongsToCompany;
 
-    /** Voucher types with item lines and GST. */
-    public const INVOICE_TYPES = ['sales', 'purchase', 'credit_note', 'debit_note'];
+    /** Voucher types with item lines and GST. sales_debit_note = a debit note to a customer (extra amount / rate difference). */
+    public const INVOICE_TYPES = ['sales', 'purchase', 'credit_note', 'debit_note', 'sales_debit_note'];
+
+    /** Invoice types on the sales side (output GST, customer party). */
+    public const SALES_INVOICE_TYPES = ['sales', 'credit_note', 'sales_debit_note'];
 
     /** Voucher types entered as plain debit/credit lines. */
     public const ENTRY_TYPES = ['receipt', 'payment', 'contra', 'journal'];

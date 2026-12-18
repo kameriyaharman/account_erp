@@ -11,7 +11,7 @@ import { Badge, Card, Spinner, Stat } from '../components/ui'
 const TYPE_TONE: Record<string, string> = {
   sales: 'bg-brand-50 text-brand-700', purchase: 'bg-indigo-50 text-indigo-600', receipt: 'bg-emerald-50 text-emerald-600',
   payment: 'bg-rose-50 text-rose-600', contra: 'bg-sky-50 text-sky-600', journal: 'bg-slate-100 text-slate-600',
-  credit_note: 'bg-amber-50 text-amber-700', debit_note: 'bg-amber-50 text-amber-700',
+  credit_note: 'bg-amber-50 text-amber-700', debit_note: 'bg-amber-50 text-amber-700', sales_debit_note: 'bg-amber-50 text-amber-700',
 }
 const TYPE_ICON: Record<string, typeof FileText> = { sales: FileText, purchase: ShoppingCart, receipt: ArrowDownLeft, payment: ArrowUpRight, contra: Landmark }
 

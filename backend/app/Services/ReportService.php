@@ -310,12 +310,25 @@ class ReportService
         $rows = DB::table('voucher_items as i')->join('vouchers as v', 'v.id', '=', 'i.voucher_id')
             ->where('v.company_id', $this->companyId())->where('v.status', 'posted')
             ->whereIn('v.type', Voucher::INVOICE_TYPES)->whereBetween('v.date', [$from, $to])
-            ->groupBy('v.type', 'i.gst_rate', 'i.tax_category')
-            ->selectRaw('v.type, i.gst_rate, i.tax_category, SUM(i.taxable_value) as taxable, SUM(i.cgst) as cgst, SUM(i.sgst) as sgst, SUM(i.igst) as igst, SUM(i.cess) as cess')
+            ->groupBy('v.type', 'i.gst_rate', 'i.tax_category', 'i.rcm')
+            ->selectRaw('v.type, i.gst_rate, i.tax_category, i.rcm, SUM(i.taxable_value) as taxable, SUM(i.cgst) as cgst, SUM(i.sgst) as sgst, SUM(i.igst) as igst, SUM(i.cess) as cess')
             ->get();
+        // sales under reverse charge: the customer pays that GST, so it is not ours to pay (value stays in outward supplies)
+        $outRcm = ['taxable' => 0.0, 'cgst' => 0.0, 'sgst' => 0.0, 'igst' => 0.0, 'cess' => 0.0];
+        $rows = $rows->map(function ($r) use (&$outRcm) {
+            if ((bool) $r->rcm && in_array($r->type, Voucher::SALES_INVOICE_TYPES, true)) {
+                $sign = $r->type === 'credit_note' ? -1 : 1;
+                foreach ($outRcm as $k => $v) {
+                    $outRcm[$k] = round($v + $sign * (float) $r->{$k}, 2);
+                }
+                $r->cgst = $r->sgst = $r->igst = $r->cess = 0;
+            }
 
-        $side = function (string $main, string $note) use ($rows) {
-            return $rows->whereIn('type', [$main, $note])->groupBy(fn ($r) => $r->tax_category.'|'.(float) $r->gst_rate)
+            return $r;
+        });
+
+        $side = function (array $mains, string $note) use ($rows) {
+            return $rows->whereIn('type', [...$mains, $note])->groupBy(fn ($r) => $r->tax_category.'|'.(float) $r->gst_rate)
                 ->map(function ($group) use ($note) {
                     $sign = fn ($r) => $r->type === $note ? -1 : 1;
                     $first = $group->first();
@@ -331,8 +344,8 @@ class ReportService
                 })->sortBy('gst_rate')->values();
         };
 
-        $outward = $side('sales', 'credit_note');
-        $inward = $side('purchase', 'debit_note');
+        $outward = $side(['sales', 'sales_debit_note'], 'credit_note');
+        $inward = $side(['purchase'], 'debit_note');
         // reverse charge: tax we pay ourselves on those purchases (it is also in the input credit above)
         $rcm = DB::table('voucher_items as i')->join('vouchers as v', 'v.id', '=', 'i.voucher_id')
             ->where('v.company_id', $this->companyId())->where('v.status', 'posted')->where('i.rcm', true)
@@ -348,7 +361,7 @@ class ReportService
             $net[$h] = round($outward->sum($h) + $rcmRow[$h] - $inward->sum($h), 2);
         }
 
-        return ['from' => $from, 'to' => $to, 'outward' => $outward, 'inward' => $inward, 'rcm' => $rcmRow, 'net_payable' => $net];
+        return ['from' => $from, 'to' => $to, 'outward' => $outward, 'inward' => $inward, 'rcm' => $rcmRow, 'outward_rcm' => $outRcm, 'net_payable' => $net];
     }
 
     /** Batch / lot-wise stock of one item: in, out and balance, with mfg and expiry dates. */
@@ -381,11 +394,11 @@ class ReportService
 
     public function hsnSummary(string $from, string $to, string $side = 'sales'): Collection
     {
-        [$main, $note] = $side === 'sales' ? ['sales', 'credit_note'] : ['purchase', 'debit_note'];
+        [$main, $note] = $side === 'sales' ? [['sales', 'sales_debit_note'], 'credit_note'] : [['purchase'], 'debit_note'];
 
         return DB::table('voucher_items as i')->join('vouchers as v', 'v.id', '=', 'i.voucher_id')
             ->where('v.company_id', $this->companyId())->where('v.status', 'posted')
-            ->whereIn('v.type', [$main, $note])->whereBetween('v.date', [$from, $to])
+            ->whereIn('v.type', [...$main, $note])->whereBetween('v.date', [$from, $to])
             ->groupBy('i.hsn_sac', 'i.unit', 'i.gst_rate')
             ->selectRaw('i.hsn_sac, i.unit, i.gst_rate,
                 SUM(CASE WHEN v.type = ? THEN -i.qty ELSE i.qty END) as qty,
@@ -394,11 +407,12 @@ class ReportService
             ->orderBy('i.hsn_sac')->get();
     }
 
-    public function register(string $type, string $from, string $to): Collection
+    public function register(string $type, string $from, string $to, ?bool $rcm = null): Collection
     {
         return Voucher::with('party:id,name,gstin', 'items:id,voucher_id,line_kind,description,hsn_sac,qty,unit,rate,discount_percent,taxable_value,gst_rate,cgst,sgst,igst,cess,total')
             ->when(in_array($type, Voucher::ENTRY_TYPES, true), fn ($q) => $q->with('entries:id,voucher_id,ledger_id,debit,credit', 'entries.ledger:id,name'))
             ->where('type', $type)->whereBetween('date', [$from, $to])
+            ->when($rcm !== null, fn ($q) => $q->where('reverse_charge', $rcm))
             ->orderBy('date')->orderBy('id')->get();
     }
 

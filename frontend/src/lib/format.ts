@@ -34,6 +34,7 @@ export const VOUCHER_LABEL: Record<string, string> = {
   stock_journal: 'Stock journal',
   credit_note: 'Sales return',
   debit_note: 'Purchase return',
+  sales_debit_note: 'Debit note (customer)',
   quotation: 'Quotation',
   proforma: 'Proforma invoice',
   sales_order: 'Sales order',
@@ -45,4 +46,4 @@ export const VOUCHER_LABEL: Record<string, string> = {
 export const DOC_TYPES = ['quotation', 'proforma', 'sales_order', 'purchase_order', 'delivery_challan']
 
 export const voucherPath = (type: string) =>
-  ({ sales: 'sales', purchase: 'purchases', credit_note: 'sales-returns', debit_note: 'purchase-returns', quotation: 'quotations', proforma: 'proforma-invoices', sales_order: 'sales-orders', purchase_order: 'purchase-orders', delivery_challan: 'delivery-challans', stock_journal: 'stock-journal' } as Record<string, string>)[type] ?? 'money'
+  ({ sales: 'sales', purchase: 'purchases', credit_note: 'sales-returns', debit_note: 'purchase-returns', sales_debit_note: 'sales-debit-notes', quotation: 'quotations', proforma: 'proforma-invoices', sales_order: 'sales-orders', purchase_order: 'purchase-orders', delivery_challan: 'delivery-challans', stock_journal: 'stock-journal' } as Record<string, string>)[type] ?? 'money'

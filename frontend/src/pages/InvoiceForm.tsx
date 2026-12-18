@@ -15,13 +15,16 @@ import { enterNav, useSaveKeys } from '../lib/shortcuts'
 import { CURRENCIES } from '../lib/countries'
 
 type Line = { key: number; item_id: number | null; description: string; hsn_sac: string; qty: string; unit: string; rate: string; discount_percent: string; gst_rate: string; incl: boolean
-  note: string; noteOn: boolean; ledger_id: number | null; rcm: boolean; rcmSet?: boolean; batch_no: string; lot_no: string; mfg_date: string; exp_date: string; custom: Record<string, string> }
+  note: string; noteOn: boolean; ledger_id: number | null; rcm: boolean; rcmSet?: boolean; batch_no: string; lot_no: string; mfg_date: string; exp_date: string; custom: Record<string, string>
+  /** taxable value typed by the user (the rate is worked out from it); null = qty x rate */
+  tv?: string | null }
 
 const CONFIG: Record<string, { title: string; party: string; partyKind: 'customer' | 'supplier'; base: string; priceField: 'sale_price' | 'purchase_price' }> = {
   sales: { title: 'Sale invoice', party: 'Customer', partyKind: 'customer', base: '/sales', priceField: 'sale_price' },
   purchase: { title: 'Purchase bill', party: 'Supplier', partyKind: 'supplier', base: '/purchases', priceField: 'purchase_price' },
   credit_note: { title: 'Sales return (credit note)', party: 'Customer', partyKind: 'customer', base: '/sales-returns', priceField: 'sale_price' },
   debit_note: { title: 'Purchase return (debit note)', party: 'Supplier', partyKind: 'supplier', base: '/purchase-returns', priceField: 'purchase_price' },
+  sales_debit_note: { title: 'Debit note to customer', party: 'Customer', partyKind: 'customer', base: '/sales-debit-notes', priceField: 'sale_price' },
   quotation: { title: 'Quotation', party: 'Customer', partyKind: 'customer', base: '/quotations', priceField: 'sale_price' },
   proforma: { title: 'Proforma invoice', party: 'Customer', partyKind: 'customer', base: '/proforma-invoices', priceField: 'sale_price' },
   sales_order: { title: 'Sales order', party: 'Customer', partyKind: 'customer', base: '/sales-orders', priceField: 'sale_price' },
@@ -40,6 +43,23 @@ const CHARGE_NAMES = ['Freight', 'Packing', 'Loading', 'Insurance', 'Transport',
 let seq = 1
 const blank = (): Line => ({ key: seq++, item_id: null, description: '', hsn_sac: '', qty: '1', unit: '', rate: '', discount_percent: '', gst_rate: '18', incl: false, note: '', noteOn: false, ledger_id: null, rcm: false, batch_no: '', lot_no: '', mfg_date: '', exp_date: '', custom: {} })
 const r2 = (n: number) => Math.round(n * 100) / 100
+/** Taxable value of a line: qty x rate less discount (GST taken out if the rate includes it). Same maths as the server. */
+function lineValue(l: Pick<Line, 'qty' | 'rate' | 'discount_percent' | 'incl' | 'tv'>, gstRate: number) {
+  const gross = r2(Number(l.qty || 0) * Number(l.rate || 0))
+  const net = r2(gross - r2((gross * Number(l.discount_percent || 0)) / 100))
+  const value = l.incl && gstRate > 0 ? r2(net / (1 + gstRate / 100)) : net
+  // a typed taxable value is kept to the paisa when it is within rounding of qty x rate
+  const typed = l.tv != null && l.tv !== '' ? Number(l.tv) : null
+  return typed != null && !Number.isNaN(typed) && Math.abs(typed - value) <= Math.max(0.01, Math.abs(Number(l.qty || 0)) * 0.01) ? r2(typed) : value
+}
+/** The rate that gives this taxable value for the line's qty, discount and GST (when the rate includes GST). */
+function rateFor(l: Pick<Line, 'qty' | 'discount_percent' | 'incl' | 'gst_rate'>, taxable: number) {
+  const qty = Number(l.qty || 0)
+  const left = 1 - Number(l.discount_percent || 0) / 100
+  if (!qty || left <= 0) return ''
+  const withTax = l.incl && Number(l.gst_rate) > 0 ? taxable * (1 + Number(l.gst_rate) / 100) : taxable
+  return String(r2(withTax / (qty * left)))
+}
 
 export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const cfg = CONFIG[type]
@@ -73,11 +93,15 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const [series, setSeries] = useState('')
   const [shipOn, setShipOn] = useState(false)
   const [ship, setShip] = useState<Ship>(noShip)
+  // ship to another saved party (consignee): picked from the list, address filled from that party
+  const [shipPartyId, setShipPartyId] = useState<number | null>(null)
   const [edoc, setEdoc] = useState<EDoc>(noEDoc)
   const [edocOn, setEdocOn] = useState(false)
   const edocSetting = !!company?.settings?.einvoice_on
   const [meta, setMeta] = useState<Record<string, any>>({})
   const [showBal, setShowBal] = useState(false)
+  // sales under reverse charge (transporter / GTA): the customer pays the GST; the bill shows it for information
+  const [rcmSale, setRcmSale] = useState(false)
   const [inrText, setInrText] = useState<string | null>(null)
   const [tdsOn, setTdsOn] = useState(false)
   const [tdsSection, setTdsSection] = useState('194J')
@@ -93,7 +117,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const seriesName = (id ? existing.data?.series : series) || 'Main'
   // Settings > Invoice: reference no./date and order no./date can be switched off (purchase and notes always keep theirs)
   const st = company?.settings ?? {}
-  const ownRef = !['purchase', 'credit_note', 'debit_note'].includes(type)
+  const ownRef = !['purchase', 'credit_note', 'debit_note', 'sales_debit_note'].includes(type)
   const hasRef = !ownRef || !st.hide_ref_no || !!refNo || !!refDate
   const hasOrderNo = ['sales', 'proforma', 'delivery_challan', 'purchase'].includes(type) && (type === 'purchase' || !st.hide_order_no || !!meta.order_no || !!meta.order_date)
   const autoOnly = mySeries.find((x) => x.name === seriesName)?.numbering === 'auto'
@@ -117,6 +141,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       : copy ? { ship_to: m.ship_to, bank_ledger_id: m.bank_ledger_id, ...(m.terms !== undefined ? { terms: m.terms } : {}), ...(m.terms_hide ? { terms_hide: true } : {}), ...(m.cash_customer ? { cash_customer: m.cash_customer } : {}),
       ...(v.type === 'sales_order' || v.type === 'purchase_order' ? { order_no: v.number, order_date: v.date } : m.order_no ? { order_no: m.order_no, order_date: m.order_date } : {}) } : (v.meta ?? {}))
     setShowBal(!!m.show_balance)
+    setRcmSale(!!v.reverse_charge && ['sales', 'credit_note', 'sales_debit_note'].includes(type))
     if (m.tds) { setTdsOn(true); setTdsAmt(String(m.tds.amount)); if (m.tds.section) setTdsSection(m.tds.section) }
     if (m.ship_to) { setShipOn(true); setShip({ ...noShip, ...noNulls(m.ship_to) }) }
     if (!copy && (m.einvoice || m.eway)) { setEdocOn(true); setEdoc({ ...noEDoc, ...noNulls(m.einvoice ?? {}), ...noNulls(m.eway ?? {}) }) }
@@ -126,7 +151,9 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     const nGoods = v.items.filter((i: any) => i.line_kind !== 'charge').length
     if (m.currency) setCharges((cs) => cs.map((c, k) => (fcr[nGoods + k] != null ? { ...c, amount: String(Math.abs(Number(fcr[nGoods + k]))) } : c)))
     setLines(v.items.filter((i: any) => i.line_kind !== 'charge').map((i: any, k: number) => ({ key: seq++, item_id: i.item_id, description: i.description, hsn_sac: i.hsn_sac ?? '', qty: String(Number(i.qty)), unit: i.unit ?? '', rate: String(fcr[k] != null ? Number(fcr[k]) : Number(i.rate)), discount_percent: Number(i.discount_percent) ? String(Number(i.discount_percent)) : '', gst_rate: String(Number(i.gst_rate)), incl: !!i.price_includes_tax,
-      note: i.note ?? '', noteOn: !!i.note, ledger_id: i.ledger_id ?? null, rcm: !!i.rcm, rcmSet: true, batch_no: i.batch_no ?? '', lot_no: i.lot_no ?? '', mfg_date: i.mfg_date ?? '', exp_date: i.exp_date ?? '', custom: i.custom_values ?? {} })))
+      note: i.note ?? '', noteOn: !!i.note, ledger_id: i.ledger_id ?? null, rcm: !!i.rcm, rcmSet: true, batch_no: i.batch_no ?? '', lot_no: i.lot_no ?? '', mfg_date: i.mfg_date ?? '', exp_date: i.exp_date ?? '', custom: i.custom_values ?? {},
+      // a taxable value typed on the bill (not exactly qty x rate) stays as it was saved
+      tv: !m.currency && Math.abs(lineValue({ qty: String(Number(i.qty)), rate: String(Number(i.rate)), discount_percent: String(Number(i.discount_percent)), incl: !!i.price_includes_tax, tv: null }, Number(i.gst_rate)) - Number(i.taxable_value)) >= 0.005 ? String(Number(i.taxable_value)) : null })))
   }, [existing.data, source.data])
 
   // Settings > Invoice: terms off -> a new bill starts with "Don't print" (can still be turned on for one bill)
@@ -147,12 +174,13 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   // a customer with a saved ship-to address: use it on new bills
   useEffect(() => {
     if (id || srcId || !party) return
+    setRcmSale(!!party.rcm_sales)
     const st = party.ship_to
     if (st?.address) { setShipOn(true); setShip({ ...noShip, ...noNulls(st as Record<string, unknown>) } as Ship) } else { setShipOn(false); setShip(noShip) }
   }, [partyId])
   const placeOfSupply = pos || party?.state_code || company?.state_code || ''
   const inter = placeOfSupply !== company?.state_code
-  const salesSide = type === 'sales' || type === 'credit_note'
+  const salesSide = type === 'sales' || type === 'credit_note' || type === 'sales_debit_note'
   const purchaseSide = type === 'purchase' || type === 'debit_note'
   // accounts a purchase line can be booked under (purchase, expenses, fixed assets); one marked RCM turns RCM on
   const { data: allLedgers = [] } = useLedgers()
@@ -176,14 +204,13 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     else setMeta((m) => { const { currency: _c, export: _e, ...rest } = m; return rest })
   }, [partyId])
 
+  const rcmOn = rcmSale && salesSide && !noGst && !lut
   // live totals, same maths as the server (server is the source of truth on save)
   const totals = useMemo(() => {
     let taxable = 0, tax = 0, rcmTax = 0
     const rows = lines.map((l) => {
-      const gross = r2(Number(l.qty || 0) * Number(l.rate || 0))
       const rate = (noGst && !l.rcm) || lut ? 0 : Number(l.gst_rate)
-      const net = r2(gross - r2((gross * Number(l.discount_percent || 0)) / 100))
-      const value = l.incl && rate > 0 ? r2(net / (1 + rate / 100)) : net
+      const value = lineValue(l, rate)
       const t = inter ? r2((value * rate) / 100) : 2 * r2((value * rate) / 200)
       taxable += value; tax += t
       if (l.rcm) rcmTax += t
@@ -197,14 +224,17 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
         taxable += amt; tax += inter ? r2((amt * rate) / 100) : 2 * r2((amt * rate) / 200)
       } else after += amt
     }
-    const exact = r2(taxable + tax + after)
+    // RCM sale: the customer pays the GST to the government, so it is not in the bill total
+    const exact = r2(taxable + (rcmOn ? 0 : tax) + after)
     if (fxOn) return { rows, taxable: r2(taxable), tax: r2(tax), rcmTax: r2(rcmTax), after: r2(after), round: 0, total: exact }
     return { rows, taxable: r2(taxable), tax: r2(tax), rcmTax: r2(rcmTax), after: r2(after), round: r2(Math.round(exact) - exact), total: Math.round(exact) }
-  }, [lines, charges, inter, noGst, lut, fxOn])
+  }, [lines, charges, inter, noGst, lut, fxOn, rcmOn])
   const inrTotal = fxOn && fxRate > 0 ? r2(totals.total * fxRate) : 0
   const cur = fxOn ? fxCode : '₹'
 
   const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)))
+  // a line with a typed taxable value keeps it: a new qty, discount or GST works out the rate again
+  const keepTaxable = (l: Line, patch: Partial<Line>): Partial<Line> => (l.tv != null && l.tv !== '' ? { ...patch, rate: rateFor({ ...l, ...patch }, Number(l.tv)) } : patch)
   const writeText = (key: number, t: string) => {
     setLine(key, { item_id: null, description: t })
     if (lines[lines.length - 1].key === key) setLines((ls) => [...ls, { ...blank(), incl: ls.every((x) => x.incl) }])
@@ -212,7 +242,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   const pickItem = (key: number, itemId: number | null, created?: Item) => {
     const it = created ?? items.find((i) => i.id === itemId)
     if (!it) return setLine(key, { item_id: null })
-    setLine(key, { item_id: it.id, description: it.name, hsn_sac: it.hsn_sac ?? '', unit: it.unit?.name ?? '', rate: String(Number(it[cfg.priceField]) || ''), gst_rate: String(Number(it.gst_rate)), incl: !!it.price_includes_tax, batch_no: '', lot_no: '', mfg_date: '', exp_date: '', custom: {} })
+    setLine(key, { item_id: it.id, description: it.name, hsn_sac: it.hsn_sac ?? '', unit: it.unit?.name ?? '', rate: String(Number(it[cfg.priceField]) || ''), gst_rate: String(Number(it.gst_rate)), incl: !!it.price_includes_tax, tv: null, batch_no: '', lot_no: '', mfg_date: '', exp_date: '', custom: {} })
     if (lines[lines.length - 1].key === key) setLines((ls) => [...ls, { ...blank(), incl: ls.every((x) => x.incl) }])
   }
 
@@ -223,7 +253,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
     setBusy(true); setError(null)
     const body = {
       type, date: vDate, party_ledger_id: partyId, place_of_supply: pos || null, reference_no: refNo || null, reference_date: refDate || null, narration: narration || null,
-      source_id: fromId ? Number(fromId) : null,
+      source_id: fromId ? Number(fromId) : null, reverse_charge: purchaseSide ? undefined : rcmOn,
       number: number.trim() || null, tds_amount: tdsOn && (type === 'sales' || type === 'purchase') ? Number(tdsAmt || 0) || null : null, tds_section: tdsOn ? tdsSection : null, series: !id && series ? series : null,
       charges: charges.filter((c) => Number(c.amount)).map((c) => ({ name: c.name, amount: Number(c.amount) * (c.minus ? -1 : 1), gst_rate: c.gst === '' ? null : Number(c.gst), ...(purchaseSide && !c.minus && c.ledger_id ? { ledger_id: c.ledger_id } : {}) })),
       party_name: cashName || null,
@@ -240,6 +270,7 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
       items: lines.filter((l) => l.description || l.item_id).map((l) => ({
         item_id: l.item_id, description: l.description, hsn_sac: l.hsn_sac || null, qty: Number(l.qty), unit: l.unit || null,
         rate: Number(l.rate || 0), discount_percent: Number(l.discount_percent || 0), gst_rate: Number(l.gst_rate), price_includes_tax: l.incl,
+        ...(l.tv != null && l.tv !== '' && !Number.isNaN(Number(l.tv)) ? { taxable_value: Number(l.tv) } : {}),
         note: l.note.trim() || null, ...(purchaseSide ? { ledger_id: l.ledger_id, rcm: l.rcmSet ? l.rcm : null } : {}),
         batch_no: l.batch_no || null, lot_no: l.lot_no || null, mfg_date: l.mfg_date || null, exp_date: l.exp_date || null,
         custom_values: Object.keys(l.custom).length ? l.custom : null,
@@ -287,6 +318,17 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
   return (
     <div data-enter-nav="" onKeyDown={onEnter}>
       <PageHeader title={(id ? 'Edit ' : 'New ') + cfg.title.toLowerCase()} subtitle={id ? existing.data?.number : `No. ${number || nextNo.data?.number || '…'}${source.data ? ` · ${dupId ? 'copy of' : 'from'} ${VOUCHER_LABEL[source.data.type].toLowerCase()} ${source.data.number}` : ''}`} back={cfg.base} />
+      {!id && (type === 'debit_note' || type === 'sales_debit_note') && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-slate-600">Debit note for</span>
+          <div className="inline-flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
+            {[['debit_note', '/purchase-returns/new', 'A supplier (purchase return)'], ['sales_debit_note', '/sales-debit-notes/new', 'A customer (extra amount / rate difference)']].map(([t, to, label]) => (
+              <Link key={t} to={to} replace className={`rounded-lg px-3 py-1.5 font-medium ${type === t ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>{label}</Link>
+            ))}
+          </div>
+          {type === 'sales_debit_note' && <p className="w-full text-xs text-slate-500">Billed a customer less? Add the extra amount here (e.g. rate went up). It adds to what the customer owes and to your sales and GST, like a sale. No stock moves.</p>}
+        </div>
+      )}
       {noGst && (
         <div className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
           {salesSide ? `Your business is ${company?.gst_type === 'composition' ? 'under the composition scheme' : 'not registered for GST'}, so no GST is added. The bill prints as "Bill of Supply".` : `This supplier is ${pg === 'composition' ? 'under composition' : 'not registered for GST'}, so their bill has no GST.`}
@@ -332,8 +374,8 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
         </Field>
         {hasRef && (
           <>
-            <Field label={type === 'purchase' ? 'Supplier invoice no.' : type === 'credit_note' || type === 'debit_note' ? 'Original invoice no.' : 'Reference no.'}><Input value={refNo} onChange={(e) => setRefNo(e.target.value)} placeholder={type === 'purchase' || type === 'credit_note' || type === 'debit_note' ? '' : 'Optional'} /></Field>
-            <Field label={type === 'purchase' ? 'Supplier invoice date' : type === 'credit_note' || type === 'debit_note' ? 'Original invoice date' : 'Reference date'}><Input type="date" value={refDate} onChange={(e) => setRefDate(e.target.value)} /></Field>
+            <Field label={type === 'purchase' ? 'Supplier invoice no.' : ['credit_note', 'debit_note', 'sales_debit_note'].includes(type) ? 'Original invoice no.' : 'Reference no.'}><Input value={refNo} onChange={(e) => setRefNo(e.target.value)} placeholder={['purchase', 'credit_note', 'debit_note', 'sales_debit_note'].includes(type) ? '' : 'Optional'} /></Field>
+            <Field label={type === 'purchase' ? 'Supplier invoice date' : ['credit_note', 'debit_note', 'sales_debit_note'].includes(type) ? 'Original invoice date' : 'Reference date'}><Input type="date" value={refDate} onChange={(e) => setRefDate(e.target.value)} /></Field>
           </>
         )}
         {hasOrderNo && (
@@ -374,11 +416,20 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             <Card className="p-4 text-sm">
               <div className="flex items-center justify-between gap-2">
                 <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-brand-700"><Truck className="size-3.5" /> Ship to</p>
-                <button type="button" onClick={() => { setShipOn(false); setShip(noShip) }} className="text-xs font-medium text-slate-500 hover:text-red-600">Remove</button>
+                <button type="button" onClick={() => { setShipOn(false); setShip(noShip); setShipPartyId(null) }} className="text-xs font-medium text-slate-500 hover:text-red-600">Remove</button>
               </div>
-              <button type="button" onClick={() => setShip({ name: party.name, address: party.address ?? '', city: party.city ?? '', state_code: party.state_code ?? '', pincode: (party as any).pincode ?? '', gstin: party.gstin ?? '' })} className="mt-1 text-xs font-medium text-brand-700 hover:underline">Copy the bill-to address here, then change what differs</button>
+              <button type="button" onClick={() => { setShipPartyId(null); setShip({ name: party.name, address: party.address ?? '', city: party.city ?? '', state_code: party.state_code ?? '', pincode: (party as any).pincode ?? '', gstin: party.gstin ?? '' }) }} className="mt-1 text-xs font-medium text-brand-700 hover:underline">Copy the bill-to address here, then change what differs</button>
               <div className="mt-3 grid grid-cols-2 gap-2">
-                <Input className="col-span-2" placeholder="Name" value={ship.name} onChange={(e) => setShip({ ...ship, name: e.target.value })} />
+                <div className="col-span-2">
+                  <Picker selectOnOpen value={shipPartyId} freeText={shipPartyId ? undefined : ship.name} placeholder="Name: type to pick a saved party, or just write it"
+                    options={parties.filter((p) => p.type === 'party').map((p) => ({ id: p.id, label: p.name, sub: [p.gstin, p.city, p.state_name].filter(Boolean).join(' · ') }))}
+                    onChange={(pid) => {
+                      const p = parties.find((x) => x.id === pid)
+                      setShipPartyId(pid)
+                      if (p) setShip({ name: p.name, address: p.address ?? '', city: p.city ?? '', state_code: p.state_code ?? '', pincode: (p as any).pincode ?? '', gstin: p.gstin ?? '' })
+                    }}
+                    onUseText={(t) => { setShipPartyId(null); setShip({ ...ship, name: t }) }} />
+                </div>
                 <Input className="col-span-2" placeholder="Address" value={ship.address} onChange={(e) => setShip({ ...ship, address: e.target.value })} />
                 <Input placeholder="City" value={ship.city} onChange={(e) => setShip({ ...ship, city: e.target.value })} />
                 <Input placeholder="PIN code" inputMode="numeric" maxLength={6} value={ship.pincode} onChange={(e) => setShip({ ...ship, pincode: e.target.value })} />
@@ -424,11 +475,11 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             Rates include GST <span className="text-slate-400">(GST is worked out from inside the rate)</span>
           </label>
         )}
-        <div className="hidden grid-cols-[minmax(0,1fr)_84px_104px_110px_72px_92px_110px_36px] gap-2 border-b border-slate-100 px-4 py-2 text-xs font-medium uppercase text-slate-500 xl:grid">
-          <span>Item / service</span><span>HSN</span><span className="text-right">Qty</span><span className="text-right">Rate {cur}</span><span className="text-right">Disc %</span><span className="text-right">GST %</span><span className="text-right">Amount {cur}</span><span />
+        <div className="hidden grid-cols-[minmax(0,1fr)_76px_96px_96px_60px_80px_104px_104px_36px] gap-2 border-b border-slate-100 px-4 py-2 text-xs font-medium uppercase text-slate-500 xl:grid">
+          <span>Item / service</span><span>HSN</span><span className="text-right">Qty</span><span className="text-right">Rate {cur}</span><span className="text-right">Disc %</span><span className="text-right">GST %</span><span className="text-right" title="Type the taxable value and the rate is worked out from the qty">Taxable {cur}</span><span className="text-right">Amount {cur}</span><span />
         </div>
         {lines.map((l, i) => (
-          <div key={l.key} data-line-empty={!l.item_id && !l.description && i === lines.length - 1 ? 'true' : undefined} className="grid grid-cols-6 gap-2 border-b border-slate-100 p-3 xl:grid-cols-[minmax(0,1fr)_84px_104px_110px_72px_92px_110px_36px] xl:items-center xl:px-4 xl:py-2">
+          <div key={l.key} data-line-empty={!l.item_id && !l.description && i === lines.length - 1 ? 'true' : undefined} className="grid grid-cols-6 gap-2 border-b border-slate-100 p-3 xl:grid-cols-[minmax(0,1fr)_76px_96px_96px_60px_80px_104px_104px_36px] xl:items-center xl:px-4 xl:py-2">
             <div className="col-span-6 xl:col-span-1">
               <Picker value={l.item_id} onChange={(v) => pickItem(l.key, v)} options={itemOptions} placeholder="Search item or type description" freeText={l.item_id ? undefined : l.description}
                 onCreate={(t) => setNewItem({ key: l.key, name: t })} createLabel="Create new item" onUseText={(t) => writeText(l.key, t)} />
@@ -436,13 +487,16 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
                 purchaseSide={purchaseSide} salesSide={salesSide || ['quotation', 'proforma', 'sales_order', 'delivery_challan'].includes(type)} bookUnder={bookUnder} />
             </div>
             <L label="HSN"><Input placeholder="HSN" value={l.hsn_sac} onChange={(e) => setLine(l.key, { hsn_sac: e.target.value })} /></L>
-            <L label="Qty"><QtyInput value={l.qty} unit={l.unit || items.find((x) => x.id === l.item_id)?.unit?.name || ''} onChange={(v) => setLine(l.key, { qty: v })} /></L>
-            <L label={`Rate ${cur}`}><Input className="text-right" inputMode="decimal" placeholder="Rate" value={l.rate} onChange={(e) => setLine(l.key, { rate: e.target.value })} /></L>
-            <L label="Disc %"><Input className="text-right" inputMode="decimal" placeholder="Disc %" value={l.discount_percent} onChange={(e) => setLine(l.key, { discount_percent: e.target.value })} /></L>
-            <L label="GST"><Select value={l.gst_rate} onChange={(e) => setLine(l.key, { gst_rate: e.target.value })}>
+            <L label="Qty"><QtyInput value={l.qty} unit={l.unit || items.find((x) => x.id === l.item_id)?.unit?.name || ''} onChange={(v) => setLine(l.key, keepTaxable(l, { qty: v }))} /></L>
+            <L label={`Rate ${cur}`}><Input className="text-right" inputMode="decimal" placeholder="Rate" value={l.rate} onChange={(e) => setLine(l.key, { rate: e.target.value, tv: null })} /></L>
+            <L label="Disc %"><Input className="text-right" inputMode="decimal" placeholder="Disc %" value={l.discount_percent} onChange={(e) => setLine(l.key, keepTaxable(l, { discount_percent: e.target.value }))} /></L>
+            <L label="GST"><Select value={l.gst_rate} onChange={(e) => setLine(l.key, keepTaxable(l, { gst_rate: e.target.value }))}>
               {rateOptions(l.gst_rate)}
             </Select></L>
-            <L label={`Amount ${cur}`}><p className="flex h-11 items-center justify-end font-semibold text-slate-900 num xl:h-10">{money(totals.rows[i]?.value + totals.rows[i]?.tax)}</p></L>
+            <L label={`Taxable ${cur}`}><Input className="text-right" inputMode="decimal" placeholder="Taxable" title="Type the taxable value: the rate is worked out from the qty"
+              value={l.tv != null ? l.tv : totals.rows[i]?.value ? String(totals.rows[i].value) : ''}
+              onChange={(e) => { const t = e.target.value.replace(/[^\d.]/g, ''); setLine(l.key, { tv: t, rate: t === '' ? '' : rateFor(l, Number(t)) }) }} /></L>
+            <L label={`Amount ${cur}`}><p className="flex h-11 items-center justify-end font-semibold text-slate-900 num xl:h-10">{money(totals.rows[i]?.value + (rcmOn ? 0 : totals.rows[i]?.tax))}</p></L>
             <button type="button" onClick={() => setLines(lines.length > 1 ? lines.filter((x) => x.key !== l.key) : [blank()])} className="col-span-6 flex items-center justify-center gap-1 justify-self-end rounded-lg p-2 text-xs text-slate-400 hover:bg-red-50 hover:text-red-600 xl:col-span-1" aria-label="Remove line"><Trash2 className="size-4" /><span className="xl:hidden">Remove</span></button>
           </div>
         ))}
@@ -525,6 +579,12 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
             </Field>
           )}
           {!['purchase', 'debit_note', 'purchase_order'].includes(type) && <TermsBox meta={meta} setMeta={setMeta} fallback={company?.settings?.invoice_terms ?? DEFAULT_TERMS} />}
+          {salesSide && !noGst && !lut && (
+            <label className={`flex items-start gap-2 rounded-xl border p-3 text-sm ${rcmOn ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-slate-200 bg-white text-slate-700'}`}>
+              <input type="checkbox" checked={rcmSale} onChange={(e) => setRcmSale(e.target.checked)} className="mt-0.5 size-4 accent-brand-700" />
+              <span>Reverse charge (RCM): the customer pays the GST<span className="block text-xs text-slate-500">For transporters (GTA) and other RCM services. GST is shown on the bill for information but not charged, and it does not go into your GST payable.</span></span>
+            </label>
+          )}
           {type === 'sales' && <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={showBal} onChange={(e) => setShowBal(e.target.checked)} className="size-4 accent-brand-700" /> Show customer's total outstanding on this bill</label>}
           {(type === 'sales' || type === 'purchase') && (
             <div className="rounded-xl border border-slate-200 bg-white p-3">
@@ -541,7 +601,8 @@ export default function InvoiceForm({ type }: { type: keyof typeof CONFIG }) {
         </div>
         <Card className="space-y-1.5 p-4 text-sm">
           <Row label="Taxable value" value={totals.taxable} />
-          {!noGst && (inter ? <Row label="IGST" value={totals.tax} /> : <><Row label="CGST" value={totals.tax / 2} /><Row label="SGST" value={totals.tax / 2} /></>)}
+          {!noGst && !rcmOn && (inter ? <Row label="IGST" value={totals.tax} /> : <><Row label="CGST" value={totals.tax / 2} /><Row label="SGST" value={totals.tax / 2} /></>)}
+          {rcmOn && <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[12px] text-amber-900">Reverse charge: GST ₹{money(totals.tax)} ({inter ? 'IGST' : `CGST ₹${money(totals.tax / 2)} + SGST ₹${money(totals.tax / 2)}`}) is paid by the customer to the government. It prints on the bill but is not added to the total.</p>}
           {totals.after !== 0 && <Row label={totals.after > 0 ? 'Charges (no GST)' : 'Discount'} value={totals.after} />}
           {totals.rcmTax > 0 && <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[12px] text-amber-900">Reverse charge (RCM): GST ₹{money(totals.rcmTax)} is paid by you to the government, not to the supplier. Supplier is owed ₹{money(totals.total - totals.rcmTax)}.</p>}
           {totals.round !== 0 && <Row label="Round off" value={totals.round} />}

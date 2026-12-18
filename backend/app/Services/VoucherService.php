@@ -25,13 +25,13 @@ class VoucherService
 {
     private const PREFIX = [
         'sales' => 'INV', 'purchase' => 'PUR', 'receipt' => 'RCT', 'payment' => 'PAY',
-        'contra' => 'CON', 'journal' => 'JV', 'credit_note' => 'CN', 'debit_note' => 'DN',
+        'contra' => 'CON', 'journal' => 'JV', 'credit_note' => 'CN', 'debit_note' => 'DN', 'sales_debit_note' => 'SDN',
         'quotation' => 'QT', 'proforma' => 'PI', 'sales_order' => 'SO', 'purchase_order' => 'PO', 'delivery_challan' => 'DC',
         'stock_journal' => 'SJ',
     ];
 
     /** Sales-side types (price from sale price, output GST). */
-    private const SALES_SIDE = ['sales', 'credit_note', 'quotation', 'proforma', 'sales_order', 'delivery_challan'];
+    private const SALES_SIDE = ['sales', 'credit_note', 'sales_debit_note', 'quotation', 'proforma', 'sales_order', 'delivery_challan'];
 
     public function __construct(private CurrentCompany $current, private GstCalculator $gst) {}
 
@@ -288,6 +288,8 @@ class VoucherService
         $defaultLedger = Ledger::where('system_code', $isSalesSide ? 'sales' : 'purchase')->value('id');
 
         // RCM: set per line (purchase side); a ledger marked "RCM applies" turns it on by default, the bill-level switch for all lines
+        // sales under reverse charge (e.g. a transporter / GTA): the customer pays the GST, the bill shows it for information only
+        $salesRcm = in_array($type, Voucher::SALES_INVOICE_TYPES, true) && ! empty($data['reverse_charge']);
         $rcmLedgers = $isSalesSide ? [] : Ledger::whereIn('id', array_filter(array_column($data['items'], 'ledger_id')))->where('rcm', true)->pluck('id')->all();
         $lines = [];
         foreach ($data['items'] as $n => $row) {
@@ -307,7 +309,9 @@ class VoucherService
                 ...$batch,
                 'custom_values' => $this->customValues($item, $row['custom_values'] ?? null),
                 'note' => trim((string) ($row['note'] ?? '')) ?: null,
-                'rcm' => ! $isSalesSide && (! empty($data['reverse_charge']) || (array_key_exists('rcm', $row) && $row['rcm'] !== null ? (bool) $row['rcm'] : in_array($ledgerId, $rcmLedgers))),
+                // typed taxable value (rate worked out from it): kept to the paisa if it matches qty x rate
+                'taxable_override' => isset($row['taxable_value']) && is_numeric($row['taxable_value']) ? (float) $row['taxable_value'] : null,
+                'rcm' => $isSalesSide ? $salesRcm : (! empty($data['reverse_charge']) || (array_key_exists('rcm', $row) && $row['rcm'] !== null ? (bool) $row['rcm'] : in_array($ledgerId, $rcmLedgers))),
                 'item_id' => $item?->id,
                 'ledger_id' => $ledgerId,
                 'description' => $row['description'] ?? $item?->name ?? 'Item',
@@ -340,7 +344,7 @@ class VoucherService
                 'hsn_sac' => $c['hsn_sac'] ?? null, 'unit' => null, 'qty' => 1, 'rate' => $amount, 'discount_percent' => 0,
                 'gst_rate' => $hasGst ? (float) $c['gst_rate'] : 0, 'cess_rate' => 0,
                 'tax_category' => $hasGst ? 'taxable' : 'non_gst', 'price_includes_tax' => false, 'track_stock' => false,
-                'rcm' => ! $isSalesSide && ! empty($data['reverse_charge']), 'note' => null,
+                'rcm' => $isSalesSide ? $salesRcm : ! empty($data['reverse_charge']), 'note' => null,
             ];
         }
 
@@ -387,6 +391,17 @@ class VoucherService
         }
 
         $calc = $this->gst->calculate($lines, $interState, $data['round_off'] ?? true);
+        if ($salesRcm) {
+            // the customer pays the GST to the government: the bill total (and what the customer owes us) leaves it out
+            foreach ($calc['lines'] as &$l) {
+                $l['total'] = $l['taxable_value'];
+            }
+            unset($l);
+            $exact = round(array_sum(array_column($calc['lines'], 'total')), 2);
+            $total = ($data['round_off'] ?? true) ? round($exact) : $exact;
+            $calc['totals']['round_off'] = round($total - $exact, 2);
+            $calc['totals']['total'] = round($total, 2);
+        }
         // taxable amount on the bill counts only the GST lines; charges without GST are outside it
         $calc['totals']['taxable_amount'] = round(array_sum(array_map(fn ($l) => (($l['line_kind'] ?? 'item') === 'charge' && $l['tax_category'] === 'non_gst') ? 0 : $l['taxable_value'], $calc['lines'])), 2);
 
@@ -397,7 +412,7 @@ class VoucherService
             'party_gstin' => $data['party_gstin'] ?? $party->gstin,
             'place_of_supply' => $placeOfSupply,
             'is_inter_state' => $interState,
-            'reverse_charge' => $isSalesSide ? (bool) ($data['reverse_charge'] ?? false) : collect($calc['lines'])->contains(fn ($l) => ! empty($l['rcm']) && $l['taxable_value'] > 0),
+            'reverse_charge' => $isSalesSide ? $salesRcm : collect($calc['lines'])->contains(fn ($l) => ! empty($l['rcm']) && $l['taxable_value'] > 0),
             'reference_no' => $data['reference_no'] ?? null,
             'reference_date' => $data['reference_date'] ?? null,
             'due_date' => $data['due_date'] ?? ($party->credit_days ? Carbon::parse($data['date'])->addDays($party->credit_days)->toDateString() : null),
@@ -429,8 +444,13 @@ class VoucherService
      */
     private function invoiceEntries(string $type, array $header, array $lines): array
     {
-        $salesSide = in_array($type, ['sales', 'credit_note'], true);
+        $salesSide = in_array($type, Voucher::SALES_INVOICE_TYPES, true);
         $flip = in_array($type, ['credit_note', 'debit_note'], true);
+        // sales under reverse charge: the GST on those lines is the customer's to pay, so it is not posted
+        $skipTax = [];
+        foreach (['cgst', 'sgst', 'igst', 'cess'] as $head) {
+            $skipTax[$head] = $salesSide ? round(array_sum(array_map(fn ($l) => ! empty($l['rcm']) ? (float) $l[$head] : 0, $lines)), 2) : 0;
+        }
         $side = $salesSide ? 'output' : 'input';
         // reverse charge, line by line: we owe that tax to government, not to the supplier
         $rcmTax = [];
@@ -454,7 +474,7 @@ class VoucherService
         $taxTotal = 0;
         $noCredit = ! $salesSide && in_array($this->current->require()->gst_type, ['composition', 'unregistered'], true);
         foreach (['cgst', 'sgst', 'igst', 'cess'] as $head) {
-            $normal = round($header[$head] - $rcmTax[$head], 2);
+            $normal = round($header[$head] - $rcmTax[$head] - $skipTax[$head], 2);
             if ($normal > 0 && $noCredit) {
                 // no input tax credit: the tax is added to the purchase cost
                 $entries[] = [$lines[0]['ledger_id'], $incomeSide, $normal];
@@ -572,6 +592,9 @@ class VoucherService
 
     private function postStock(Voucher $voucher, array $lines): void
     {
+        if ($voucher->type === 'sales_debit_note' && ($voucher->meta['source'] ?? null) !== 'tally') {
+            return; // an extra amount billed to a customer (rate difference): no goods move (a Tally import keeps its own stock lines)
+        }
         $inward = in_array($voucher->type, ['purchase', 'credit_note'], true);
         foreach ($lines as $line) {
             if (empty($line['track_stock'])) {

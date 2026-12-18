@@ -25,6 +25,10 @@ const REPORTS = [
   { to: '/gst/gstr1', label: 'GSTR-1', text: 'Monthly sales return: JSON, Excel, email to CA', icon: FileJson },
   { to: '/reports/register/sales', label: 'Sales register', text: 'Invoice-wise with tax breakup', icon: FileSpreadsheet },
   { to: '/reports/register/purchase', label: 'Purchase register', text: 'Bill-wise with tax breakup', icon: FileSpreadsheet },
+  { to: '/reports/register/sales?rcm=1', label: 'RCM sales register', text: 'Bills where the customer pays GST (transporter / GTA)', icon: FileSpreadsheet },
+  { to: '/reports/register/credit_note', label: 'Credit note register', text: 'Sales returns', icon: FileSpreadsheet },
+  { to: '/reports/register/debit_note', label: 'Debit note register', text: 'Purchase returns', icon: FileSpreadsheet },
+  { to: '/reports/register/sales_debit_note', label: 'Debit notes to customers', text: 'Extra amount billed to customers', icon: FileSpreadsheet },
   { to: '/reports/register/journal', label: 'Journal register', text: 'All journal entries with Dr / Cr', icon: BookOpen },
   { to: '/reports/register/payment', label: 'Payment register', text: 'All payments made', icon: FileSpreadsheet },
   { to: '/reports/register/receipt', label: 'Receipt register', text: 'All money received', icon: FileSpreadsheet },
@@ -365,7 +369,7 @@ export function TrialBalance() {
 }
 
 /** Short voucher type names as Tally shows them in a ledger. */
-const VCH_TYPE: Record<string, string> = { sales: 'Sales', purchase: 'Purchase', receipt: 'Receipt', payment: 'Payment', contra: 'Contra', journal: 'Journal', credit_note: 'Credit Note', debit_note: 'Debit Note', stock_journal: 'Stock Journal' }
+const VCH_TYPE: Record<string, string> = { sales: 'Sales', purchase: 'Purchase', receipt: 'Receipt', payment: 'Payment', contra: 'Contra', journal: 'Journal', credit_note: 'Credit Note', debit_note: 'Debit Note', sales_debit_note: 'Debit Note', stock_journal: 'Stock Journal' }
 
 export function LedgerReport() {
   const { id } = useParams()
@@ -689,8 +693,11 @@ export function Outstanding() {
 
 export function Register() {
   const { type = 'sales' } = useParams()
+  const [sp, setSp] = useSearchParams()
+  // sales register: all bills, or only reverse charge (RCM) bills, or only normal bills
+  const rcm = ['sales', 'credit_note', 'sales_debit_note'].includes(type) ? sp.get('rcm') ?? '' : ''
   const { from, to, bar } = usePeriod()
-  const { data } = useQuery({ queryKey: ['register', type, from, to], queryFn: () => api(`/reports/register/${type}`, { query: { from, to } }) })
+  const { data } = useQuery({ queryKey: ['register', type, from, to, rcm], queryFn: () => api(`/reports/register/${type}`, { query: { from, to, rcm: rcm || undefined } }) })
   const [detail, setDetail] = useState(false)
   const lines = useRemovedLines(`register:${type}`)
   const [showRemoved, setShowRemoved] = useState(false)
@@ -719,8 +726,16 @@ export function Register() {
       ...csvRows.map((v: any) => [v.date, v.number, v.party_name, v.party_gstin ?? '', v.place_of_supply ?? '', v.taxable_amount, v.cgst, v.sgst, v.igst, v.cess, v.total, v.status])])
   return (
     <div>
-      <PageHeader title={`${VOUCHER_LABEL[type] ?? type} register`} subtitle={data ? `${counted.length} bills · total ₹${money(sum('total'))}` : undefined} back="/reports" actions={data && <Actions onCsv={csv} />} />
+      <PageHeader title={`${rcm === '1' ? 'RCM ' : ''}${VOUCHER_LABEL[type] ?? type} register`} subtitle={data ? `${counted.length} bills · total ₹${money(sum('total'))}` : undefined} back="/reports" actions={data && <Actions onCsv={csv} />} />
       {bar}
+      {['sales', 'credit_note', 'sales_debit_note'].includes(type) && (
+        <div className="mb-3 flex flex-wrap items-center gap-1.5 text-sm no-print">
+          {[['', 'All bills'], ['0', 'Normal GST bills'], ['1', 'RCM bills (customer pays GST)']].map(([k, label]) => (
+            <button key={k} type="button" onClick={() => setSp(k ? { rcm: k } : {})} className={`whitespace-nowrap rounded-full px-3.5 py-1.5 font-medium ring-1 ${rcm === k ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'}`}>{label}</button>
+          ))}
+          {rcm === '1' && <span className="text-xs text-slate-500">GST shown here is paid by the customer under reverse charge; it is not in your GST payable.</span>}
+        </div>
+      )}
       <div className="mb-3 inline-grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm no-print">
         <button type="button" onClick={() => setDetail(false)} className={`rounded-lg px-3 py-1.5 font-medium ${!detail ? 'bg-white shadow-sm' : 'text-slate-500'}`}>Bill-wise</button>
         <button type="button" onClick={() => setDetail(true)} className={`rounded-lg px-3 py-1.5 font-medium ${detail ? 'bg-white shadow-sm' : 'text-slate-500'}`}>With items (qty, HSN, rate, tax)</button>

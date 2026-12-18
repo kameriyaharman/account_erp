@@ -36,6 +36,12 @@ class GstCalculator
                 $value = $value / (1 + ($gstRate + $cessRate) / 100);
             }
             $value = $this->r($value);
+            // the user typed the taxable value and the rate was worked out from it: keep the typed figure
+            // when it is within rounding of qty x rate (a rate has only 2 decimals)
+            $typed = $line['taxable_override'] ?? null;
+            if ($typed !== null && abs($typed - $value) <= max(0.01, abs($qty) * 0.01)) {
+                $value = $this->r((float) $typed);
+            }
 
             $cgst = $sgst = $igst = 0.0;
             if ($interState) {

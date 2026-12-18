@@ -32,7 +32,7 @@ class TallyService
 
     private const TYPE_TO_TALLY = [
         'sales' => 'Sales', 'purchase' => 'Purchase', 'receipt' => 'Receipt', 'payment' => 'Payment',
-        'contra' => 'Contra', 'journal' => 'Journal', 'credit_note' => 'Credit Note', 'debit_note' => 'Debit Note',
+        'contra' => 'Contra', 'journal' => 'Journal', 'credit_note' => 'Credit Note', 'debit_note' => 'Debit Note', 'sales_debit_note' => 'Debit Note',
     ];
 
     /** Tally's built-in ledger that we do not need (profit is calculated by reports). */
@@ -755,6 +755,11 @@ class TallyService
         }
         unset($line);
 
+        // a Tally debit note that credits a sales account is a debit note to a customer (extra amount), not a purchase return
+        $lineIds = array_filter([...array_keys($lineLedgers), ...array_column($lines, 'ledger_id')]);
+        if ($type === 'debit_note' && $lineIds && Ledger::whereIn('id', $lineIds)->where('type', 'sales')->exists()) {
+            $type = 'sales_debit_note';
+        }
         $partyName = trim((string) $v->PARTYLEDGERNAME);
         $party = $this->ledgers[mb_strtolower($partyName)] ?? null;
         $company = $this->current->require();
@@ -1072,7 +1077,7 @@ class TallyService
                     $w->endElement();
                 }
 
-                $outward = in_array($v->type, ['sales', 'debit_note'], true);
+                $outward = in_array($v->type, ['sales', 'debit_note', 'sales_debit_note'], true);
                 foreach ($stockLines as $line) {
                     $unit = $line->unit ?: ($line->item->unit?->name ?? 'Nos');
                     $w->startElement('ALLINVENTORYENTRIES.LIST');

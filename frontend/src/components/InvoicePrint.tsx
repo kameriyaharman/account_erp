@@ -18,7 +18,7 @@ type Print = {
   company?: Company
 }
 
-const TITLE: Record<string, string> = { sales: 'Tax Invoice', purchase: 'Purchase Bill', credit_note: 'Credit Note', debit_note: 'Debit Note',
+const TITLE: Record<string, string> = { sales: 'Tax Invoice', purchase: 'Purchase Bill', credit_note: 'Credit Note', debit_note: 'Debit Note', sales_debit_note: 'Debit Note',
   quotation: 'Quotation', proforma: 'Proforma Invoice', sales_order: 'Sales Order', purchase_order: 'Purchase Order', delivery_challan: 'Delivery Challan' }
 const DOC_NO: Record<string, string> = { quotation: 'Quotation no.', proforma: 'Proforma no.', sales_order: 'Order no.', purchase_order: 'PO no.', delivery_challan: 'Challan no.' }
 const addr = (...p: (string | null | undefined)[]) => p.filter(Boolean).join(', ')
@@ -60,6 +60,10 @@ export function InvoiceDocument({ v, company: own, copy = 'original' }: { v: any
   const afterCharges = charges.filter((i: any) => i.tax_category === 'non_gst')
   const totalQty = goods.reduce((s: number, i: any) => s + n(i.qty), 0)
   const totalTax = n(v.cgst) + n(v.sgst) + n(v.igst) + n(v.cess)
+  // sale under reverse charge (e.g. transporter / GTA): GST shown for information, paid by the customer, not in the total
+  const rcmSale = !!v.reverse_charge && ['sales', 'credit_note', 'sales_debit_note'].includes(v.type)
+  const rcmText = rcmSale ? `GST payable by the recipient under Reverse Charge Mechanism (RCM), wherever applicable.` : null
+  const rcmTaxText = rcmSale && totalTax > 0 ? `Tax payable by recipient: ${[n(v.igst) > 0 && `IGST ₹${money(n(v.igst))}`, n(v.cgst) > 0 && `CGST ₹${money(n(v.cgst))}`, n(v.sgst) > 0 && `SGST ₹${money(n(v.sgst))}`, n(v.cess) > 0 && `Cess ₹${money(n(v.cess))}`].filter(Boolean).join(', ')} (not included in the total)` : null
   const goodsTaxable = goods.reduce((s: number, i: any) => s + n(i.taxable_value), 0)
   const goodsTax = goods.reduce((s: number, i: any) => s + n(i.cgst) + n(i.sgst) + n(i.igst), 0)
   const initials = (company?.name ?? '').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase()
@@ -77,14 +81,14 @@ export function InvoiceDocument({ v, company: own, copy = 'original' }: { v: any
   const cv = (x: unknown) => (fxr ? n(x) / fxr : n(x))
   const fm = (x: unknown) => money(cv(x))
   const exportNote = v.meta?.export?.type === 'WOPAY' ? 'Supply meant for export under LUT / bond without payment of IGST' : v.meta?.export?.type === 'WPAY' ? 'Supply meant for export on payment of IGST' : null
-  const noLabel = DOC_NO[v.type] ?? (v.type === 'credit_note' ? 'Credit note no.' : v.type === 'debit_note' ? 'Debit note no.' : sales ? 'Invoice no.' : 'Our ref. no.')
+  const noLabel = DOC_NO[v.type] ?? (v.type === 'credit_note' ? 'Credit note no.' : v.type === 'debit_note' || v.type === 'sales_debit_note' ? 'Debit note no.' : sales ? 'Invoice no.' : 'Our ref. no.')
   const third: [string, string] = v.type === 'purchase' ? ['Supplier bill no.', v.reference_no || '—']
-    : v.type === 'credit_note' || v.type === 'debit_note' ? ['Against invoice', [v.reference_no, v.reference_date && date(v.reference_date)].filter(Boolean).join(' · ') || '—']
+    : ['credit_note', 'debit_note', 'sales_debit_note'].includes(v.type) ? ['Against invoice', [v.reference_no, v.reference_date && date(v.reference_date)].filter(Boolean).join(' · ') || '—']
     : v.due_date && !DOC_NO[v.type] ? ['Due date', date(v.due_date)] : v.due_date && (v.type === 'quotation' || v.type === 'proforma') ? ['Valid till', date(v.due_date)] : ['Reference', [v.reference_no, v.reference_date && date(v.reference_date)].filter(Boolean).join(' · ') || '—']
   // Tally-style details strip: reference no. & date (when not already in the strip above), order no. & date, dispatch
   const both = (no?: string, d?: string) => [no, d && date(d)].filter(Boolean).join(' dt. ')
   const extras = ([
-    v.type !== 'purchase' && v.type !== 'credit_note' && v.type !== 'debit_note' && third[0] !== 'Reference' && ['Reference no. & date', both(v.reference_no, v.reference_date)],
+    !['purchase', 'credit_note', 'debit_note', 'sales_debit_note'].includes(v.type) && third[0] !== 'Reference' && ['Reference no. & date', both(v.reference_no, v.reference_date)],
     [v.type === 'purchase' ? 'Our order no. & date' : "Buyer's order no. & date", both(v.meta?.order_no, v.meta?.order_date)],
     ['Dispatched through', v.meta?.dispatched_through],
     ['Destination', v.meta?.destination],
@@ -95,7 +99,7 @@ export function InvoiceDocument({ v, company: own, copy = 'original' }: { v: any
   // like Tally: a bill with an e-way bill prints the e-way bill on the next page
   const ewbPage = eway?.ewb_no && eway.status !== 'CNL' && <EwayBillPage {...{ v, company, party, ship, shipState, goods, eway }} />
   if (p.layout === 'classic') {
-    return <><ClassicInvoice {...{ v, p, company, title, sales, party, goods, taxedCharges, afterCharges, totalQty, goodsTaxable, goodsTax, totalTax, igst, ship, shipState, hasShip, einv, eway, fx, fm, cv, exportNote, noLabel, third, extras, copyLabel }} />{ewbPage}</>
+    return <><ClassicInvoice {...{ v, p, company, title, sales, party, goods, taxedCharges, afterCharges, totalQty, goodsTaxable, goodsTax, totalTax, igst, ship, shipState, hasShip, einv, eway, fx, fm, cv, exportNote, noLabel, third, extras, copyLabel, rcmSale, rcmText, rcmTaxText }} />{ewbPage}</>
   }
 
   return (<>
@@ -229,7 +233,7 @@ export function InvoiceDocument({ v, company: own, copy = 'original' }: { v: any
                 <td />
                 <td className="px-3 py-2.5 text-right num">{fm(goodsTaxable)}</td>
                 <td className="px-3 py-2.5 text-right num">{fm(goodsTax)}</td>
-                <td className="px-3 py-2.5 text-right num">{fm(goodsTaxable + goodsTax)}</td>
+                <td className="px-3 py-2.5 text-right num">{fm(goodsTaxable + (rcmSale ? 0 : goodsTax))}</td>
               </tr>
             </tfoot>
           </table>
@@ -244,6 +248,7 @@ export function InvoiceDocument({ v, company: own, copy = 'original' }: { v: any
               {fx && (p as any).amount_in_words_inr && <p className="mt-1 text-[11.5px] text-slate-600">In rupees: {(p as any).amount_in_words_inr}</p>}
             </div>
             {exportNote && <p className="rounded-xl border border-slate-300 px-4 py-2 text-[12px] font-semibold uppercase tracking-wide text-slate-800">{exportNote}</p>}
+            {rcmText && <div className="rounded-xl border border-slate-300 px-4 py-2 text-[12px] text-slate-800"><p className="font-semibold">{rcmText}</p>{rcmTaxText && <p className="mt-0.5">{rcmTaxText}</p>}</div>}
             {p.hsn_summary?.length > 0 && totalTax > 0 && (
               <div className="overflow-x-auto">
                 <table className="no-grid w-full min-w-[420px] text-[11.5px]">
@@ -267,10 +272,13 @@ export function InvoiceDocument({ v, company: own, copy = 'original' }: { v: any
             {taxedCharges.length > 0 && <Row k="Items value" v={cv(goodsTaxable)} />}
             {taxedCharges.map((c: any) => <Row key={c.id} k={`${c.description} (GST ${n(c.gst_rate)}%)`} v={cv(c.taxable_value)} />)}
             <Row k="Taxable value" v={cv(v.taxable_amount)} />
-            {n(v.cgst) > 0 && <Row k="CGST" v={cv(v.cgst)} />}
-            {n(v.sgst) > 0 && <Row k="SGST" v={cv(v.sgst)} />}
-            {n(v.igst) > 0 && <Row k="IGST" v={cv(v.igst)} />}
-            {n(v.cess) > 0 && <Row k="Cess" v={cv(v.cess)} />}
+            {!rcmSale && <>
+              {n(v.cgst) > 0 && <Row k="CGST" v={cv(v.cgst)} />}
+              {n(v.sgst) > 0 && <Row k="SGST" v={cv(v.sgst)} />}
+              {n(v.igst) > 0 && <Row k="IGST" v={cv(v.igst)} />}
+              {n(v.cess) > 0 && <Row k="Cess" v={cv(v.cess)} />}
+            </>}
+            {rcmSale && totalTax > 0 && <Row k="GST (paid by recipient, RCM)" v={0} />}
             {afterCharges.map((c: any) => <Row key={c.id} k={c.description} v={cv(c.taxable_value)} />)}
             {n(v.round_off) !== 0 && <Row k="Round off" v={cv(v.round_off)} />}
             <div className="inv-total !mt-3 flex items-center justify-between rounded-xl bg-gradient-to-r from-[var(--inv1)] to-[var(--inv2)] px-4 py-3 text-white">
@@ -401,7 +409,7 @@ function usePrintPage(title: string) {
 
 /** Classic layout: black and white only, rounded boxes, Tally-like order. Saves printer ink. */
 function ClassicInvoice(x: any) {
-  const { v, p, company, title, sales, party, goods, taxedCharges, afterCharges, totalQty, goodsTaxable, goodsTax, totalTax, igst, ship, shipState, hasShip, einv, eway, fx, fm, cv, exportNote, noLabel, third, extras } = x
+  const { v, p, company, title, sales, party, goods, taxedCharges, afterCharges, totalQty, goodsTaxable, goodsTax, totalTax, igst, ship, shipState, hasShip, einv, eway, fx, fm, cv, exportNote, noLabel, third, extras, rcmSale, rcmText, rcmTaxText } = x
   const box = 'rounded-lg border border-black'
   const rate = (head: 'cgst' | 'sgst' | 'igst') => {
     const rs = [...new Set((p.hsn_summary ?? []).map((h: any) => n(h.gst_rate)).filter((r: number) => r > 0))] as number[]
@@ -527,7 +535,7 @@ function ClassicInvoice(x: any) {
             </tbody>
             <tfoot><tr className="border-t border-black font-bold">
               <td className="px-2 py-2" colSpan={3}>Total</td><td className="px-2 py-2 text-right num">{totalQty}</td><td />
-              <td className="px-2 py-2 text-right num">{fm(goodsTaxable)}</td><td className="px-2 py-2 text-right num">{fm(goodsTax)}</td><td className="px-3 py-2 text-right num">{fm(goodsTaxable + goodsTax)}</td>
+              <td className="px-2 py-2 text-right num">{fm(goodsTaxable)}</td><td className="px-2 py-2 text-right num">{fm(goodsTax)}</td><td className="px-3 py-2 text-right num">{fm(goodsTaxable + (rcmSale ? 0 : goodsTax))}</td>
             </tr></tfoot>
           </table>
         </div>
@@ -541,6 +549,7 @@ function ClassicInvoice(x: any) {
               {fx && p.amount_in_words_inr && <p className="text-[12px]">In rupees: {p.amount_in_words_inr}</p>}
             </div>
             {exportNote && <p className={`${box} px-4 py-2 text-[12px] font-bold uppercase`}>{exportNote}</p>}
+            {rcmText && <div className={`${box} px-4 py-2 text-[12px]`}><p className="font-bold">{rcmText}</p>{rcmTaxText && <p>{rcmTaxText}</p>}</div>}
             {p.hsn_summary?.length > 0 && totalTax > 0 && (
               <div className={`${box} overflow-hidden`}>
                 <p className="border-b border-black px-4 py-1.5 font-bold">HSN/SAC Summary</p>
@@ -580,10 +589,11 @@ function ClassicInvoice(x: any) {
               {taxedCharges.length > 0 && <Line k="Items value" val={money(cv(goodsTaxable))} />}
               {taxedCharges.map((c: any) => <Line key={c.id} k={`${c.description} (GST ${n(c.gst_rate)}%)`} val={money(cv(c.taxable_value))} />)}
               <Line k="Taxable Value" val={money(cv(v.taxable_amount))} />
-              {n(v.cgst) > 0 && <Line k={`CGST${rate('cgst')}`} val={money(cv(v.cgst))} />}
-              {n(v.sgst) > 0 && <Line k={`SGST${rate('sgst')}`} val={money(cv(v.sgst))} />}
-              {n(v.igst) > 0 && <Line k={`IGST${rate('igst')}`} val={money(cv(v.igst))} />}
-              {n(v.cess) > 0 && <Line k="Cess" val={money(cv(v.cess))} />}
+              {!rcmSale && n(v.cgst) > 0 && <Line k={`CGST${rate('cgst')}`} val={money(cv(v.cgst))} />}
+              {!rcmSale && n(v.sgst) > 0 && <Line k={`SGST${rate('sgst')}`} val={money(cv(v.sgst))} />}
+              {!rcmSale && n(v.igst) > 0 && <Line k={`IGST${rate('igst')}`} val={money(cv(v.igst))} />}
+              {!rcmSale && n(v.cess) > 0 && <Line k="Cess" val={money(cv(v.cess))} />}
+              {rcmSale && totalTax > 0 && <Line k="GST (paid by recipient, RCM)" val="0.00" />}
               {afterCharges.map((c: any) => <Line key={c.id} k={c.description} val={money(cv(c.taxable_value))} />)}
               {n(v.round_off) !== 0 && <Line k="Round Off" val={money(cv(v.round_off))} />}
               <div className="!border-y-2 !border-black px-3 py-2 text-[16px] font-extrabold"><div className="flex justify-between gap-3"><span>Grand Total</span><span className="num">{fx ? `${fx.code} ${money(fx.fc_total ?? cv(v.total))}` : rupees(v.total)}</span></div></div>

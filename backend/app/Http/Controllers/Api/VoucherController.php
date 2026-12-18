@@ -19,11 +19,10 @@ class VoucherController extends Controller
 {
     public function __construct(private VoucherService $service) {}
 
-    public function index(Request $request)
+    /** The list filters shared by the list, its month-wise view and bulk print. */
+    private function filtered(Request $request)
     {
-        $this->ensureCan($request, 'vouchers.view');
-
-        $page = Voucher::with('party:id,name', 'entries.ledger:id,name')
+        return Voucher::query()
             ->when($request->type, fn ($q, $t) => $q->whereIn('type', explode(',', $t)), fn ($q) => $q->whereNotIn('type', Voucher::DOC_TYPES))
             ->when($request->status, fn ($q, $s) => $q->where('status', $s))
             ->when($request->from, fn ($q, $d) => $q->where('date', '>=', $d))
@@ -33,12 +32,50 @@ class VoucherController extends Controller
                 ->orWhere('party_name', 'like', "%{$s}%")->orWhere('reference_no', 'like', "%{$s}%")->orWhere('narration', 'like', "%{$s}%")
                 ->orWhereHas('entries.ledger', fn ($l) => $l->where('name', 'like', "%{$s}%"))
                 // a chassis no., battery no. or batch typed on a bill line finds that bill
-                ->orWhereHas('items', fn ($i) => $i->where('custom_values', 'like', "%{$s}%")->orWhere('batch_no', $s))))
+                ->orWhereHas('items', fn ($i) => $i->where('custom_values', 'like', "%{$s}%")->orWhere('batch_no', $s))));
+    }
+
+    public function index(Request $request)
+    {
+        $this->ensureCan($request, 'vouchers.view');
+
+        $page = $this->filtered($request)->with('party:id,name', 'entries.ledger:id,name')
             ->orderByDesc('date')->orderByDesc('id')
             ->paginate((int) $request->input('per_page', 30));
         Voucher::labelled($page->getCollection());
+        // count and total of everything that matches (all pages), cancelled left out
+        $sum = $this->filtered($request)->where('status', '<>', 'cancelled')->selectRaw('COUNT(*) as n, COALESCE(SUM(total), 0) as total')->first();
 
-        return $page;
+        return [...$page->toArray(), 'sum' => ['count' => (int) $sum->n, 'total' => round((float) $sum->total, 2)]];
+    }
+
+    /** Month-wise totals for the list (Tally's monthly summary): count, taxable, tax and total per month. */
+    public function monthWise(Request $request)
+    {
+        $this->ensureCan($request, 'vouchers.view');
+        $rows = $this->filtered($request)->where('status', '<>', 'cancelled')
+            ->get(['date', 'taxable_amount', 'cgst', 'sgst', 'igst', 'cess', 'total', 'reverse_charge', 'type']);
+
+        return $rows->groupBy(fn ($v) => $v->date->format('Y-m'))->map(fn ($g, $m) => [
+            'month' => $m, 'count' => $g->count(),
+            'taxable' => round($g->sum(fn ($v) => (float) $v->taxable_amount), 2),
+            'tax' => round($g->sum(fn ($v) => (float) $v->cgst + (float) $v->sgst + (float) $v->igst + (float) $v->cess), 2),
+            'total' => round($g->sum(fn ($v) => (float) $v->total), 2),
+        ])->sortKeys()->values();
+    }
+
+    /** Many bills at once with their print details, for bulk printing (by month or date range). */
+    public function bulk(Request $request)
+    {
+        $this->ensureCan($request, 'vouchers.view');
+        $request->validate(['type' => 'required|string', 'from' => 'required|date', 'to' => 'required|date|after_or_equal:from']);
+        $limit = 300;
+        $list = $this->filtered($request)->when(! $request->boolean('with_cancelled'), fn ($q) => $q->where('status', '<>', 'cancelled'))
+            ->with('items', 'entries.ledger:id,name', 'party', 'creator:id,name')
+            ->orderBy('date')->orderBy('id')->limit($limit + 1)->get();
+        abort_if($list->count() > $limit, 422, "More than {$limit} bills in this period. Pick a shorter period (e.g. one month) and print again.");
+
+        return $list->map(fn (Voucher $v) => [...$v->toArray(), 'print' => $this->printData($v)])->values();
     }
 
     public function show(Request $request, Voucher $voucher)
@@ -118,7 +155,7 @@ class VoucherController extends Controller
             'sales' => $noGst ? 'Bill of Supply' : 'Tax Invoice',
             'purchase' => 'Purchase Bill',
             'credit_note' => 'Credit Note',
-            'debit_note' => 'Debit Note',
+            'debit_note', 'sales_debit_note' => 'Debit Note',
             default => ucfirst($voucher->type),
         };
     }
@@ -207,7 +244,7 @@ class VoucherController extends Controller
         $companyId = app(CurrentCompany::class)->id();
         $ledgerExists = Rule::exists('ledgers', 'id')->where('company_id', $companyId);
         $invoice = Voucher::hasLines((string) $request->input('type'));
-        $onlyCharges = in_array($request->input('type'), ['purchase', 'debit_note', 'sales', 'credit_note'], true) && empty($request->input('items')) && collect((array) $request->input('charges'))->contains(fn ($c) => (float) ($c['amount'] ?? 0) != 0);
+        $onlyCharges = in_array($request->input('type'), ['purchase', 'debit_note', 'sales', 'credit_note', 'sales_debit_note'], true) && empty($request->input('items')) && collect((array) $request->input('charges'))->contains(fn ($c) => (float) ($c['amount'] ?? 0) != 0);
 
         return $request->validate([
             'type' => ['required', Rule::in(Voucher::TYPES)],
@@ -251,6 +288,7 @@ class VoucherController extends Controller
             'items.*.price_includes_tax' => 'nullable|boolean',
             'items.*.unit_factor' => 'nullable|numeric|gt:0',
             'items.*.rcm' => 'nullable|boolean',
+            'items.*.taxable_value' => 'nullable|numeric|min:0',
             'items.*.note' => 'nullable|string|max:1000',
             'items.*.batch_no' => 'nullable|string|max:40',
             'items.*.lot_no' => 'nullable|string|max:40',
