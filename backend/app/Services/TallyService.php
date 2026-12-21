@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\AccountGroup;
 use App\Models\Company;
+use App\Models\ImportRun;
 use App\Models\Item;
 use App\Models\Ledger;
 use App\Models\Unit;
@@ -393,6 +394,7 @@ class TallyService
         if (isset($this->ledgers[$key])) {
             // existing ledger (e.g. built-in Cash): only bring over the opening balance and contact details
             $existing = $this->ledgers[$key];
+            ImportRun::noteChange($existing, ImportRun::LEDGER_FIELDS);
             if ($existing->code === self::AUTO_CODE) {
                 $existing->update([...array_filter($data, fn ($v) => $v !== null), 'code' => null]);
 
@@ -623,6 +625,7 @@ class TallyService
             return null;
         }
         if (! in_array('batch', $item->batch_fields ?? [], true)) {
+            ImportRun::noteChange($item, ['batch_fields']);
             $item->update(['batch_fields' => [...($item->batch_fields ?? []), 'batch']]);
         }
 

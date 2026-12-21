@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Download, Upload } from 'lucide-react'
-import { ApiError, download, post, upload } from '../lib/api'
-import { fyStart, today } from '../lib/format'
-import { Button, Card, ErrorBox, Field, Input, PageHeader } from '../components/ui'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { AlertTriangle, Download, Undo2, Upload } from 'lucide-react'
+import { ApiError, api, download, post, upload } from '../lib/api'
+import { date, fyStart, today } from '../lib/format'
+import { Badge, Button, Card, ErrorBox, Field, Input, PageHeader } from '../components/ui'
+import { SafeDelete } from '../components/SafeDelete'
 
 const MAX_FILE = 5 * 1024 ** 3 // 5 GB of Tally XML (packed in the browser before sending)
 const MAX_SENT = 1536 * 1024 ** 2 // what the server takes after packing
@@ -81,7 +82,7 @@ export default function DataTools() {
       for (let n = 0; n < plan.steps; n++) {
         const [kind, count] = plan.labels[n]
         setProgress({ text: kind === 'VOUCHER' ? `Importing entries: ${(doneEntries).toLocaleString('en-IN')} of ${entries.toLocaleString('en-IN')}` : `Importing ${KIND[kind] ?? 'masters'}…`, pct: 45 + Math.round((n / plan.steps) * 54) })
-        const r = await retry(() => post<any>('/tally/step', { upload_id: id, step: n }))
+        const r = await retry(() => post<any>('/tally/step', { upload_id: id, step: n, file_name: file.name }))
         if (kind === 'VOUCHER') doneEntries += count
         for (const k of ['groups', 'ledgers', 'units', 'items', 'vouchers', 'cancelled', 'skipped', 'failed']) total[k] += r[k] ?? 0
         total.errors = [...total.errors, ...(r.errors ?? [])].slice(0, 50)
@@ -93,7 +94,7 @@ export default function DataTools() {
           const row = (total.by_type[t] ??= { imported: 0, cancelled: 0, skipped: 0, failed: 0 })
           for (const k of ['imported', 'cancelled', 'skipped', 'failed']) row[k] += c[k] ?? 0
         }
-        for (const k of ['first_date', 'last_date', 'books_begin', 'warnings']) if (r[k] !== undefined) total[k] = r[k]
+        for (const k of ['first_date', 'last_date', 'books_begin', 'warnings', 'import_id']) if (r[k] !== undefined) total[k] = r[k]
       }
       setResult(total)
       qc.invalidateQueries()
@@ -130,6 +131,8 @@ export default function DataTools() {
         {result && <ImportResult result={result} />}
       </Card>
 
+      <RecentImports />
+
       <Card className="p-5">
         <p className="mb-1 font-semibold">Export to Tally</p>
         <p className="mb-4 text-sm text-slate-600">Download an XML file and import it in Tally with <b>Import → Masters / Transactions</b>.</p>
@@ -148,6 +151,61 @@ export default function DataTools() {
 }
 
 /** What the Tally import did: totals, a count per voucher type (to match with Tally), and a report of what failed. */
+type Run = { id: number; file_name: string | null; created_at: string; finished_at: string | null; undone_at: string | null; user: string | null; undone_by: string | null
+  counts: Record<string, number> & { undo?: Record<string, number> }; changed: number; can_undo: boolean }
+
+const when = (iso: string) => {
+  const d = new Date(iso)
+  return `${date(d.toLocaleDateString('en-CA'))} ${d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`
+}
+const n = (v?: number) => (v ?? 0).toLocaleString('en-IN')
+
+/** Imports of the last 30 days. A wrong one can be undone once: its entries and the accounts / items it made go. */
+function RecentImports() {
+  const qc = useQueryClient()
+  const { data: runs = [] } = useQuery({ queryKey: ['imports'], queryFn: () => api<Run[]>('/imports') })
+  const [undo, setUndo] = useState<Run | null>(null)
+  const [done, setDone] = useState('')
+  if (!runs.length && !done) return null
+
+  const brought = (r: Run) => {
+    const c = r.undone_at ? r.counts.undo ?? {} : r.counts
+    const parts = [
+      [r.undone_at ? c.entries : c.vouchers, 'entries'], [c.ledgers, 'accounts'], [c.items, 'items'],
+      [r.undone_at ? c.groups : c.account_groups, 'groups'], [c.units, 'units'],
+    ].filter(([v]) => Number(v) > 0).map(([v, l]) => `${n(Number(v))} ${Number(v) === 1 ? String(l).replace(/ies$/, 'y').replace(/s$/, '') : l}`)
+    if (!r.undone_at && r.changed) parts.push(r.changed === 1 ? '1 existing account updated' : `${n(r.changed)} existing accounts updated`)
+    return parts.join(', ') || 'Nothing new'
+  }
+
+  return (
+    <Card className="mb-4 p-5">
+      <p className="mb-1 font-semibold">Recent imports</p>
+      <p className="mb-3 text-sm text-slate-600">Imported a wrong file, or into the wrong company? You can <b>undo an import once</b>, within 30 days. Its entries are removed, and so are the accounts and items it made, unless your own entries use them (those stay).</p>
+      {done && <p className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{done}</p>}
+      <div className="divide-y rounded-xl border">
+        {runs.map((r) => (
+          <div key={r.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5 text-sm">
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-medium text-slate-800">{r.file_name || 'Tally file'} <span className="font-normal text-slate-500">· {when(r.created_at)}{r.user ? ` · ${r.user}` : ''}</span></p>
+              <p className="text-xs text-slate-500">{r.undone_at ? 'Removed: ' : ''}{brought(r)}{!r.finished_at && !r.undone_at ? ' · stopped part way' : ''}</p>
+            </div>
+            {r.undone_at
+              ? <Badge tone="slate">Undone {when(r.undone_at)}{r.undone_by ? ` by ${r.undone_by}` : ''}</Badge>
+              : <Button variant="secondary" onClick={() => { setDone(''); setUndo(r) }}><Undo2 className="size-4" /> Undo this import</Button>}
+          </div>
+        ))}
+      </div>
+      {undo && (
+        <SafeDelete open={!!undo} onClose={() => setUndo(null)} title="Undo this import?" action="Undo import"
+          what={`This removes what "${undo.file_name || 'this file'}" brought in on ${when(undo.created_at)}: ${brought(undo)}. Entries you changed after the import also go. Accounts that were already here get their old opening balance back. An import can be undone only once.`}
+          url={`/imports/${undo.id}/undo`}
+          onDone={(m) => { setUndo(null); setDone(m); qc.invalidateQueries() }} />
+      )}
+    </Card>
+  )
+}
+
 const dmy = (d?: string) => (d ? d.slice(0, 10).split('-').reverse().join('-') : '')
 
 function ImportResult({ result }: { result: any }) {
@@ -169,6 +227,7 @@ function ImportResult({ result }: { result: any }) {
   return (
     <div className="mt-4 space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-3 text-sm text-slate-800">
       <p className="font-medium text-emerald-800">Import finished. {result.ledgers} accounts, {result.groups} groups, {result.items} items and {result.units} units are in.</p>
+      {result.import_id && <p className="text-slate-600">Wrong file, or the wrong company? Use <b>Undo this import</b> under Recent imports below (once).</p>}
       {result.books_begin && (
         <p className="text-slate-700">
           {result.first_date ? <>Entries in this file: <b>{dmy(result.first_date)}</b> to <b>{dmy(result.last_date)}</b>. </> : null}

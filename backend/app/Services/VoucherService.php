@@ -128,6 +128,41 @@ class VoucherService
         });
     }
 
+    /**
+     * Removes many vouchers at once (undoing a data import: thousands of Tally entries). Same effect as delete() on
+     * each, without a per-voucher audit row, so a big import goes in seconds. Refused when any of them is in a locked period.
+     */
+    public function deleteMany(array $ids): int
+    {
+        if (! $ids) {
+            return 0;
+        }
+        $first = null;
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $d = DB::table('vouchers')->whereIn('id', $chunk)->min('date');
+            $first = $first === null || ($d !== null && $d < $first) ? ($d ?? $first) : $first;
+        }
+        if ($first !== null) {
+            $lock = FinancialYear::whereNotNull('locked_until')->where('locked_until', '>=', Carbon::parse($first)->toDateString())->max('locked_until');
+            if ($lock) {
+                throw ValidationException::withMessages(['date' => 'Some of these entries are in a locked period (up to '.Carbon::parse($lock)->format('d-m-Y').'). Unlock it in settings first.']);
+            }
+        }
+
+        return DB::transaction(function () use ($ids) {
+            $n = 0;
+            foreach (array_chunk($ids, 500) as $chunk) {
+                DB::table('bank_statement_lines')->whereIn('voucher_id', $chunk)->update(['status' => 'pending', 'voucher_id' => null]);
+                foreach (['voucher_items', 'ledger_entries', 'stock_movements', 'report_removed_lines'] as $t) {
+                    DB::table($t)->whereIn('voucher_id', $chunk)->delete();
+                }
+                $n += DB::table('vouchers')->whereIn('id', $chunk)->delete();
+            }
+
+            return $n;
+        });
+    }
+
     public function cancel(Voucher $voucher, ?string $reason = null): Voucher
     {
         return DB::transaction(function () use ($voucher, $reason) {

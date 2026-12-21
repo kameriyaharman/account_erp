@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\DataBackup;
+use App\Models\ImportRun;
 use App\Models\Ledger;
 use App\Models\User;
 use App\Services\DataTrash;
@@ -78,6 +79,50 @@ class DataDeleteController extends Controller
         $b = $mode === 'company' ? $this->trash->deleteCompany($company, $request->user()) : $this->trash->deleteEntries($company, $request->user());
 
         return ['ok' => true, 'mode' => $mode, 'message' => 'Deleted. If this was a mistake, mail support from your login email within 30 days to get it back.', 'backup_id' => $b->id];
+    }
+
+    /** Data imports of the last 30 days, newest first, with what each brought in and whether it can still be undone. */
+    public function imports(Request $request)
+    {
+        $this->ensureCan($request, 'data.import');
+
+        return ImportRun::where('created_at', '>=', now()->subDays(DataTrash::KEEP_DAYS))->latest('id')->limit(20)->get()
+            ->map(fn (ImportRun $r) => [
+                ...$r->only(['id', 'source', 'file_name', 'created_at', 'finished_at', 'undone_at']),
+                'user' => User::find($r->user_id)?->name,
+                'undone_by' => $r->undone_by ? User::find($r->undone_by)?->name : null,
+                'counts' => $r->undone_at ? ($r->counts ?? []) : $r->liveCounts(),
+                'changed' => count(json_decode((string) $r->before, true) ?: []),
+                'can_undo' => ! $r->undone_at,
+            ]);
+    }
+
+    /** One time undo of a wrong import: its entries and the masters it made go (a copy is kept for 30 days). */
+    public function undoImport(Request $request, ImportRun $run)
+    {
+        $this->ensureCan($request, 'data.import');
+        abort_if($run->undone_at !== null, 422, 'This import was undone already. It can be undone only once.');
+        abort_if($run->created_at->lt(now()->subDays(DataTrash::KEEP_DAYS)), 422, 'An import can be undone only within '.DataTrash::KEEP_DAYS.' days.');
+        $this->check($request);
+        @set_time_limit(600);
+        $out = $this->trash->undoImport($this->current->require(), $run, $request->user());
+
+        $parts = array_filter([
+            $out['entries'] ? $out['entries'].' entries' : null,
+            $out['ledgers'] ? $out['ledgers'].' accounts' : null,
+            $out['items'] ? $out['items'].' items' : null,
+            $out['groups'] ? $out['groups'].' groups' : null,
+            $out['units'] ? $out['units'].' units' : null,
+        ]);
+        $msg = 'Import undone. Removed '.($parts ? implode(', ', $parts) : 'nothing new').'.';
+        if ($out['restored']) {
+            $msg .= " {$out['restored']} existing accounts got their old opening balance and details back.";
+        }
+        if ($out['kept']) {
+            $msg .= " {$out['kept']} accounts / items made by the import were kept because your other entries use them.";
+        }
+
+        return ['ok' => true, 'message' => $msg, 'result' => $out];
     }
 
     // ---------- master admin ----------
