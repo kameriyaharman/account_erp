@@ -3,13 +3,14 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToCompany;
+use App\Models\Concerns\CameFromImport;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class AccountGroup extends Model
 {
-    use BelongsToCompany;
+    use BelongsToCompany, CameFromImport;
 
     protected $fillable = ['company_id', 'parent_id', 'name', 'nature', 'affects_gross_profit', 'system_code', 'sort'];
 

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\AccountGroup;
 use App\Models\Company;
+use App\Models\ImportRun;
 use App\Models\Item;
 use App\Models\Ledger;
 use App\Models\Unit;
@@ -33,6 +34,15 @@ class TallyService
     private const TYPE_TO_TALLY = [
         'sales' => 'Sales', 'purchase' => 'Purchase', 'receipt' => 'Receipt', 'payment' => 'Payment',
         'contra' => 'Contra', 'journal' => 'Journal', 'credit_note' => 'Credit Note', 'debit_note' => 'Debit Note', 'sales_debit_note' => 'Debit Note',
+    ];
+
+    /** Tally's 28 built-in groups: Tally refuses to create or move them. */
+    private const TALLY_RESERVED_GROUPS = [
+        'branch / divisions', 'capital account', 'current assets', 'current liabilities', 'direct expenses', 'direct incomes',
+        'fixed assets', 'indirect expenses', 'indirect incomes', 'investments', 'loans (liability)', 'misc. expenses (asset)',
+        'purchase accounts', 'sales accounts', 'suspense a/c', 'bank accounts', 'bank od a/c', 'cash-in-hand', 'deposits (asset)',
+        'duties & taxes', 'loans & advances (asset)', 'provisions', 'reserves & surplus', 'secured loans', 'stock-in-hand',
+        'sundry creditors', 'sundry debtors', 'unsecured loans',
     ];
 
     /** Tally's built-in ledger that we do not need (profit is calculated by reports). */
@@ -400,6 +410,7 @@ class TallyService
         if (isset($this->ledgers[$key])) {
             // existing ledger (e.g. built-in Cash): only bring over the opening balance and contact details
             $existing = $this->ledgers[$key];
+            ImportRun::noteChange($existing, ImportRun::LEDGER_FIELDS);
             if ($existing->code === self::AUTO_CODE) {
                 $existing->update([...array_filter($data, fn ($v) => $v !== null), 'code' => null]);
 
@@ -634,6 +645,7 @@ class TallyService
             return null;
         }
         if (! in_array('batch', $item->batch_fields ?? [], true)) {
+            ImportRun::noteChange($item, ['batch_fields']);
             $item->update(['batch_fields' => [...($item->batch_fields ?? []), 'batch']]);
         }
 
@@ -945,7 +957,10 @@ class TallyService
     {
         $groups = AccountGroup::all()->keyBy('id');
         // Tally already has the standard groups; send only the ones the user created
-        foreach ($groups->whereNull('system_code')->sortBy('id') as $g) {
+        // (a group brought in from Tally with a reserved name, e.g. "Branch / Divisions", is Tally's own too)
+        $own = $groups->whereNull('system_code')->sortBy('id')
+            ->reject(fn ($g) => in_array(mb_strtolower($g->name), self::TALLY_RESERVED_GROUPS, true));
+        foreach ($own as $g) {
             $this->message($w, function () use ($w, $g, $groups) {
                 $w->startElement('GROUP');
                 $w->writeAttribute('NAME', $g->name);
@@ -953,7 +968,7 @@ class TallyService
                 $w->startElement('NAME.LIST');
                 $w->writeElement('NAME', $g->name);
                 $w->endElement();
-                $w->writeElement('PARENT', $groups[$g->parent_id]->name ?? '');
+                $w->writeElement('PARENT', isset($groups[$g->parent_id]) ? $this->tallyGroupName($groups[$g->parent_id]) : '');
                 $w->endElement();
             });
         }
@@ -969,15 +984,15 @@ class TallyService
             });
         }
 
-        foreach (Ledger::with('group')->get() as $l) {
+        foreach (Ledger::with('group')->get()->reject(fn ($l) => in_array(mb_strtolower($l->name), self::SKIP_LEDGERS, true)) as $l) {
             $this->message($w, function () use ($w, $l) {
                 $w->startElement('LEDGER');
-                $w->writeAttribute('NAME', $l->name);
+                $w->writeAttribute('NAME', $this->tallyLedgerName($l));
                 $w->writeAttribute('ACTION', 'Create');
                 $w->startElement('NAME.LIST');
-                $w->writeElement('NAME', $l->name);
+                $w->writeElement('NAME', $this->tallyLedgerName($l));
                 $w->endElement();
-                $w->writeElement('PARENT', $l->group->name);
+                $w->writeElement('PARENT', $this->tallyGroupName($l->group));
                 $w->writeElement('OPENINGBALANCE', $this->tallyAmount((float) $l->opening_balance));
                 $w->writeElement('ISBILLWISEON', $l->type === 'party' ? 'Yes' : 'No');
                 if ($l->type === 'tax' && $l->tax_head) {
@@ -1049,7 +1064,9 @@ class TallyService
             $this->message($w, function () use ($w, $v) {
                 $tallyType = self::TYPE_TO_TALLY[$v->type];
                 $stockLines = $v->items->filter(fn ($i) => $i->item_id && $i->item?->type === 'goods');
-                $allocatedLedgers = $stockLines->pluck('ledger_id')->unique()->all();
+                $fallback = in_array($v->type, ['purchase', 'debit_note'], true) ? 'purchase' : 'sales';
+                $lineLedger = fn ($line) => (int) ($line->ledger_id ?: Ledger::where('system_code', $fallback)->value('id'));
+                $lineLedgers = $stockLines->map($lineLedger)->filter()->unique()->all();
 
                 $w->startElement('VOUCHER');
                 $w->writeAttribute('VCHTYPE', $tallyType);
@@ -1059,7 +1076,7 @@ class TallyService
                 $w->writeElement('VOUCHERTYPENAME', $tallyType);
                 $w->writeElement('VOUCHERNUMBER', $v->number);
                 if ($v->party) {
-                    $w->writeElement('PARTYLEDGERNAME', $v->party->system_code === 'cash' ? 'Cash' : $v->party->name);
+                    $w->writeElement('PARTYLEDGERNAME', $this->tallyLedgerName($v->party));
                 }
                 if ($v->reference_no) {
                     $w->writeElement('REFERENCE', $v->reference_no);
@@ -1072,16 +1089,19 @@ class TallyService
                 $w->writeElement('PERSISTEDVIEW', $stockLines->isNotEmpty() ? 'Invoice Voucher View' : 'Accounting Voucher View');
 
                 foreach ($v->entries as $e) {
-                    // amounts already carried by the stock lines' allocations are not repeated
-                    if (in_array($e->ledger_id, $allocatedLedgers, true) && $stockLines->isNotEmpty()) {
-                        $remaining = (float) $e->debit + (float) $e->credit - $stockLines->where('ledger_id', $e->ledger_id)->sum('taxable_value');
+                    $signed = (float) $e->debit - (float) $e->credit;
+                    // amounts already carried by the stock lines' allocations are not repeated;
+                    // only what is left (services, charges on the same ledger) goes in as a ledger line
+                    if (in_array((int) $e->ledger_id, $lineLedgers, true)) {
+                        $allocated = $stockLines->filter(fn ($line) => $lineLedger($line) === (int) $e->ledger_id)->sum(fn ($line) => (float) $line->taxable_value);
+                        $remaining = round(abs($signed) - $allocated, 2);
                         if (abs($remaining) < 0.01) {
                             continue;
                         }
+                        $signed = $signed >= 0 ? $remaining : -$remaining;
                     }
-                    $signed = (float) $e->debit - (float) $e->credit;
                     $w->startElement('ALLLEDGERENTRIES.LIST');
-                    $w->writeElement('LEDGERNAME', $e->ledger->system_code === 'cash' ? 'Cash' : $e->ledger->name);
+                    $w->writeElement('LEDGERNAME', $this->tallyLedgerName($e->ledger));
                     $w->writeElement('ISDEEMEDPOSITIVE', $signed > 0 ? 'Yes' : 'No');
                     $w->writeElement('ISPARTYLEDGER', $e->ledger_id === $v->party_ledger_id ? 'Yes' : 'No');
                     $w->writeElement('AMOUNT', $this->tallyAmount($signed));
@@ -1099,7 +1119,7 @@ class TallyService
                     $w->writeElement('ACTUALQTY', ' '.((float) $line->qty).' '.$unit);
                     $w->writeElement('BILLEDQTY', ' '.((float) $line->qty).' '.$unit);
                     $w->startElement('ACCOUNTINGALLOCATIONS.LIST');
-                    $w->writeElement('LEDGERNAME', $line->ledger_id ? Ledger::find($line->ledger_id)?->name : ($outward ? 'Sales' : 'Purchase'));
+                    $w->writeElement('LEDGERNAME', $this->tallyLedgerName(Ledger::find($lineLedger($line))));
                     $w->writeElement('ISDEEMEDPOSITIVE', $outward ? 'No' : 'Yes');
                     $w->writeElement('AMOUNT', $this->tallyAmount($outward ? -(float) $line->taxable_value : (float) $line->taxable_value));
                     $w->endElement();
@@ -1108,6 +1128,17 @@ class TallyService
                 $w->endElement();
             });
         }
+    }
+
+    /** Our built-in groups that Tally names differently. */
+    private function tallyGroupName(?AccountGroup $g): string
+    {
+        return $g?->system_code === 'bank_od' ? 'Bank OD A/c' : (string) $g?->name;
+    }
+
+    private function tallyLedgerName(?Ledger $l): string
+    {
+        return $l?->system_code === 'cash' ? 'Cash' : (string) $l?->name;
     }
 
     /** Tally marks some fixed values with a &#4; prefix that must not be escaped. */

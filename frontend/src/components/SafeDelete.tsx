@@ -7,9 +7,9 @@ import { Button, ErrorBox, Field, Input, Modal } from './ui'
  * Big deletes (a party with its entries, all entries, the whole company): a 20 second countdown,
  * a code to type back, the company password when it has one. A copy is kept for 30 days.
  */
-export function SafeDelete({ open, onClose, title, what, url, body, onDone }: {
+export function SafeDelete({ open, onClose, title, what, url, body, onDone, action = 'Delete' }: {
   open: boolean; onClose: () => void; title: string; what: string
-  url: string; body?: Record<string, unknown>; onDone: (message: string) => void
+  url: string; body?: Record<string, unknown>; onDone: (message: string) => void; action?: string
 }) {
   const [code, setCode] = useState<{ code: string; wait: number; needs_password: boolean } | null>(null)
   const [left, setLeft] = useState(20)
@@ -54,7 +54,7 @@ export function SafeDelete({ open, onClose, title, what, url, body, onDone }: {
         {error?.field('code') && <button type="button" onClick={fresh} className="text-xs font-medium text-brand-700 hover:underline">Get a new code</button>}
         <div className="flex gap-2">
           <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>Keep it</Button>
-          <Button type="submit" variant="danger" className="flex-1" loading={busy} disabled={!ready}>{left > 0 ? `Wait ${left} sec` : 'Delete'}</Button>
+          <Button type="submit" variant="danger" className="flex-1" loading={busy} disabled={!ready}>{left > 0 ? `Wait ${left} sec` : action}</Button>
         </div>
       </form>
     </Modal>

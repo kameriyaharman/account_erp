@@ -260,6 +260,32 @@ class TallyTest extends TestCase
         $this->assertEquals(0, $tbB['difference']);
     }
 
+    public function test_export_balances_every_voucher_and_uses_tally_group_names(): void
+    {
+        $a = $this->company('x@example.com');
+        $api = fn (string $m, string $uri, array $d = []) => $this->withHeaders($a)->json($m, "/api/v1/{$uri}", $d);
+        $item = $api('POST', 'items', ['name' => 'Silver Ring', 'type' => 'goods', 'gst_rate' => 3, 'opening_qty' => 10, 'opening_value' => 1000])->assertCreated()->json('id');
+        $party = $api('POST', 'ledgers', ['name' => 'Asha Stores', 'type' => 'party', 'party_kind' => 'customer'])->assertCreated()->json('id');
+        $od = \App\Models\AccountGroup::withoutGlobalScopes()->where('company_id', $a['X-Company-Id'])->where('system_code', 'bank_od')->value('id');
+        $api('POST', 'ledgers', ['name' => 'SBI OD', 'type' => 'bank', 'group_id' => $od])->assertCreated();
+        // goods + a charge: both go to the Sales ledger
+        $api('POST', 'vouchers', ['type' => 'sales', 'date' => '2026-05-10', 'party_ledger_id' => $party,
+            'items' => [['item_id' => $item, 'description' => 'Silver Ring', 'qty' => 2, 'rate' => 500, 'gst_rate' => 3]],
+            'charges' => [['name' => 'Packing', 'amount' => 100, 'gst_rate' => 3]]])->assertCreated();
+
+        $xml = $this->withHeaders($a)->get('/api/v1/tally/export?from=2026-04-01&to=2027-03-31')->assertOk()->getContent();
+        $doc = simplexml_load_string(\App\Services\TallyService::clean($xml));
+        $this->assertSame(['Bank OD A/c'], array_map('strval', $doc->xpath('//LEDGER[@NAME="SBI OD"]/PARENT')));
+        $this->assertStringNotContainsString('Bank OD Accounts', $xml);
+        foreach ($doc->xpath('//VOUCHER') as $v) {
+            $sum = 0.0;
+            foreach ($v->xpath('ALLLEDGERENTRIES.LIST/AMOUNT | ALLINVENTORYENTRIES.LIST/AMOUNT') as $amt) {
+                $sum += (float) $amt;
+            }
+            $this->assertEqualsWithDelta(0, $sum, 0.01, 'voucher '.$v->VOUCHERNUMBER.' does not balance');
+        }
+    }
+
     public function test_rejects_non_xml(): void
     {
         $h = $this->company('a@example.com');
