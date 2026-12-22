@@ -163,10 +163,9 @@ const n = (v?: number) => (v ?? 0).toLocaleString('en-IN')
 /** Imports of the last 30 days. A wrong one can be undone once: its entries and the accounts / items it made go. */
 function RecentImports() {
   const qc = useQueryClient()
-  const { data: runs = [] } = useQuery({ queryKey: ['imports'], queryFn: () => api<Run[]>('/imports') })
+  const { data: runs = [], isLoading, error } = useQuery({ queryKey: ['imports'], queryFn: () => api<Run[]>('/imports') })
   const [undo, setUndo] = useState<Run | null>(null)
   const [done, setDone] = useState('')
-  if (!runs.length && !done) return null
 
   const brought = (r: Run) => {
     const c = r.undone_at ? r.counts.undo ?? {} : r.counts
@@ -181,9 +180,14 @@ function RecentImports() {
   return (
     <Card className="mb-4 p-5">
       <p className="mb-1 font-semibold">Recent imports</p>
-      <p className="mb-3 text-sm text-slate-600">Imported a wrong file, or into the wrong company? You can <b>undo an import once</b>, within 30 days. Its entries are removed, and so are the accounts and items it made, unless your own entries use them (those stay).</p>
+      <p className="mb-3 text-sm text-slate-600">Imported a wrong file, or into the wrong company? You can <b>undo an import once</b>, within 30 days (imports from 22-12-2026 on). Its entries are removed, and so are the accounts and items it made, unless your own entries use them (those stay).</p>
       {done && <p className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{done}</p>}
-      <div className="divide-y rounded-xl border">
+      {error && <div className="mb-3"><ErrorBox error={error as ApiError} /></div>}
+      {!error && !isLoading && !runs.length && (
+        <p className="rounded-xl border border-dashed px-3 py-4 text-sm text-slate-500">No imports yet. After your next Tally import it will show here with an <b>Undo this import</b> button. Imports made before 22-12-2026 cannot be undone.</p>
+      )}
+      {isLoading && <p className="text-sm text-slate-500">Loading…</p>}
+      {runs.length > 0 && <div className="divide-y rounded-xl border">
         {runs.map((r) => (
           <div key={r.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5 text-sm">
             <div className="min-w-0 flex-1">
@@ -195,7 +199,7 @@ function RecentImports() {
               : <Button variant="secondary" onClick={() => { setDone(''); setUndo(r) }}><Undo2 className="size-4" /> Undo this import</Button>}
           </div>
         ))}
-      </div>
+      </div>}
       {undo && (
         <SafeDelete open={!!undo} onClose={() => setUndo(null)} title="Undo this import?" action="Undo import"
           what={`This removes what "${undo.file_name || 'this file'}" brought in on ${when(undo.created_at)}: ${brought(undo)}. Entries you changed after the import also go. Accounts that were already here get their old opening balance back. An import can be undone only once.`}
