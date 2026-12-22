@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ImportRun;
 use App\Support\CurrentCompany;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
@@ -228,7 +229,7 @@ class TallyChunkedImport
         return $s !== false ? substr($buf, $s) : substr($buf, -20);
     }
 
-    public function step(string $id, int $n): array
+    public function step(string $id, int $n, ?string $fileName = null): array
     {
         $dir = $this->dir($id);
         $meta = is_file("$dir/meta.json") ? json_decode(file_get_contents("$dir/meta.json"), true) : null;
@@ -236,6 +237,8 @@ class TallyChunkedImport
             throw ValidationException::withMessages(['file' => 'This upload has ended or expired. Please choose the file again.']);
         }
         @set_time_limit(300);
+        // every step of one upload belongs to one import run (a retried step finds it again), so it can be undone as one
+        $run = ImportRun::where('upload_id', $id)->whereNull('finished_at')->latest('id')->first() ?? ImportRun::start('tally', $fileName, $id);
         if ($n === 0 && $meta['min_date']) {
             $this->tally->widenBooks([$meta['min_date']]);
         }
@@ -247,10 +250,13 @@ class TallyChunkedImport
         }
         gzclose($fh);
 
-        $result = $this->tally->importPart("<ENVELOPE><BODY><DATA>\n{$body}</DATA></BODY></ENVELOPE>");
-        if ($n === count($meta['steps']) - 1) {
+        $last = $n === count($meta['steps']) - 1;
+        $result = $run->track(fn () => $this->tally->importPart("<ENVELOPE><BODY><DATA>\n{$body}</DATA></BODY></ENVELOPE>"));
+        if ($last) {
+            $run->finish();
             File::deleteDirectory($dir);
             $result += $this->tally->periodCheck($meta['min_date'] ?? null, $meta['max_date'] ?? null);
+            $result['import_id'] = $run->exists ? $run->id : null;
         }
 
         return $result + ['step' => $n, 'done' => $n === count($meta['steps']) - 1];

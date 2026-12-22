@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Company;
 use App\Models\DataBackup;
+use App\Models\ImportRun;
 use App\Models\Ledger;
 use App\Models\Tenant;
 use App\Models\User;
@@ -23,7 +24,7 @@ class DataTrash
     /** Tables that belong to a company (company_id column), in the order they can be deleted (children first). */
     private const COMPANY_TABLES = ['ledger_entries', 'stock_movements', 'bank_statement_lines', 'report_removed_lines', 'vouchers',
         'bank_rules', 'items', 'units', 'ledgers', 'account_groups', 'financial_years', 'voucher_series', 'eway_accounts',
-        'gstr2a_imports', 'company_user', 'audit_logs', 'api_calls'];
+        'gstr2a_imports', 'import_runs', 'company_user', 'audit_logs', 'api_calls'];
 
     /** Restore order: parents first. */
     private const RESTORE_ORDER = ['tenants', 'users', 'subscriptions', 'companies', 'account_groups', 'units', 'ledgers', 'items', 'vouchers', 'voucher_items', 'ledger_entries', 'stock_movements'];
@@ -150,6 +151,96 @@ class DataTrash
         });
 
         return $backup;
+    }
+
+    /**
+     * Undoes one data import, once: its entries go, and so do the accounts, items, units and groups it made unless
+     * something else now uses them (those stay, and are counted in 'kept'). Accounts it changed get their old opening
+     * balance and details back, and the books-begin date moves back if the import moved it. A copy is kept for 30 days.
+     *
+     * @return array{entries: int, ledgers: int, items: int, units: int, groups: int, kept: int, restored: int}
+     */
+    public function undoImport(Company $company, ImportRun $run, ?User $user): array
+    {
+        if ($run->undone_at) {
+            throw new RuntimeException('This import was undone already.');
+        }
+        $tagged = fn (string $t) => DB::table($t)->where('company_id', $company->id)->where('import_run_id', $run->id);
+        $ids = $tagged('vouchers')->pluck('id')->all();
+        $rows = $this->voucherRows($ids) + ['ledgers' => [], 'items' => [], 'units' => [], 'account_groups' => []];
+
+        return DB::transaction(function () use ($company, $run, $user, $ids, $rows, $tagged) {
+            $out = ['entries' => $this->vouchers->deleteMany($ids), 'ledgers' => 0, 'items' => 0, 'units' => 0, 'groups' => 0, 'kept' => 0, 'restored' => 0];
+            $cid = $company->id;
+
+            // what still uses a row after the import's entries are gone
+            $usedLedgers = fn (array $chunk) => collect()
+                ->merge(DB::table('ledger_entries')->where('company_id', $cid)->whereIn('ledger_id', $chunk)->distinct()->pluck('ledger_id'))
+                ->merge(DB::table('vouchers')->where('company_id', $cid)->whereIn('party_ledger_id', $chunk)->distinct()->pluck('party_ledger_id'))
+                ->merge(DB::table('voucher_items')->whereIn('ledger_id', $chunk)->distinct()->pluck('ledger_id'))
+                ->merge(DB::table('bank_statement_lines')->where('company_id', $cid)->whereIn('bank_ledger_id', $chunk)->distinct()->pluck('bank_ledger_id'))
+                ->merge(DB::table('bank_rules')->where('company_id', $cid)->whereIn('ledger_id', $chunk)->distinct()->pluck('ledger_id'));
+            $usedItems = fn (array $chunk) => collect()
+                ->merge(DB::table('voucher_items')->whereIn('item_id', $chunk)->distinct()->pluck('item_id'))
+                ->merge(DB::table('stock_movements')->where('company_id', $cid)->whereIn('item_id', $chunk)->distinct()->pluck('item_id'))
+                ->merge(DB::table('items')->where('company_id', $cid)->whereIn('makes_item_id', $chunk)->where(fn ($q) => $q->whereNull('import_run_id')->orWhere('import_run_id', '!=', $run->id))->pluck('makes_item_id'));
+            $usedUnits = fn (array $chunk) => DB::table('items')->where('company_id', $cid)->whereIn('unit_id', $chunk)->distinct()->pluck('unit_id');
+            $usedGroups = fn (array $chunk) => collect()
+                ->merge(DB::table('ledgers')->where('company_id', $cid)->whereIn('group_id', $chunk)->distinct()->pluck('group_id'))
+                ->merge(DB::table('account_groups')->where('company_id', $cid)->whereIn('parent_id', $chunk)->distinct()->pluck('parent_id'));
+
+            foreach ([['ledgers', 'ledgers', $usedLedgers], ['items', 'items', $usedItems], ['units', 'units', $usedUnits]] as [$table, $key, $used]) {
+                [$gone, $kept] = $this->removeUnused($tagged($table)->pluck('id')->all(), $table, $used, $rows);
+                $out[$key] = $gone;
+                $out['kept'] += $kept;
+            }
+            // groups inside groups: remove the innermost first, round by round
+            $left = $tagged('account_groups')->pluck('id')->all();
+            do {
+                [$gone] = $this->removeUnused($left, 'account_groups', $usedGroups, $rows);
+                $out['groups'] += $gone;
+                $left = $tagged('account_groups')->pluck('id')->all();
+            } while ($gone > 0 && $left);
+            $out['kept'] += count($left);
+
+            // accounts / items the import changed: their old values come back
+            foreach (json_decode((string) $run->before, true) ?: [] as $key => $old) {
+                [$table, $id] = explode(':', $key, 2);
+                if (in_array($table, ['ledgers', 'items'], true) && $old) {
+                    $out['restored'] += DB::table($table)->where('company_id', $cid)->where('id', $id)->update($old);
+                }
+            }
+
+            // books begin back to where it was, if nothing left is older
+            if ($run->books_begin_before && $company->books_begin->lt($run->books_begin_before)
+                && ! DB::table('vouchers')->where('company_id', $cid)->where('date', '<', $run->books_begin_before->toDateString())->exists()) {
+                $company->update(['books_begin' => $run->books_begin_before]);
+            }
+
+            $label = 'Undo import: '.($run->file_name ?: 'file').' of '.$run->created_at->format('d-m-Y H:i').', '.$out['entries'].' entries';
+            $this->store($company, $user, 'import', $label, $rows);
+            $run->update(['undone_at' => now(), 'undone_by' => $user?->id, 'counts' => [...($run->counts ?? []), 'undo' => $out]]);
+
+            return $out;
+        });
+    }
+
+    /** Deletes the rows of $ids that nothing uses (copying them into $rows first); returns [removed, kept]. */
+    private function removeUnused(array $ids, string $table, callable $used, array &$rows): array
+    {
+        $gone = 0;
+        $kept = 0;
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $busy = $used($chunk)->filter()->map(fn ($v) => (int) $v)->unique()->all();
+            $free = array_values(array_diff($chunk, $busy));
+            $kept += count($chunk) - count($free);
+            if ($free) {
+                array_push($rows[$table], ...DB::table($table)->whereIn('id', $free)->get()->all());
+                $gone += DB::table($table)->whereIn('id', $free)->delete();
+            }
+        }
+
+        return [$gone, $kept];
     }
 
     /** Master admin: put a deleted party / entries / company back, rows keep their old ids. */

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToCompany;
+use App\Models\Concerns\CameFromImport;
 use App\Models\Concerns\StoresPlainDates;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -14,7 +15,7 @@ class Voucher extends Model
 
     protected array $plainDates = ['date', 'reference_date', 'due_date'];
 
-    use BelongsToCompany;
+    use BelongsToCompany, CameFromImport;
 
     /** Voucher types with item lines and GST. sales_debit_note = a debit note to a customer (extra amount / rate difference). */
     public const INVOICE_TYPES = ['sales', 'purchase', 'credit_note', 'debit_note', 'sales_debit_note'];

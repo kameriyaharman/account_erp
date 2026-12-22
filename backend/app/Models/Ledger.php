@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToCompany;
+use App\Models\Concerns\CameFromImport;
 use App\Models\Concerns\StoresPlainDates;
 use App\Support\IndianStates;
 use Illuminate\Database\Eloquent\Model;
@@ -11,7 +12,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Ledger extends Model
 {
-    use BelongsToCompany, StoresPlainDates;
+    use BelongsToCompany, CameFromImport, StoresPlainDates;
 
     protected array $plainDates = ['dep_from'];
 

@@ -3,13 +3,14 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToCompany;
+use App\Models\Concerns\CameFromImport;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Item extends Model
 {
-    use BelongsToCompany;
+    use BelongsToCompany, CameFromImport;
 
     protected $fillable = [
         'company_id', 'name', 'sku', 'type', 'hsn_sac', 'unit_id', 'gst_rate', 'cess_rate', 'tax_category',

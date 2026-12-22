@@ -3,12 +3,13 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToCompany;
+use App\Models\Concerns\CameFromImport;
 use App\Support\Uqc;
 use Illuminate\Database\Eloquent\Model;
 
 class Unit extends Model
 {
-    use BelongsToCompany;
+    use BelongsToCompany, CameFromImport;
 
     protected $fillable = ['company_id', 'name', 'uqc', 'decimals'];
 
