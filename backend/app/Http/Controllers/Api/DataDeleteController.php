@@ -85,10 +85,14 @@ class DataDeleteController extends Controller
     public function imports(Request $request)
     {
         $this->ensureCan($request, 'data.import');
+        $company = $this->current->require();
+        // imports made before runs existed are found once from their Tally entries
+        Cache::rememberForever('old-imports-found:'.$company->id, fn () => ImportRun::findOld($company) + 1);
 
-        return ImportRun::where('created_at', '>=', now()->subDays(DataTrash::KEEP_DAYS))->latest('id')->limit(20)->get()
+        return ImportRun::where(fn ($q) => $q->where('created_at', '>=', now()->subDays(DataTrash::KEEP_DAYS))->orWhere('legacy', true))
+            ->latest('created_at')->limit(30)->get()
             ->map(fn (ImportRun $r) => [
-                ...$r->only(['id', 'source', 'file_name', 'created_at', 'finished_at', 'undone_at']),
+                ...$r->only(['id', 'source', 'legacy', 'file_name', 'created_at', 'finished_at', 'undone_at']),
                 'user' => User::find($r->user_id)?->name,
                 'undone_by' => $r->undone_by ? User::find($r->undone_by)?->name : null,
                 'counts' => $r->undone_at ? ($r->counts ?? []) : $r->liveCounts(),
@@ -97,12 +101,20 @@ class DataDeleteController extends Controller
             ]);
     }
 
+    /** What undo would remove, shown before the user confirms. */
+    public function importPreview(Request $request, ImportRun $run)
+    {
+        $this->ensureCan($request, 'data.import');
+
+        return $run->preview() + ['legacy' => $run->legacy];
+    }
+
     /** One time undo of a wrong import: its entries and the masters it made go (a copy is kept for 30 days). */
     public function undoImport(Request $request, ImportRun $run)
     {
         $this->ensureCan($request, 'data.import');
         abort_if($run->undone_at !== null, 422, 'This import was undone already. It can be undone only once.');
-        abort_if($run->created_at->lt(now()->subDays(DataTrash::KEEP_DAYS)), 422, 'An import can be undone only within '.DataTrash::KEEP_DAYS.' days.');
+        abort_if(! $run->legacy && $run->created_at->lt(now()->subDays(DataTrash::KEEP_DAYS)), 422, 'An import can be undone only within '.DataTrash::KEEP_DAYS.' days.');
         $this->check($request);
         @set_time_limit(600);
         $out = $this->trash->undoImport($this->current->require(), $run, $request->user());

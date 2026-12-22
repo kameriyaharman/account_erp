@@ -134,4 +134,42 @@ class ImportUndoTest extends TestCase
         $this->assertNull($again['import_id']);
         $this->assertCount(1, $this->api('GET', 'imports')->json());
     }
+
+    /** An import made before undo existed: its rows have no run, like on the live site before 22-12-2026. */
+    public function test_old_import_is_found_from_its_tally_entries_and_can_be_undone(): void
+    {
+        $before = ['ledgers' => $this->rows('ledgers'), 'items' => $this->rows('items'), 'account_groups' => $this->rows('account_groups'), 'units' => $this->rows('units')];
+        $run = $this->import()['import_id'];
+        $later = now()->addHour();
+        foreach (\App\Models\ImportRun::TAGGED as $t) {
+            DB::table($t)->where('import_run_id', $run)->update(['import_run_id' => null, 'created_at' => $later]);
+        }
+        DB::table('import_runs')->delete();
+
+        // the user's own work two hours later stays
+        $this->travel(3)->hours();
+        $mine = $this->api('POST', 'ledgers', ['name' => 'My Own Party', 'type' => 'party', 'party_kind' => 'customer'])->assertCreated()->json('id');
+        $sale = $this->api('POST', 'vouchers', ['type' => 'sales', 'date' => '2026-12-01', 'party_ledger_id' => $mine,
+            'items' => [['description' => 'Service', 'qty' => 1, 'rate' => 1000]]])->assertCreated()->json('id');
+
+        $list = $this->api('GET', 'imports')->assertOk()->json();
+        $this->assertCount(1, $list);
+        $this->assertTrue($list[0]['legacy']);
+        $this->assertSame(5, $list[0]['counts']['vouchers']);
+        $this->assertCount(1, $this->api('GET', 'imports')->json()); // found once only
+
+        $p = $this->api('GET', "imports/{$list[0]['id']}/preview")->assertOk()->json();
+        $this->assertSame(1, $p['other_entries']);
+        $this->assertContains('Gupta Stores', $p['ledgers']);
+        $this->assertNotContains('My Own Party', $p['ledgers']);
+        $this->assertNotContains('Cash', $p['ledgers']);
+
+        $this->api('POST', "imports/{$list[0]['id']}/undo", ['code' => $this->code()])->assertOk();
+        $this->assertSame(1, $this->rows('vouchers'));
+        $this->api('GET', "vouchers/$sale")->assertOk();
+        $this->assertDatabaseHas('ledgers', ['id' => $mine]);
+        foreach ($before as $t => $n) {
+            $this->assertSame($n + ($t === 'ledgers' ? 1 : 0), $this->rows($t), $t);
+        }
+    }
 }

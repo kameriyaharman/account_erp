@@ -7,9 +7,9 @@ import { Button, ErrorBox, Field, Input, Modal } from './ui'
  * Big deletes (a party with its entries, all entries, the whole company): a 20 second countdown,
  * a code to type back, the company password when it has one. A copy is kept for 30 days.
  */
-export function SafeDelete({ open, onClose, title, what, url, body, onDone, action = 'Delete' }: {
+export function SafeDelete({ open, onClose, title, what, url, body, onDone, action = 'Delete', children }: {
   open: boolean; onClose: () => void; title: string; what: string
-  url: string; body?: Record<string, unknown>; onDone: (message: string) => void; action?: string
+  url: string; body?: Record<string, unknown>; onDone: (message: string) => void; action?: string; children?: React.ReactNode
 }) {
   const [code, setCode] = useState<{ code: string; wait: number; needs_password: boolean } | null>(null)
   const [left, setLeft] = useState(20)
@@ -42,6 +42,7 @@ export function SafeDelete({ open, onClose, title, what, url, body, onDone, acti
           <ShieldAlert className="mt-0.5 size-5 shrink-0" />
           <p>{what} If this is a mistake, mail <b>support@cleartally.in</b> from your login email within 30 days and our team can bring it back.</p>
         </div>
+        {children}
         {code ? (
           <div className="text-center">
             <p className="text-xs text-slate-500">Type this code below</p>
