@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Download, Undo2, Upload } from 'lucide-react'
 import { ApiError, api, download, post, upload } from '../lib/api'
-import { date, fyStart, today } from '../lib/format'
+import { VOUCHER_LABEL, date, fyStart, today } from '../lib/format'
 import { Badge, Button, Card, ErrorBox, Field, Input, PageHeader } from '../components/ui'
 import { SafeDelete } from '../components/SafeDelete'
 
@@ -151,7 +151,7 @@ export default function DataTools() {
 }
 
 /** What the Tally import did: totals, a count per voucher type (to match with Tally), and a report of what failed. */
-type Run = { id: number; file_name: string | null; created_at: string; finished_at: string | null; undone_at: string | null; user: string | null; undone_by: string | null
+type Run = { id: number; legacy?: boolean; file_name: string | null; created_at: string; finished_at: string | null; undone_at: string | null; user: string | null; undone_by: string | null
   counts: Record<string, number> & { undo?: Record<string, number> }; changed: number; can_undo: boolean }
 
 const when = (iso: string) => {
@@ -180,18 +180,18 @@ function RecentImports() {
   return (
     <Card className="mb-4 p-5">
       <p className="mb-1 font-semibold">Recent imports</p>
-      <p className="mb-3 text-sm text-slate-600">Imported a wrong file, or into the wrong company? You can <b>undo an import once</b>, within 30 days (imports from 22-12-2026 on). Its entries are removed, and so are the accounts and items it made, unless your own entries use them (those stay).</p>
+      <p className="mb-3 text-sm text-slate-600">Imported a wrong file, or into the wrong company? You can <b>undo an import once</b>, within 30 days. Its entries are removed, and so are the accounts and items it made, unless your own entries use them (those stay). Tally imports made before undo existed are listed here too.</p>
       {done && <p className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{done}</p>}
       {error && <div className="mb-3"><ErrorBox error={error as ApiError} /></div>}
       {!error && !isLoading && !runs.length && (
-        <p className="rounded-xl border border-dashed px-3 py-4 text-sm text-slate-500">No imports yet. After your next Tally import it will show here with an <b>Undo this import</b> button. Imports made before 22-12-2026 cannot be undone.</p>
+        <p className="rounded-xl border border-dashed px-3 py-4 text-sm text-slate-500">No imports yet. After your next Tally import it will show here with an <b>Undo this import</b> button.</p>
       )}
       {isLoading && <p className="text-sm text-slate-500">Loading…</p>}
       {runs.length > 0 && <div className="divide-y rounded-xl border">
         {runs.map((r) => (
           <div key={r.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5 text-sm">
             <div className="min-w-0 flex-1">
-              <p className="truncate font-medium text-slate-800">{r.file_name || 'Tally file'} <span className="font-normal text-slate-500">· {when(r.created_at)}{r.user ? ` · ${r.user}` : ''}</span></p>
+              <p className="truncate font-medium text-slate-800">{r.legacy ? 'Old import (made before undo existed)' : r.file_name || 'Tally file'} <span className="font-normal text-slate-500">· {when(r.created_at)}{r.user ? ` · ${r.user}` : ''}</span></p>
               <p className="text-xs text-slate-500">{r.undone_at ? 'Removed: ' : ''}{brought(r)}{!r.finished_at && !r.undone_at ? ' · stopped part way' : ''}</p>
             </div>
             {r.undone_at
@@ -202,11 +202,39 @@ function RecentImports() {
       </div>}
       {undo && (
         <SafeDelete open={!!undo} onClose={() => setUndo(null)} title="Undo this import?" action="Undo import"
-          what={`This removes what "${undo.file_name || 'this file'}" brought in on ${when(undo.created_at)}: ${brought(undo)}. Entries you changed after the import also go. Accounts that were already here get their old opening balance back. An import can be undone only once.`}
+          what={undo.legacy
+            ? `This removes the Tally entries imported on ${when(undo.created_at)} (${brought(undo)}). Entries you typed yourself stay, and so do accounts and items they use. This import was made before undo existed, so opening balances that it changed on accounts that were already here cannot be put back: please check them after. An import can be undone only once.`
+            : `This removes what "${undo.file_name || 'this file'}" brought in on ${when(undo.created_at)}: ${brought(undo)}. Entries you changed after the import also go. Accounts that were already here get their old opening balance back. An import can be undone only once.`}
           url={`/imports/${undo.id}/undo`}
-          onDone={(m) => { setUndo(null); setDone(m); qc.invalidateQueries() }} />
+          onDone={(m) => { setUndo(null); setDone(m); qc.invalidateQueries() }}>
+          <UndoPreview id={undo.id} />
+        </SafeDelete>
       )}
     </Card>
+  )
+}
+
+type Preview = { by_type: Record<string, number>; first_date: string | null; last_date: string | null; ledgers: string[]; items: string[]; groups: string[]; other_entries: number }
+
+/** Exactly what the undo takes away, so the user can check before typing the code. */
+function UndoPreview({ id }: { id: number }) {
+  const { data: p, error } = useQuery({ queryKey: ['imports', id, 'preview'], queryFn: () => api<Preview>(`/imports/${id}/preview`) })
+  if (error) return <ErrorBox error={error as ApiError} />
+  if (!p) return <p className="text-sm text-slate-500">Checking what will be removed…</p>
+  const list = (label: string, names: string[]) => names.length > 0 && (
+    <p><b>{label}:</b> {names.slice(0, 40).join(', ')}{names.length > 40 ? ` and more` : ''}</p>
+  )
+  return (
+    <div className="max-h-56 space-y-1.5 overflow-y-auto rounded-xl border bg-slate-50 p-3 text-xs text-slate-700">
+      <p className="font-semibold text-slate-800">What will be removed</p>
+      {Object.keys(p.by_type).length > 0
+        ? <p><b>Entries:</b> {Object.entries(p.by_type).map(([t, c]) => `${(VOUCHER_LABEL[t] ?? t)} ${n(c)}`).join(', ')}{p.first_date ? ` (dated ${date(p.first_date)} to ${date(p.last_date)})` : ''}</p>
+        : <p>No entries.</p>}
+      {list('Accounts (if not used by your other entries)', p.ledgers)}
+      {list('Items', p.items)}
+      {list('Groups', p.groups)}
+      <p className="text-emerald-700"><b>Stays:</b> {n(p.other_entries)} other entries in this company.</p>
+    </div>
   )
 }
 
@@ -231,7 +259,9 @@ function ImportResult({ result }: { result: any }) {
   return (
     <div className="mt-4 space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-3 text-sm text-slate-800">
       <p className="font-medium text-emerald-800">Import finished. {result.ledgers} accounts, {result.groups} groups, {result.items} items and {result.units} units are in.</p>
-      {result.import_id && <p className="text-slate-600">Wrong file, or the wrong company? Use <b>Undo this import</b> under Recent imports below (once).</p>}
+      {result.import_id
+        ? <p className="text-slate-600">Wrong file, or the wrong company? Use <b>Undo this import</b> under Recent imports below (once).</p>
+        : <p className="text-slate-600">Nothing new came in from this file: everything in it was already in this company. So this upload is not listed under Recent imports and there is nothing to undo. To undo the first time this data came in, use the button next to that import below.</p>}
       {result.books_begin && (
         <p className="text-slate-700">
           {result.first_date ? <>Entries in this file: <b>{dmy(result.first_date)}</b> to <b>{dmy(result.last_date)}</b>. </> : null}

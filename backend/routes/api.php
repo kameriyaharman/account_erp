@@ -162,6 +162,7 @@ Route::prefix('v1')->group(function () {
             Route::post('ledgers/{ledger}/remove-all', [DataDeleteController::class, 'party']);
             Route::post('company/wipe', [DataDeleteController::class, 'wipe']);
             Route::get('imports', [DataDeleteController::class, 'imports']);
+            Route::get('imports/{run}/preview', [DataDeleteController::class, 'importPreview']);
             Route::post('imports/{run}/undo', [DataDeleteController::class, 'undoImport']);
             Route::get('company', [CompanyController::class, 'current']);
             Route::put('company', [CompanyController::class, 'update']);

@@ -4,6 +4,8 @@ namespace App\Models;
 
 use App\Models\Concerns\BelongsToCompany;
 use App\Support\CurrentCompany;
+use App\Support\Uqc;
+use Illuminate\Support\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
@@ -31,7 +33,7 @@ class ImportRun extends Model
 
     protected function casts(): array
     {
-        return ['counts' => 'array', 'finished_at' => 'datetime', 'undone_at' => 'datetime', 'books_begin_before' => 'date'];
+        return ['legacy' => 'boolean', 'counts' => 'array', 'finished_at' => 'datetime', 'undone_at' => 'datetime', 'books_begin_before' => 'date'];
     }
 
     public static function start(string $source, ?string $fileName, ?string $uploadId = null): self
@@ -70,6 +72,78 @@ class ImportRun extends Model
         }
         $key = $row->getTable().':'.$row->getKey();
         self::$noted[$key] ??= array_intersect_key($row->getRawOriginal(), array_flip($fields));
+    }
+
+    /** A pause longer than this between Tally entries starts another old import. */
+    private const OLD_GAP_MINUTES = 30;
+
+    /**
+     * Imports made before runs existed: their entries are still known (meta source "tally"), and they were saved in
+     * one burst. Each burst becomes an old run; accounts, items, groups and units made in that burst (from 30 minutes
+     * before its first entry to 5 minutes after the last one, never the built-in ones) are counted as the import's.
+     * The old values of accounts the import changed were never saved, so those cannot be put back.
+     */
+    public static function findOld(Company $company): int
+    {
+        $rows = DB::table('vouchers')->where('company_id', $company->id)->whereNull('import_run_id')->where('meta->source', 'tally')
+            ->orderBy('created_at')->get(['id', 'created_at']);
+        if ($rows->isEmpty()) {
+            return 0;
+        }
+        $bursts = [];
+        $last = null;
+        foreach ($rows as $r) {
+            $at = Carbon::parse($r->created_at);
+            if (! $last || $at->diffInMinutes($last, true) > self::OLD_GAP_MINUTES) {
+                $bursts[] = ['from' => $at, 'to' => $at, 'ids' => []];
+            }
+            $bursts[count($bursts) - 1]['to'] = $at;
+            $bursts[count($bursts) - 1]['ids'][] = $r->id;
+            $last = $at;
+        }
+        $setupEnd = Carbon::parse($company->created_at)->addMinutes(2); // the chart of accounts made with the company
+
+        return DB::transaction(function () use ($company, $bursts, $setupEnd) {
+            foreach ($bursts as $b) {
+                $run = new self(['source' => 'tally', 'legacy' => true, 'user_id' => null]);
+                $run->company_id = $company->id;
+                $run->created_at = $b['from'];
+                $run->finished_at = $b['to'];
+                $run->save();
+                foreach (array_chunk($b['ids'], 500) as $chunk) {
+                    DB::table('vouchers')->whereIn('id', $chunk)->update(['import_run_id' => $run->id]);
+                }
+                $from = $b['from']->copy()->subMinutes(30)->max($setupEnd);
+                $to = $b['to']->copy()->addMinutes(5);
+                foreach (['ledgers', 'account_groups', 'items', 'units'] as $t) {
+                    $q = DB::table($t)->where('company_id', $company->id)->whereNull('import_run_id')->whereBetween('created_at', [$from, $to]);
+                    if (in_array($t, ['ledgers', 'account_groups'], true)) {
+                        $q->whereNull('system_code');
+                    }
+                    if ($t === 'units') {
+                        $q->whereNotIn('name', array_keys(Uqc::CODES));
+                    }
+                    $q->update(['import_run_id' => $run->id]);
+                }
+                $run->update(['counts' => $run->liveCounts()]);
+            }
+
+            return count($bursts);
+        });
+    }
+
+    /** What undo would take away: entries per type, their dates, and the names of the masters it made. */
+    public function preview(): array
+    {
+        $v = DB::table('vouchers')->where('company_id', $this->company_id)->where('import_run_id', $this->id);
+        $names = fn (string $t) => DB::table($t)->where('company_id', $this->company_id)->where('import_run_id', $this->id)->orderBy('name')->limit(60)->pluck('name')->all();
+
+        return [
+            'by_type' => (clone $v)->selectRaw('type, count(*) as n')->groupBy('type')->pluck('n', 'type')->map(fn ($n) => (int) $n)->all(),
+            'first_date' => (clone $v)->min('date'), 'last_date' => (clone $v)->max('date'),
+            'ledgers' => $names('ledgers'), 'items' => $names('items'), 'groups' => $names('account_groups'),
+            'other_entries' => DB::table('vouchers')->where('company_id', $this->company_id)->count() - (clone $v)->count(),
+        ];
     }
 
     /** Rows this run made that are still there, per table. */
