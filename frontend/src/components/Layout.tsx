@@ -41,17 +41,20 @@ export const QUICK = [
   { to: '/money/new?type=payment', label: 'Money paid / expense', key: 'y' },
   { to: '/money/new?type=contra', label: 'Bank / cash transfer', key: 'c' },
   { to: '/journal/new', label: 'Journal entry', key: 'j' },
+  { to: '/purchase-returns/new', label: 'Debit note (purchase return)', key: 'f5' },
+  { to: '/sales-returns/new', label: 'Credit note (sales return)', key: 'f6' },
   { to: '/quotations/new', label: 'New quotation', key: 'q' },
   { to: '/proforma-invoices/new', label: 'New proforma invoice (PI)', key: '' },
   { to: '/sales-orders/new', label: 'New sales order', key: '' },
   { to: '/delivery-challans/new', label: 'New delivery challan', key: '' },
   { to: '/purchase-orders/new', label: 'New purchase order', key: '' },
-  { to: '/sales-returns/new', label: 'Sales return (credit note)', key: '' },
-  { to: '/purchase-returns/new', label: 'Purchase return (debit note)', key: '' },
   { to: '/sales-debit-notes/new', label: 'Debit note to customer (extra amount)', key: '' },
   { to: '/parties/new', label: 'Add customer / supplier', key: '' },
   { to: '/items/new', label: 'Add item', key: '' },
 ]
+
+/** The quick action whose Alt key was pressed. */
+const quickFor = (e: { key: string; altKey: boolean; ctrlKey: boolean }) => (e.altKey && !e.ctrlKey ? QUICK.find((x) => x.key && x.key === e.key.toLowerCase()) : undefined)
 
 const JUMP = [...QUICK, ...NAV.map((n) => ({ to: n.to, label: `Go to ${n.label}`, key: '' })),
   { to: '/reports/trial-balance', label: 'Trial balance', key: '' }, { to: '/reports/profit-loss', label: 'Profit & loss', key: '' },
@@ -72,7 +75,7 @@ export default function Layout() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette(true) }
-      // Tally keys: F4 contra … F9 purchase, Ctrl+F8/F9 notes
+      // Tally keys: F4 contra … F9 purchase, Alt+F5/F6 notes
       const t = TALLY_KEYS.find((k) => k.match(e))
       if (t) { e.preventDefault(); setKeys(''); setPalette(false); navigate(t.to); return }
       const overlay = !!document.querySelector('.fixed.inset-0.z-50')
@@ -81,14 +84,16 @@ export default function Layout() {
         if (window.history.length > 1) { e.preventDefault(); navigate(-1) }
         return
       }
-      if (typing() || overlay || e.ctrlKey || e.metaKey || e.altKey) return
+      if (typing() || overlay || e.ctrlKey || e.metaKey) return
+      if (e.altKey) {
+        // report pages have their own Alt keys (Alt+P print, Alt+R remove line)
+        const q = !/^\/(reports|gst)/.test(window.location.pathname) && quickFor(e)
+        if (q) { e.preventDefault(); navigate(q.to) }
+        return
+      }
       if (e.key === 'v' || e.key === 'V') { e.preventDefault(); setKeys('voucher') }
       else if (e.key === 'd' || e.key === 'D') { e.preventDefault(); navigate('/reports/day-book') }
       else if (e.key === '?') { e.preventDefault(); setKeys('help') }
-      if (e.altKey && !e.ctrlKey) {
-        const q = QUICK.find((x) => x.key && x.key === e.key.toLowerCase())
-        if (q) { e.preventDefault(); navigate(q.to) }
-      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -220,7 +225,7 @@ export default function Layout() {
           <div className="animate-rise w-full rounded-t-3xl bg-white p-5 pb-8 md:max-w-sm md:rounded-3xl" onClick={(e) => e.stopPropagation()}>
             <div className="mb-3 flex items-center justify-between"><p className="font-display text-lg font-bold text-slate-900">Create new</p><button onClick={() => setFab(false)}><X className="size-5" /></button></div>
             <div className="grid grid-cols-2 gap-2">
-              {QUICK.slice(0, 8).map((q) => (
+              {QUICK.slice(0, 10).map((q) => (
                 <Link key={q.to} to={q.to} onClick={() => setFab(false)} className="rounded-2xl border border-slate-200 px-3 py-4 text-sm font-semibold text-slate-700 transition hover:border-brand-400 hover:bg-brand-50 hover:text-brand-800">{q.label}</Link>
               ))}
             </div>
@@ -244,6 +249,8 @@ function Palette({ onClose }: { onClose: () => void }) {
       <div className="animate-rise w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-200" onClick={(e) => e.stopPropagation()}>
         <input autoFocus value={q} onChange={(e) => { setQ(e.target.value); setI(0) }} placeholder="Type what you want to do…"
           onKeyDown={(e) => {
+            const quick = quickFor(e)
+            if (quick) { e.preventDefault(); go(quick.to); return }
             if (e.key === 'ArrowDown') { e.preventDefault(); setI(Math.min(i + 1, list.length - 1)) }
             if (e.key === 'ArrowUp') { e.preventDefault(); setI(Math.max(i - 1, 0)) }
             if (e.key === 'Enter' && list[i]) go(list[i].to)

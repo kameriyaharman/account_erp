@@ -18,7 +18,7 @@ class ImportRun extends Model
     use BelongsToCompany;
 
     /** Tables whose rows carry import_run_id. */
-    public const TAGGED = ['vouchers', 'ledgers', 'items', 'units', 'account_groups'];
+    public const TAGGED = ['vouchers', 'ledgers', 'items', 'item_groups', 'units', 'account_groups'];
 
     /** Fields of an existing account that an import may change. */
     public const LEDGER_FIELDS = ['group_id', 'type', 'tax_head', 'opening_balance', 'gstin', 'state_code', 'pan', 'address', 'pincode', 'phone', 'email', 'credit_days', 'code'];
@@ -141,7 +141,7 @@ class ImportRun extends Model
         return [
             'by_type' => (clone $v)->selectRaw('type, count(*) as n')->groupBy('type')->pluck('n', 'type')->map(fn ($n) => (int) $n)->all(),
             'first_date' => (clone $v)->min('date'), 'last_date' => (clone $v)->max('date'),
-            'ledgers' => $names('ledgers'), 'items' => $names('items'), 'groups' => $names('account_groups'),
+            'ledgers' => $names('ledgers'), 'items' => $names('items'), 'groups' => [...$names('account_groups'), ...$names('item_groups')],
             'other_entries' => DB::table('vouchers')->where('company_id', $this->company_id)->count() - (clone $v)->count(),
         ];
     }

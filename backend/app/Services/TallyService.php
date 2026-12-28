@@ -6,6 +6,7 @@ use App\Models\AccountGroup;
 use App\Models\Company;
 use App\Models\ImportRun;
 use App\Models\Item;
+use App\Models\ItemGroup;
 use App\Models\Ledger;
 use App\Models\Unit;
 use App\Models\Voucher;
@@ -73,13 +74,22 @@ class TallyService
 
     private array $units = [];    // lower name => Unit
 
+    private array $itemGroups = []; // lower name => ItemGroup
+
     public function __construct(private CurrentCompany $current, private VoucherService $vouchers) {}
 
     // ---------------------------------------------------------------- import
 
     public function import(string $raw): array
     {
-        return $this->importXml($this->parse($raw));
+        $xml = $this->parse($raw);
+        $owner = new TallyFileOwner;
+        foreach ($xml->xpath('//TALLYMESSAGE/*') ?: [] as $node) {
+            $owner->readNode($node);
+        }
+        $owner->ensureSame($this->current->require());
+
+        return $this->importXml($xml);
     }
 
     /** One part of a big file (see TallyChunkedImport): a small ENVELOPE with some TALLYMESSAGEs. */
@@ -91,12 +101,12 @@ class TallyService
     private function importXml(SimpleXMLElement $xml, ?array $voucherDates = null): array
     {
         $messages = $xml->xpath('//TALLYMESSAGE/*') ?: [];
-        $byKind = ['GROUP' => [], 'UNIT' => [], 'LEDGER' => [], 'STOCKITEM' => [], 'VOUCHER' => []];
+        $byKind = ['GROUP' => [], 'UNIT' => [], 'LEDGER' => [], 'STOCKGROUP' => [], 'STOCKITEM' => [], 'VOUCHER' => []];
         foreach ($messages as $node) {
             $byKind[$node->getName()][] = $node;
         }
 
-        $summary = ['groups' => 0, 'ledgers' => 0, 'units' => 0, 'items' => 0, 'vouchers' => 0, 'cancelled' => 0, 'skipped' => 0, 'failed' => 0,
+        $summary = ['groups' => 0, 'ledgers' => 0, 'units' => 0, 'items' => 0, 'item_groups' => 0, 'vouchers' => 0, 'cancelled' => 0, 'skipped' => 0, 'failed' => 0,
             'errors' => [], 'problems' => [], 'by_type' => [], 'auto_ledgers' => [], 'auto_items' => [], 'notes' => []];
         $this->autoCreated = [];
         $this->autoItems = [];
@@ -117,9 +127,16 @@ class TallyService
                     $summary['errors'][] = 'Ledger '.$this->name($l).': '.$e->getMessage();
                 }
             }
+            foreach ($this->sortGroups($byKind['STOCKGROUP']) as $g) {
+                $made = count($this->itemGroups);
+                $this->itemGroup($this->name($g), (string) $g->PARENT);
+                $summary['item_groups'] += count($this->itemGroups) - $made;
+            }
+            $made = count($this->itemGroups);
             foreach ($byKind['STOCKITEM'] as $s) {
                 $summary['items'] += $this->importItem($s) ? 1 : 0;
             }
+            $summary['item_groups'] += count($this->itemGroups) - $made;
 
             $this->widenBooks($voucherDates ?? array_map(fn ($v) => (string) $v->DATE, $byKind['VOUCHER']));
             foreach ($byKind['VOUCHER'] as $v) {
@@ -272,6 +289,7 @@ class TallyService
         }
         $this->ledgers = Ledger::all()->keyBy(fn ($l) => mb_strtolower($l->name))->all();
         $this->items = Item::all()->keyBy(fn ($i) => mb_strtolower($i->name))->all();
+        $this->itemGroups = ItemGroup::all()->keyBy(fn ($g) => mb_strtolower($g->name))->all();
         $this->units = Unit::all()->keyBy(fn ($u) => mb_strtolower($u->name))->all();
         // common Tally unit names -> GST UQC units
         foreach (['nos' => 'nos', 'no' => 'nos', 'no.' => 'nos', 'pcs' => 'pcs', 'pc' => 'pcs', 'kg' => 'kgs', 'kgs' => 'kgs', 'gm' => 'gms', 'gms' => 'gms', 'gram' => 'gms',
@@ -448,10 +466,32 @@ class TallyService
         return $group->isBankGroup() ? 'bank' : 'general';
     }
 
+    /** Tally stock group by name, made here when it is new. "Primary" is Tally's word for no group. */
+    private function itemGroup(string $name, string $parent = ''): ?ItemGroup
+    {
+        $name = mb_substr(trim(str_replace("\u{4}", '', $name)), 0, 100);
+        $key = mb_strtolower($name);
+        if ($name === '' || $key === 'primary') {
+            return null;
+        }
+
+        return $this->itemGroups[$key] ??= ItemGroup::create(['name' => $name, 'parent_id' => $this->itemGroup($parent)?->id]);
+    }
+
     private function importItem(SimpleXMLElement $s): bool
     {
         $name = $this->name($s);
-        if ($name === '' || isset($this->items[mb_strtolower($name)])) {
+        if ($name === '') {
+            return false;
+        }
+        $group = $this->itemGroup((string) $s->PARENT);
+        if ($item = $this->items[mb_strtolower($name)] ?? null) {
+            // already here: only fill its group if it has none (items brought in before groups were read)
+            if ($group && ! $item->item_group_id) {
+                ImportRun::noteChange($item, ['item_group_id']);
+                $item->update(['item_group_id' => $group->id]);
+            }
+
             return false;
         }
         [$qty] = $this->qty((string) $s->OPENINGBALANCE);
@@ -467,6 +507,7 @@ class TallyService
         $this->items[mb_strtolower($name)] = Item::create([
             'name' => mb_substr($name, 0, 150),
             'type' => 'goods',
+            'item_group_id' => $group?->id,
             'hsn_sac' => $hsn ? mb_substr($hsn, 0, 10) : null,
             'unit_id' => $unit?->id,
             'gst_rate' => $rate,
@@ -1012,7 +1053,31 @@ class TallyService
             });
         }
 
-        foreach (Item::with('unit')->get() as $i) {
+        $itemGroups = ItemGroup::all()->keyBy('id');
+        $sent = [];
+        $send = function (ItemGroup $g) use (&$send, &$sent, $w, $itemGroups) {
+            if (isset($sent[$g->id])) {
+                return;
+            }
+            $sent[$g->id] = true;
+            $parent = $itemGroups[$g->parent_id] ?? null;
+            if ($parent) {
+                $send($parent); // the group above must be in Tally first
+            }
+            $this->message($w, function () use ($w, $g, $parent) {
+                $w->startElement('STOCKGROUP');
+                $w->writeAttribute('NAME', $g->name);
+                $w->writeAttribute('ACTION', 'Create');
+                $w->startElement('NAME.LIST');
+                $w->writeElement('NAME', $g->name);
+                $w->endElement();
+                $w->writeElement('PARENT', $parent?->name ?? '');
+                $w->endElement();
+            });
+        };
+        $itemGroups->each($send);
+
+        foreach (Item::with('unit', 'group')->get() as $i) {
             $this->message($w, function () use ($w, $i) {
                 $unit = $i->unit?->name ?? 'Nos';
                 $w->startElement('STOCKITEM');
@@ -1021,6 +1086,7 @@ class TallyService
                 $w->startElement('NAME.LIST');
                 $w->writeElement('NAME', $i->name);
                 $w->endElement();
+                $w->writeElement('PARENT', $i->group?->name ?? '');
                 $w->writeElement('BASEUNITS', $unit);
                 $this->rawElement($w, 'GSTAPPLICABLE', '&#4; Applicable');
                 $w->writeElement('OPENINGBALANCE', ((float) $i->opening_qty).' '.$unit);

@@ -15,7 +15,7 @@ class Item extends Model
     protected $fillable = [
         'company_id', 'name', 'sku', 'type', 'hsn_sac', 'unit_id', 'gst_rate', 'cess_rate', 'tax_category',
         'alt_unit', 'alt_factor', 'sale_price', 'purchase_price', 'price_includes_tax', 'opening_qty', 'opening_value', 'reorder_level',
-        'barcode', 'track_stock', 'is_active', 'batch_fields', 'custom_fields', 'item_kind', 'makes_item_id', 'makes_qty',
+        'barcode', 'track_stock', 'is_active', 'batch_fields', 'custom_fields', 'item_kind', 'makes_item_id', 'makes_qty', 'item_group_id',
     ];
 
     protected function casts(): array
@@ -40,6 +40,11 @@ class Item extends Model
     public function unit(): BelongsTo
     {
         return $this->belongsTo(Unit::class);
+    }
+
+    public function group(): BelongsTo
+    {
+        return $this->belongsTo(ItemGroup::class, 'item_group_id');
     }
 
     public function movements(): HasMany

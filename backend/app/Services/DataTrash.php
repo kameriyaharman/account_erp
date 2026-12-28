@@ -23,11 +23,11 @@ class DataTrash
 {
     /** Tables that belong to a company (company_id column), in the order they can be deleted (children first). */
     private const COMPANY_TABLES = ['ledger_entries', 'stock_movements', 'bank_statement_lines', 'report_removed_lines', 'vouchers',
-        'bank_rules', 'items', 'units', 'ledgers', 'account_groups', 'financial_years', 'voucher_series', 'eway_accounts',
+        'bank_rules', 'items', 'item_groups', 'units', 'ledgers', 'account_groups', 'financial_years', 'voucher_series', 'eway_accounts',
         'gstr2a_imports', 'import_runs', 'company_user', 'audit_logs', 'api_calls'];
 
     /** Restore order: parents first. */
-    private const RESTORE_ORDER = ['tenants', 'users', 'subscriptions', 'companies', 'account_groups', 'units', 'ledgers', 'items', 'vouchers', 'voucher_items', 'ledger_entries', 'stock_movements'];
+    private const RESTORE_ORDER = ['tenants', 'users', 'subscriptions', 'companies', 'account_groups', 'units', 'ledgers', 'item_groups', 'items', 'vouchers', 'voucher_items', 'ledger_entries', 'stock_movements'];
 
     public const KEEP_DAYS = 30;
 
@@ -167,7 +167,7 @@ class DataTrash
         }
         $tagged = fn (string $t) => DB::table($t)->where('company_id', $company->id)->where('import_run_id', $run->id);
         $ids = $tagged('vouchers')->pluck('id')->all();
-        $rows = $this->voucherRows($ids) + ['ledgers' => [], 'items' => [], 'units' => [], 'account_groups' => []];
+        $rows = $this->voucherRows($ids) + ['ledgers' => [], 'items' => [], 'item_groups' => [], 'units' => [], 'account_groups' => []];
 
         return DB::transaction(function () use ($company, $run, $user, $ids, $rows, $tagged) {
             $out = ['entries' => $this->vouchers->deleteMany($ids), 'ledgers' => 0, 'items' => 0, 'units' => 0, 'groups' => 0, 'kept' => 0, 'restored' => 0];
@@ -189,26 +189,31 @@ class DataTrash
                 ->merge(DB::table('ledgers')->where('company_id', $cid)->whereIn('group_id', $chunk)->distinct()->pluck('group_id'))
                 ->merge(DB::table('account_groups')->where('company_id', $cid)->whereIn('parent_id', $chunk)->distinct()->pluck('parent_id'));
 
+            $usedItemGroups = fn (array $chunk) => collect()
+                ->merge(DB::table('items')->where('company_id', $cid)->whereIn('item_group_id', $chunk)->distinct()->pluck('item_group_id'))
+                ->merge(DB::table('item_groups')->where('company_id', $cid)->whereIn('parent_id', $chunk)->distinct()->pluck('parent_id'));
+
             foreach ([['ledgers', 'ledgers', $usedLedgers], ['items', 'items', $usedItems], ['units', 'units', $usedUnits]] as [$table, $key, $used]) {
                 [$gone, $kept] = $this->removeUnused($tagged($table)->pluck('id')->all(), $table, $used, $rows);
                 $out[$key] = $gone;
                 $out['kept'] += $kept;
             }
             // groups inside groups: remove the innermost first, round by round
-            $left = $tagged('account_groups')->pluck('id')->all();
-            do {
-                [$gone] = $this->removeUnused($left, 'account_groups', $usedGroups, $rows);
-                $out['groups'] += $gone;
-                $left = $tagged('account_groups')->pluck('id')->all();
-            } while ($gone > 0 && $left);
-            $out['kept'] += count($left);
-
-            // accounts / items the import changed: their old values come back
+            // (after the old values of changed items are back, so an item is not left in a group that goes)
             foreach (json_decode((string) $run->before, true) ?: [] as $key => $old) {
                 [$table, $id] = explode(':', $key, 2);
                 if (in_array($table, ['ledgers', 'items'], true) && $old) {
                     $out['restored'] += DB::table($table)->where('company_id', $cid)->where('id', $id)->update($old);
                 }
+            }
+            foreach ([['account_groups', $usedGroups], ['item_groups', $usedItemGroups]] as [$table, $used]) {
+                $left = $tagged($table)->pluck('id')->all();
+                do {
+                    [$gone] = $this->removeUnused($left, $table, $used, $rows);
+                    $out['groups'] += $gone;
+                    $left = $tagged($table)->pluck('id')->all();
+                } while ($gone > 0 && $left);
+                $out['kept'] += count($left);
             }
 
             // books begin back to where it was, if nothing left is older
@@ -258,7 +263,7 @@ class DataTrash
             // the company row first, then masters, then entries
             $order = array_unique([...array_values(array_intersect(self::RESTORE_ORDER, array_keys($data))), ...array_keys($data)]);
             foreach ($order as $table) {
-                $rows = $table === 'account_groups' ? $this->parentsFirst($data[$table]) : $data[$table];
+                $rows = in_array($table, ['account_groups', 'item_groups'], true) ? $this->parentsFirst($data[$table]) : $data[$table];
                 foreach (array_chunk($rows, 300) as $chunk) {
                     $n += DB::table($table)->insertOrIgnore($chunk);
                 }

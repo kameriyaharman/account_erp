@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\DataDeleteController;
 use App\Http\Controllers\Api\EmailController;
 use App\Http\Controllers\Api\EwayController;
 use App\Http\Controllers\Api\ItemController;
+use App\Http\Controllers\Api\ItemGroupController;
 use App\Http\Controllers\Api\LedgerController;
 use App\Http\Controllers\Api\LookupController;
 use App\Http\Controllers\Api\PartnerAdminController;
@@ -176,6 +177,8 @@ Route::prefix('v1')->group(function () {
             Route::apiResource('ledgers', LedgerController::class);
             Route::get('units', [ItemController::class, 'units']);
             Route::post('units', [ItemController::class, 'storeUnit']);
+            Route::post('item-groups/assign', [ItemGroupController::class, 'assign']);
+            Route::apiResource('item-groups', ItemGroupController::class)->except('show');
             Route::apiResource('items', ItemController::class);
 
             Route::get('vouchers/next-number', [VoucherController::class, 'nextNumber']);

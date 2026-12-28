@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import QRCode from 'qrcode'
 import { Mail, MapPin, Phone } from 'lucide-react'
 import type { Company } from '../lib/auth'
@@ -32,6 +32,8 @@ const fullAddr = (a?: string | null, city?: string | null, state?: string | null
   return [base, [tail, pinPart].filter(Boolean).join(' - ')].filter(Boolean).join(', ')
 }
 const n = (v: unknown) => Number(v ?? 0)
+/** A long number like BREC/HAPB/WCL/JSLM/FAB/RA-03 goes to the next line after a "/", "-" or "_", not over the next box. Dates stay whole. */
+const breakable = (s: unknown): ReactNode => typeof s !== 'string' ? s as ReactNode : s.split(/(?<=[/_]|[^\d\s]-)(?=\S)/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)
 
 function Qr({ text, className = 'size-24', dark = '#0d2d57' }: { text: string; className?: string; dark?: string }) {
   const [src, setSrc] = useState('')
@@ -153,7 +155,7 @@ export function InvoiceDocument({ v, company: own, copy = 'original' }: { v: any
           ].map(([k, val]) => (
             <div key={k} className="bg-slate-50 px-4 py-2.5">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{k}</p>
-              <p className="mt-0.5 font-semibold text-slate-900">{val}</p>
+              <p className="mt-0.5 wrap-anywhere font-semibold text-slate-900">{breakable(val)}</p>
             </div>
           ))}
         </div>
@@ -167,7 +169,7 @@ export function InvoiceDocument({ v, company: own, copy = 'original' }: { v: any
 
         {extras.length > 0 && (
           <div className="mt-3 grid gap-x-6 gap-y-1 rounded-xl border border-slate-200 px-4 py-2.5 text-[11.5px] md:grid-cols-2 print:grid-cols-2">
-            {extras.map(([k, val]) => <p key={k}><b className="text-slate-800">{k}:</b> {val}</p>)}
+            {extras.map(([k, val]) => <p key={k} className="min-w-0 wrap-anywhere"><b className="text-slate-800">{k}:</b> {breakable(val)}</p>)}
           </div>
         )}
 
@@ -467,7 +469,7 @@ function ClassicInvoice(x: any) {
         {/* invoice strip */}
         <div className="mt-4 grid grid-cols-2 border border-black md:grid-cols-4 print:grid-cols-4 [&>div]:border-black [&>div]:px-4 [&>div]:py-2 [&>div:not(:last-child)]:border-r">
           {[[noLabel, v.number], ['Date', date(v.date)], third, ['Place of supply', p.place_of_supply ?? '—']].map(([k, val]: string[]) => (
-            <div key={k}><p className="text-[12px]">{k}</p><p className="mt-0.5 text-[15px] font-bold">{val}</p></div>
+            <div key={k}><p className="text-[12px]">{k}</p><p className="mt-0.5 wrap-anywhere text-[15px] font-bold leading-snug">{breakable(val)}</p></div>
           ))}
         </div>
         {(eway?.ewb_no || eway?.vehicle_no) && (
@@ -475,7 +477,7 @@ function ClassicInvoice(x: any) {
         )}
         {extras.length > 0 && (
           <div className="mt-2 grid grid-cols-2 border-l border-t border-black text-[12px] [&>div]:border-b [&>div]:border-r [&>div]:border-black [&>div]:px-4 [&>div]:py-1.5">
-            {extras.map(([k, val]: [string, string]) => <div key={k}><p>{k}</p><p className="font-bold">{val}</p></div>)}
+            {extras.map(([k, val]: [string, string]) => <div key={k}><p>{k}</p><p className="wrap-anywhere font-bold">{breakable(val)}</p></div>)}
             {extras.length % 2 === 1 && <div />}
           </div>
         )}
@@ -501,7 +503,7 @@ function ClassicInvoice(x: any) {
               </> : <div className="divide-y divide-slate-300">
                 {(party.state_name || v.place_of_supply) && <p className="grid grid-cols-[120px_12px_1fr] py-1"><span>State</span><span>:</span><b>{party.state_name ?? v.place_of_supply}{party.state_code && <span className="font-normal"> ({party.state_code})</span>}</b></p>}
                 <p className="grid grid-cols-[120px_12px_1fr] py-1"><span>Reverse Charge</span><span>:</span><b>{v.reverse_charge ? 'Yes' : 'No'}</b></p>
-                {v.type !== 'purchase' && v.reference_no && <p className="grid grid-cols-[120px_12px_1fr] py-1"><span>Reference</span><span>:</span><b>{v.reference_no}</b></p>}
+                {v.type !== 'purchase' && v.reference_no && <p className="grid grid-cols-[120px_12px_1fr] py-1"><span>Reference</span><span>:</span><b className="wrap-anywhere">{breakable(v.reference_no)}</b></p>}
               </div>}
             </div>
           </div>
@@ -679,7 +681,7 @@ export function VoucherDocument({ v, company: own }: { v: any; company: Company 
             <tr key={e.id} className="border-b border-slate-100"><td className="py-2.5 font-medium text-slate-800">{e.ledger.name}</td><td className="py-2.5 text-right num">{n(e.debit) ? money(e.debit) : ''}</td><td className="py-2.5 text-right num">{n(e.credit) ? money(e.credit) : ''}</td></tr>
           ))}</tbody>
         </table>
-        {(v.reference_no || v.narration) && <p className="mt-4 text-slate-600">{v.reference_no && <>Ref: <b>{v.reference_no}</b>. </>}{v.narration}</p>}
+        {(v.reference_no || v.narration) && <p className="mt-4 wrap-anywhere text-slate-600">{v.reference_no && <>Ref: <b>{breakable(v.reference_no)}</b>. </>}{v.narration}</p>}
         <div className="mt-14 flex justify-between text-[11px] text-slate-500">
           <div className="w-40 border-t border-slate-300 pt-1">Receiver's signature</div>
           <div className="w-40 border-t border-slate-300 pt-1 text-right">Authorised signatory</div>

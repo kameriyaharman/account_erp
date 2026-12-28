@@ -258,7 +258,7 @@ class ReportService
                 SUM(CASE WHEN m.qty_in > 0 AND v.type <> 'credit_note' THEN m.value ELSE 0 END) - SUM(CASE WHEN m.qty_out > 0 AND v.type = 'debit_note' THEN m.value ELSE 0 END) as vin")
             ->get()->keyBy('item_id');
 
-        return Item::with('unit:id,name')->where('type', 'goods')->where('track_stock', true)->orderBy('name')->get()
+        return Item::with('unit:id,name', 'group:id,name')->where('type', 'goods')->where('track_stock', true)->orderBy('name')->get()
             ->map(function (Item $item) use ($moves) {
                 $m = $moves->get($item->id);
                 $inQty = (float) $item->opening_qty + ($m->qin ?? 0);
@@ -267,7 +267,7 @@ class ReportService
                 $avg = $inQty > 0 && $inValue > 0 ? $inValue / $inQty : (float) $item->purchase_price;
 
                 return [
-                    'item_id' => $item->id, 'name' => $item->name, 'unit' => $item->unit?->name,
+                    'item_id' => $item->id, 'name' => $item->name, 'group_id' => $item->item_group_id, 'group' => $item->group?->name, 'unit' => $item->unit?->name,
                     'opening_qty' => (float) $item->opening_qty, 'inward' => (float) ($m->qin ?? 0),
                     'outward' => (float) ($m->qout ?? 0), 'closing_qty' => $qty,
                     'rate' => round($avg, 2), 'value' => round($qty * $avg, 2),

@@ -26,10 +26,10 @@ class TallyChunkedImport
     /** What may sit on the server at once (packed by the browser: Tally XML packs about 10 times smaller). */
     public const MAX_UPLOAD = 1536 * 1024 * 1024;
 
-    private const KINDS = ['GROUP', 'UNIT', 'LEDGER', 'STOCKITEM', 'VOUCHER'];
+    private const KINDS = ['GROUP', 'UNIT', 'LEDGER', 'STOCKGROUP', 'STOCKITEM', 'VOUCHER'];
 
     /** Messages per step: small enough that one step finishes well inside a shared host's time limit. */
-    private const PER_STEP = ['GROUP' => 100000, 'UNIT' => 100000, 'LEDGER' => 400, 'STOCKITEM' => 400, 'VOUCHER' => 120];
+    private const PER_STEP = ['GROUP' => 100000, 'UNIT' => 100000, 'LEDGER' => 400, 'STOCKGROUP' => 100000, 'STOCKITEM' => 400, 'VOUCHER' => 120];
 
     /** Seconds one prepare() call works before it hands back to the browser. */
     public static float $budget = 20;
@@ -85,8 +85,9 @@ class TallyChunkedImport
         }
         @set_time_limit(300);
         $started = microtime(true);
-        $st ??= ['members' => count($slices), 'done' => 0, 'enc' => null, 'head' => '', 'carry' => '', 'buf' => '', 'total' => 0, 'bad' => 0, 'min_date' => null, 'max_date' => null,
+        $st ??= ['members' => count($slices), 'done' => 0, 'enc' => null, 'head' => '', 'carry' => '', 'buf' => '', 'total' => 0, 'bad' => 0, 'min_date' => null, 'max_date' => null, 'company' => null, 'gstins' => [],
             'batch' => array_fill_keys(self::KINDS, 0), 'fill' => array_fill_keys(self::KINDS, 0), 'counts' => array_fill_keys(self::KINDS, [])];
+        $owner = new TallyFileOwner($st['company'] ?? null, $st['gstins'] ?? []);
         $carry = base64_decode($st['carry']);
         $buf = base64_decode($st['buf']);
         $out = [];
@@ -104,7 +105,7 @@ class TallyChunkedImport
                 }
                 [$text, $carry, $st['enc']] = $this->decode($carry.$block, $st['enc']);
                 $buf .= $text;
-                $buf = $this->split($buf, $st, $out, $dir);
+                $buf = $this->split($buf, $st, $out, $dir, $owner);
             }
             $close();
             @unlink($slice);
@@ -118,6 +119,8 @@ class TallyChunkedImport
         }
         $st['carry'] = base64_encode($carry);
         $st['buf'] = base64_encode($buf);
+        $st['company'] = $owner->name;
+        $st['gstins'] = $owner->gstins;
 
         if ($st['done'] < $st['members']) {
             file_put_contents("$dir/state.json", json_encode($st));
@@ -135,6 +138,13 @@ class TallyChunkedImport
                 : $this->tally->notXmlMessage($text)]);
         }
 
+        try {
+            $owner->ensureSame($this->current->require());
+        } catch (ValidationException $e) {
+            File::deleteDirectory($dir);
+            throw $e;
+        }
+
         $steps = [];
         foreach (self::KINDS as $k) {
             foreach ($st['counts'][$k] as $b => $n) {
@@ -144,7 +154,8 @@ class TallyChunkedImport
         file_put_contents("$dir/meta.json", json_encode(['steps' => $steps, 'min_date' => $st['min_date'], 'max_date' => $st['max_date'] ?? null]));
 
         return ['done' => true, 'steps' => count($steps), 'counts' => array_map('array_sum', $st['counts']),
-            'labels' => array_map(fn ($s) => [$s[0], $s[2]], $steps)];
+            'labels' => array_map(fn ($s) => [$s[0], $s[2]], $steps),
+            'question' => $owner->question($this->current->require())];
     }
 
     /** UTF-16 / Windows-1252 / UTF-8 bytes -> UTF-8 text, keeping a cut character for the next block. */
@@ -183,8 +194,9 @@ class TallyChunkedImport
     }
 
     /** Takes every whole TALLYMESSAGE out of $buf into the batch files; returns what is left (a message cut at the end). */
-    private function split(string $buf, array &$st, array &$out, string $dir): string
+    private function split(string $buf, array &$st, array &$out, string $dir, TallyFileOwner $owner): string
     {
+        $owner->readHeader(substr($buf, 0, 20000));
         $pos = 0;
         while (($s = strpos($buf, '<TALLYMESSAGE', $pos)) !== false && ($e = strpos($buf, '</TALLYMESSAGE>', $s)) !== false) {
             $msg = substr($buf, $s, $e + 15 - $s);
@@ -200,6 +212,7 @@ class TallyChunkedImport
                 continue;
             }
             foreach ($node->children() as $child) {
+                $owner->readNode($child);
                 $kind = $child->getName();
                 if (! in_array($kind, self::KINDS, true)) {
                     continue; // voucher types, currencies, cost centres...: not needed
