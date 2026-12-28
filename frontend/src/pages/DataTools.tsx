@@ -3,14 +3,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Download, Undo2, Upload } from 'lucide-react'
 import { ApiError, api, download, post, upload } from '../lib/api'
 import { VOUCHER_LABEL, date, fyStart, today } from '../lib/format'
-import { Badge, Button, Card, ErrorBox, Field, Input, PageHeader } from '../components/ui'
+import { Badge, Button, Card, ErrorBox, Field, Input, Modal, PageHeader } from '../components/ui'
 import { SafeDelete } from '../components/SafeDelete'
 
 const MAX_FILE = 5 * 1024 ** 3 // 5 GB of Tally XML (packed in the browser before sending)
 const MAX_SENT = 1536 * 1024 ** 2 // what the server takes after packing
 const PART = 1536 * 1024 // one request: small enough for any shared host
 const SLICE = 32 * 1024 ** 2 // the file is packed and read on the server one slice at a time
-const KIND: Record<string, string> = { GROUP: 'groups', UNIT: 'units', LEDGER: 'accounts', STOCKITEM: 'items' }
+const KIND: Record<string, string> = { GROUP: 'groups', UNIT: 'units', LEDGER: 'accounts', STOCKGROUP: 'item groups', STOCKITEM: 'items' }
 const mb = (b: number) => b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : `${Math.max(0.1, b / 1024 ** 2).toFixed(b < 10 * 1024 ** 2 ? 1 : 0)} MB`
 
 /** A dropped connection or a busy server gets two more tries; a clear "no" from the server does not. */
@@ -33,6 +33,10 @@ export default function DataTools() {
   const [error, setError] = useState<ApiError | null>(null)
   const [from, setFrom] = useState(fyStart())
   const [to, setTo] = useState(today())
+
+  // a file without a GSTIN can only be checked by its company name: the user says yes or no
+  const [ask, setAsk] = useState<{ text: string; answer: (yes: boolean) => void } | null>(null)
+  const confirmFile = (text: string) => new Promise<boolean>((done) => setAsk({ text, answer: (yes) => { setAsk(null); done(yes) } }))
 
   const [progress, setProgress] = useState<{ text: string; pct: number } | null>(null)
 
@@ -69,14 +73,18 @@ export default function DataTools() {
       }
       // 2. the server reads the slices (a few each call, so no call runs too long), then we import in small steps
       setProgress({ text: 'Reading the file…', pct: 40 })
-      type Plan = { done: boolean; pct?: number; steps: number; counts: Record<string, number>; labels: [string, number][] }
+      type Plan = { done: boolean; pct?: number; steps: number; counts: Record<string, number>; labels: [string, number][]; question?: string | null }
       let plan: Plan
       for (;;) {
         plan = await retry(() => post<Plan>('/tally/prepare', { upload_id: id, gzip: pack }))
         if (plan.done !== false) break
         setProgress({ text: `Reading the file: ${plan.pct ?? 0}%`, pct: 40 + Math.round(((plan.pct ?? 0) / 100) * 5) })
       }
-      const total: any = { groups: 0, ledgers: 0, units: 0, items: 0, vouchers: 0, cancelled: 0, skipped: 0, failed: 0, errors: [], problems: [], by_type: {}, auto_ledgers: [], auto_items: [], notes: [] }
+      if (plan.question) {
+        setProgress({ text: 'Please check the file', pct: 45 })
+        if (!(await confirmFile(plan.question))) return
+      }
+      const total: any = { groups: 0, item_groups: 0, ledgers: 0, units: 0, items: 0, vouchers: 0, cancelled: 0, skipped: 0, failed: 0, errors: [], problems: [], by_type: {}, auto_ledgers: [], auto_items: [], notes: [] }
       const entries = plan.counts.VOUCHER ?? 0
       let doneEntries = 0
       for (let n = 0; n < plan.steps; n++) {
@@ -84,7 +92,7 @@ export default function DataTools() {
         setProgress({ text: kind === 'VOUCHER' ? `Importing entries: ${(doneEntries).toLocaleString('en-IN')} of ${entries.toLocaleString('en-IN')}` : `Importing ${KIND[kind] ?? 'masters'}…`, pct: 45 + Math.round((n / plan.steps) * 54) })
         const r = await retry(() => post<any>('/tally/step', { upload_id: id, step: n, file_name: file.name }))
         if (kind === 'VOUCHER') doneEntries += count
-        for (const k of ['groups', 'ledgers', 'units', 'items', 'vouchers', 'cancelled', 'skipped', 'failed']) total[k] += r[k] ?? 0
+        for (const k of ['groups', 'item_groups', 'ledgers', 'units', 'items', 'vouchers', 'cancelled', 'skipped', 'failed']) total[k] += r[k] ?? 0
         total.errors = [...total.errors, ...(r.errors ?? [])].slice(0, 50)
         total.problems = [...total.problems, ...(r.problems ?? [])].slice(0, 2000)
         total.notes = [...total.notes, ...(r.notes ?? [])].slice(0, 50)
@@ -114,6 +122,7 @@ export default function DataTools() {
           <li>Best: export <b>Masters + Transactions together</b>. A Day Book file alone also works: accounts it names are created for you, and you can check their group after.</li>
           <li>Opening balances in Tally are as on the first day of your Tally books. So in the Day Book press <b>F2</b> and set the period <b>from that first day up to today</b> before you export (Tally exports only the period shown), or import each year's file, older or newer first. Otherwise balances will not match Tally.</li>
           <li>Uploading the same file twice never creates duplicates.</li>
+          <li>The GSTIN in the file must be this company's GSTIN. A file of another GSTIN is <b>not imported</b>.</li>
         </ol>
         <input ref={fileRef} type="file" accept=".xml,.zip,.txt" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
         <div className="flex flex-wrap items-center gap-3">
@@ -127,6 +136,14 @@ export default function DataTools() {
             <p className="mt-1 text-[11px] text-slate-500">Please keep this page open until it finishes.</p>
           </div>
         )}
+        <Modal open={!!ask} onClose={() => ask?.answer(false)} title="Is this the right file?">
+          <p className="text-sm text-slate-700">{ask?.text}</p>
+          <p className="mt-2 text-sm text-slate-700">Import only if you are sure.</p>
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <Button variant="secondary" onClick={() => ask?.answer(true)}>Yes, import it here</Button>
+            <Button onClick={() => ask?.answer(false)}>No, stop</Button>
+          </div>
+        </Modal>
         {error && <div className="mt-4"><ErrorBox error={error} /></div>}
         {result && <ImportResult result={result} />}
       </Card>
@@ -170,7 +187,7 @@ function RecentImports() {
   const brought = (r: Run) => {
     const c = r.undone_at ? r.counts.undo ?? {} : r.counts
     const parts = [
-      [r.undone_at ? c.entries : c.vouchers, 'entries'], [c.ledgers, 'accounts'], [c.items, 'items'],
+      [r.undone_at ? c.entries : c.vouchers, 'entries'], [c.ledgers, 'accounts'], [c.items, 'items'], [r.undone_at ? 0 : c.item_groups, 'item groups'],
       [r.undone_at ? c.groups : c.account_groups, 'groups'], [c.units, 'units'],
     ].filter(([v]) => Number(v) > 0).map(([v, l]) => `${n(Number(v))} ${Number(v) === 1 ? String(l).replace(/ies$/, 'y').replace(/s$/, '') : l}`)
     if (!r.undone_at && r.changed) parts.push(r.changed === 1 ? '1 existing account updated' : `${n(r.changed)} existing accounts updated`)
@@ -258,7 +275,7 @@ function ImportResult({ result }: { result: any }) {
   )
   return (
     <div className="mt-4 space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-3 text-sm text-slate-800">
-      <p className="font-medium text-emerald-800">Import finished. {result.ledgers} accounts, {result.groups} groups, {result.items} items and {result.units} units are in.</p>
+      <p className="font-medium text-emerald-800">Import finished. {result.ledgers} accounts, {result.groups} groups, {result.items} items{result.item_groups > 0 && ` (in ${result.item_groups} new item groups)`} and {result.units} units are in.</p>
       {result.import_id
         ? <p className="text-slate-600">Wrong file, or the wrong company? Use <b>Undo this import</b> under Recent imports below (once).</p>
         : <p className="text-slate-600">Nothing new came in from this file: everything in it was already in this company. So this upload is not listed under Recent imports and there is nothing to undo. To undo the first time this data came in, use the button next to that import below.</p>}

@@ -90,6 +90,7 @@ class ItemController extends Controller
             'type' => 'required|in:goods,service',
             'hsn_sac' => 'nullable|string|max:10',
             'unit_id' => ['nullable', 'integer', Rule::exists('units', 'id')->where('company_id', $companyId)],
+            'item_group_id' => ['nullable', 'integer', Rule::exists('item_groups', 'id')->where('company_id', $companyId)],
             'gst_rate' => ['required', 'numeric', Rule::in([0, 0.1, 0.25, 1, 1.5, 3, 5, 6, 7.5, 12, 18, 28, 40])],
             'cess_rate' => 'nullable|numeric|min:0|max:300',
             'tax_category' => 'nullable|in:taxable,exempt,nil,non_gst',

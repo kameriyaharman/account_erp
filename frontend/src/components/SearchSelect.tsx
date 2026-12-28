@@ -106,7 +106,7 @@ export function SearchSelect({ className, children, value, onChange, disabled, r
         }}
         className={`relative flex w-full h-11 md:h-10 items-center rounded-xl border border-slate-200 bg-white pl-3.5 pr-8 text-left text-slate-800 shadow-[0_1px_2px_rgb(15_23_42/.04)] outline-none transition hover:border-slate-300 focus:border-brand-500 focus:ring-4 focus:ring-brand-100 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500 ${className ?? ''}`}
       >
-        <span className={`block min-w-0 flex-1 truncate ${selected?.label ? '' : 'text-slate-400'}`}>{selected?.label || 'Select'}</span>
+        <span className={`block min-w-0 flex-1 truncate ${selected?.label ? '' : 'text-slate-400'}`}>{selected?.label.trim() || 'Select'}</span>
         <ChevronDown className={`pointer-events-none absolute right-2.5 size-4 text-slate-400 transition ${open ? 'rotate-180' : ''}`} />
       </button>
       {required && <input tabIndex={-1} aria-hidden required value={current} onChange={() => {}} onFocus={() => btn.current?.focus()} className="pointer-events-none absolute h-px w-px opacity-0" />}

@@ -1,16 +1,16 @@
 import { useEffect, useRef } from 'react'
 
-/** Tally Prime voucher keys. The same list drives the key handler and the help list. */
+/** Tally Prime voucher keys. The same list drives the key handler and the help list. Ctrl+F9 / Ctrl+F8 (Tally ERP 9) also open the notes. */
 export const TALLY_KEYS: { keys: string; label: string; to: string; match: (e: KeyboardEvent) => boolean }[] = [
   { keys: 'F4', label: 'Contra (bank / cash transfer)', to: '/money/new?type=contra', match: (e) => e.key === 'F4' && !e.ctrlKey && !e.altKey },
   { keys: 'F5', label: 'Payment', to: '/money/new?type=payment', match: (e) => e.key === 'F5' && !e.ctrlKey && !e.altKey },
+  { keys: 'Alt F5', label: 'Debit note (purchase return, or extra amount to a customer)', to: '/purchase-returns/new', match: (e) => (e.key === 'F5' && e.altKey && !e.ctrlKey) || (e.key === 'F9' && e.ctrlKey) },
   { keys: 'F6', label: 'Receipt', to: '/money/new?type=receipt', match: (e) => e.key === 'F6' && !e.ctrlKey && !e.altKey },
+  { keys: 'Alt F6', label: 'Credit note (sales return)', to: '/sales-returns/new', match: (e) => (e.key === 'F6' && e.altKey && !e.ctrlKey) || (e.key === 'F8' && e.ctrlKey) },
   { keys: 'F7', label: 'Journal', to: '/journal/new', match: (e) => e.key === 'F7' && !e.ctrlKey && !e.altKey },
   { keys: 'Alt F7', label: 'Stock journal', to: '/stock-journal/new', match: (e) => e.key === 'F7' && e.altKey },
   { keys: 'F8', label: 'Sales', to: '/sales/new', match: (e) => e.key === 'F8' && !e.ctrlKey && !e.altKey },
-  { keys: 'Ctrl F8', label: 'Credit note (sales return)', to: '/sales-returns/new', match: (e) => e.key === 'F8' && e.ctrlKey },
   { keys: 'F9', label: 'Purchase', to: '/purchases/new', match: (e) => e.key === 'F9' && !e.ctrlKey && !e.altKey },
-  { keys: 'Ctrl F9', label: 'Debit note (purchase return, or extra amount to a customer)', to: '/purchase-returns/new', match: (e) => e.key === 'F9' && e.ctrlKey },
   { keys: 'F10', label: 'Quotation / other documents', to: '/quotations/new', match: (e) => e.key === 'F10' && !e.ctrlKey && !e.altKey },
 ]
 

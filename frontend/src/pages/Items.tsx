@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Package, Plus } from 'lucide-react'
+import { FolderTree, Package, Plus } from 'lucide-react'
 import { ApiError, api, post, put } from '../lib/api'
-import { useItems, useUnits, type Item } from '../lib/hooks'
+import { itemGroupTree, useItemGroups, useItems, useUnits, withSubGroups, type Item } from '../lib/hooks'
+import { GroupManager, ItemGroupSelect } from '../components/ItemGroups'
 import { money } from '../lib/format'
 import { HsnInput, type HsnHit } from '../components/HsnInput'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, SearchInput, PageHeader, Select, Spinner } from '../components/ui'
@@ -11,23 +12,74 @@ import { useSaveKeys } from '../lib/shortcuts'
 
 export function ItemList() {
   const [search, setSearch] = useState('')
-  const { data = [], isLoading } = useItems(search)
+  const { data: found = [], isLoading } = useItems(search)
+  const qc = useQueryClient()
+  const groups = useItemGroups().data ?? []
+  const [groupId, setGroupId] = useState('')
+  const [manage, setManage] = useState(false)
+  const inGroup = Number(groupId) ? withSubGroups(groups, Number(groupId)) : null
+  const data = found.filter((i) => (groupId === '-' ? !i.item_group_id : !inGroup || inGroup.has(i.item_group_id ?? 0)))
+  const count = (id: number) => { const ids = withSubGroups(groups, id); return found.filter((i) => ids.has(i.item_group_id ?? 0)).length }
+  const groupName = (id?: number | null) => groups.find((g) => g.id === id)?.name
+  // tick many items and move them to a group in one go
+  const [picking, setPicking] = useState(false)
+  const [picked, setPicked] = useState<Set<number>>(new Set())
+  const [moveTo, setMoveTo] = useState('')
+  const [moving, setMoving] = useState(false)
+  const [error, setError] = useState<ApiError | null>(null)
+  const stopPicking = () => { setPicking(false); setPicked(new Set()); setMoveTo(''); setError(null) }
+  const toggle = (id: number) => setPicked((p) => { const n = new Set(p); if (!n.delete(id)) n.add(id); return n })
+  const move = async () => {
+    setMoving(true); setError(null)
+    try {
+      await post('/item-groups/assign', { item_ids: [...picked], item_group_id: moveTo === '-' ? null : Number(moveTo) })
+      await Promise.all(['items', 'item', 'stock'].map((k) => qc.invalidateQueries({ queryKey: [k] })))
+      stopPicking()
+    } catch (e) { setError(e as ApiError) } finally { setMoving(false) }
+  }
   const stock = useQuery({ queryKey: ['stock'], queryFn: () => api<any[]>('/reports/stock') })
   const qty = (id: number) => stock.data?.find((s) => s.item_id === id)
   return (
     <div>
       <PageHeader title="Items & stock" actions={<><Link to="/reports/stock"><Button variant="secondary">Stock report</Button></Link><Link to="/stock-journal"><Button variant="secondary">Stock journal</Button></Link><Link to="/items/new"><Button><Plus className="size-4" /> Add item</Button></Link></>} />
-      <SearchInput placeholder="Search by name, code, HSN or barcode" value={search} onChange={(e) => setSearch(e.target.value)} className="mb-4" />
+      <SearchInput placeholder="Search by name, code, HSN or barcode" value={search} onChange={(e) => setSearch(e.target.value)} className="mb-3" />
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        {groups.length > 0 && <div className="w-full sm:w-64"><Select value={groupId} onChange={(e) => setGroupId(e.target.value)} aria-label="Group">
+          <option value="">All groups ({found.length})</option>
+          {itemGroupTree(groups).map(([g, d]) => <option key={g.id} value={g.id}>{'\u00a0\u00a0'.repeat(d)}{g.name} ({count(g.id)})</option>)}
+          <option value="-">No group ({found.filter((i) => !i.item_group_id).length})</option>
+        </Select></div>}
+        <Button variant="secondary" onClick={() => setManage(true)}><FolderTree className="size-4" /> Item groups</Button>
+        {data.length > 0 && !picking && groups.length > 0 && <Button variant="secondary" onClick={() => setPicking(true)}>Put items in a group</Button>}
+      </div>
+      <ErrorBox error={error} />
+      {picking && (
+        <Card className="sticky top-16 z-10 mb-3 flex flex-wrap items-center gap-3 p-3 text-sm">
+          <label className="flex items-center gap-2 font-medium"><input type="checkbox" className="size-4 accent-brand-700" checked={data.length > 0 && data.every((i) => picked.has(i.id))} onChange={(e) => setPicked(e.target.checked ? new Set(data.map((i) => i.id)) : new Set())} /> Tick all shown</label>
+          <span className="text-slate-500">{picked.size} ticked</span>
+          <div className="w-full sm:w-56"><Select value={moveTo} onChange={(e) => setMoveTo(e.target.value)} aria-label="Move to group">
+            <option value="">Pick the group</option>
+            {itemGroupTree(groups).map(([g, d]) => <option key={g.id} value={g.id}>{'\u00a0\u00a0'.repeat(d)}{g.name}</option>)}
+            <option value="-">No group</option>
+          </Select></div>
+          <Button onClick={move} loading={moving} disabled={!picked.size || !moveTo}>Move</Button>
+          <Button variant="secondary" onClick={stopPicking}>Cancel</Button>
+        </Card>
+      )}
+      <GroupManager open={manage} onClose={() => setManage(false)} groups={groups} onDeleted={(id) => { if (groupId === String(id)) setGroupId(''); if (moveTo === String(id)) setMoveTo('') }} />
       <Card>
-        {isLoading ? <Spinner /> : data.length === 0 ? (
+        {isLoading ? <Spinner /> : data.length === 0 && (groupId || search) ? (
+          <p className="px-4 py-10 text-center text-sm text-slate-500">No items here.</p>
+        ) : data.length === 0 ? (
           <Empty icon={<Package className="size-6" />} title="No items yet" text="Add the products or services you sell. Price, HSN and GST fill in automatically on invoices." action={<Link to="/items/new"><Button>Add first item</Button></Link>} />
         ) : data.map((i) => {
           const s = qty(i.id)
           return (
-            <Link key={i.id} to={`/items/${i.id}/edit`} className="flex items-center justify-between border-b border-slate-100 px-4 py-3 last:border-0 hover:bg-slate-50">
-              <div>
+            <Link key={i.id} to={`/items/${i.id}/edit`} onClick={(e) => { if (picking) { e.preventDefault(); toggle(i.id) } }} className="flex items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0 hover:bg-slate-50">
+              {picking && <input type="checkbox" readOnly tabIndex={-1} checked={picked.has(i.id)} className="pointer-events-none size-4 shrink-0 accent-brand-700" />}
+              <div className="min-w-0 flex-1">
                 <p className="font-medium">{i.name} {i.type === 'service' && <Badge tone="blue">Service</Badge>}</p>
-                <p className="text-xs text-slate-500">{[i.hsn_sac && `HSN ${i.hsn_sac}`, `GST ${Number(i.gst_rate)}%`, `Sale ₹${money(i.sale_price)}`].filter(Boolean).join(' · ')}</p>
+                <p className="text-xs text-slate-500">{[groupName(i.item_group_id), i.hsn_sac && `HSN ${i.hsn_sac}`, `GST ${Number(i.gst_rate)}%`, `Sale ₹${money(i.sale_price)}`].filter(Boolean).join(' · ')}</p>
               </div>
               {s && <span className={s.low ? 'text-sm font-medium text-red-600 num' : 'text-sm text-slate-600 num'}>{s.closing_qty} {s.unit}</span>}
             </Link>
@@ -45,23 +97,23 @@ export function ItemForm() {
   const { data: units = [] } = useUnits()
   const { data: allItems = [] } = useItems()
   const existing = useQuery({ queryKey: ['item', id], queryFn: () => api<Item>(`/items/${id}`), enabled: !!id })
-  const [f, setF] = useState({ name: '', type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', sale_price: '', purchase_price: '', price_includes_tax: false, alt_on: false, alt_unit: '', alt_factor: '', opening_qty: '', opening_value: '', reorder_level: '', sku: '', barcode: '', batch_fields: [] as string[], custom_fields: [] as string[], item_kind: '', makes_item_id: '', makes_qty: '' })
+  const [f, setF] = useState({ name: '', type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', sale_price: '', purchase_price: '', price_includes_tax: false, alt_on: false, alt_unit: '', alt_factor: '', opening_qty: '', opening_value: '', reorder_level: '', sku: '', barcode: '', batch_fields: [] as string[], custom_fields: [] as string[], item_kind: '', makes_item_id: '', makes_qty: '', item_group_id: '' })
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((p) => ({ ...p, [k]: e.target.value }))
 
   useEffect(() => {
     const i = existing.data
-    if (i) setF({ name: i.name, type: i.type, hsn_sac: i.hsn_sac ?? '', unit_id: i.unit_id ? String(i.unit_id) : '', gst_rate: String(Number(i.gst_rate)), sale_price: String(Number(i.sale_price) || ''), purchase_price: String(Number(i.purchase_price) || ''), price_includes_tax: i.price_includes_tax, alt_on: !!i.alt_unit, alt_unit: i.alt_unit ?? '', alt_factor: i.alt_factor ? String(Number(i.alt_factor)) : '', opening_qty: String(Number(i.opening_qty) || ''), opening_value: String(Number(i.opening_value) || ''), reorder_level: i.reorder_level ? String(Number(i.reorder_level)) : '', sku: i.sku ?? '', barcode: i.barcode ?? '', batch_fields: i.batch_fields ?? [], custom_fields: i.custom_fields ?? [], item_kind: i.item_kind ?? '', makes_item_id: i.makes_item_id ? String(i.makes_item_id) : '', makes_qty: i.makes_qty ? String(Number(i.makes_qty)) : '' })
+    if (i) setF({ name: i.name, type: i.type, hsn_sac: i.hsn_sac ?? '', unit_id: i.unit_id ? String(i.unit_id) : '', gst_rate: String(Number(i.gst_rate)), sale_price: String(Number(i.sale_price) || ''), purchase_price: String(Number(i.purchase_price) || ''), price_includes_tax: i.price_includes_tax, alt_on: !!i.alt_unit, alt_unit: i.alt_unit ?? '', alt_factor: i.alt_factor ? String(Number(i.alt_factor)) : '', opening_qty: String(Number(i.opening_qty) || ''), opening_value: String(Number(i.opening_value) || ''), reorder_level: i.reorder_level ? String(Number(i.reorder_level)) : '', sku: i.sku ?? '', barcode: i.barcode ?? '', batch_fields: i.batch_fields ?? [], custom_fields: i.custom_fields ?? [], item_kind: i.item_kind ?? '', makes_item_id: i.makes_item_id ? String(i.makes_item_id) : '', makes_qty: i.makes_qty ? String(Number(i.makes_qty)) : '', item_group_id: i.item_group_id ? String(i.item_group_id) : '' })
   }, [existing.data])
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setError(null)
     const { alt_on, ...rest } = f
-    const body = { ...rest, alt_unit: alt_on && f.alt_unit ? f.alt_unit : null, alt_factor: alt_on && f.alt_unit ? f.alt_factor || null : null, unit_id: f.unit_id || null, sale_price: f.sale_price || 0, purchase_price: f.purchase_price || 0, opening_qty: f.opening_qty || 0, opening_value: f.opening_value || 0, reorder_level: f.reorder_level || null, item_kind: f.item_kind || null, makes_item_id: f.item_kind === 'raw' && f.makes_item_id ? Number(f.makes_item_id) : null, makes_qty: f.item_kind === 'raw' && f.makes_item_id ? f.makes_qty || 1 : null }
+    const body = { ...rest, alt_unit: alt_on && f.alt_unit ? f.alt_unit : null, alt_factor: alt_on && f.alt_unit ? f.alt_factor || null : null, unit_id: f.unit_id || null, item_group_id: Number(f.item_group_id) || null, sale_price: f.sale_price || 0, purchase_price: f.purchase_price || 0, opening_qty: f.opening_qty || 0, opening_value: f.opening_value || 0, reorder_level: f.reorder_level || null, item_kind: f.item_kind || null, makes_item_id: f.item_kind === 'raw' && f.makes_item_id ? Number(f.makes_item_id) : null, makes_qty: f.item_kind === 'raw' && f.makes_item_id ? f.makes_qty || 1 : null }
     try {
       id ? await put(`/items/${id}`, body) : await post('/items', body)
-      qc.invalidateQueries({ queryKey: ['items'] })
+      for (const k of ['items', 'item', 'stock']) qc.invalidateQueries({ queryKey: [k] })
       navigate('/items')
     } catch (err) { setError(err as ApiError) } finally { setBusy(false) }
   }
@@ -74,6 +126,7 @@ export function ItemForm() {
       <ErrorBox error={error} />
       <Card className="grid gap-4 p-5 md:grid-cols-3">
         <Field label="Item name" error={error?.field('name')} className="md:col-span-2"><Input value={f.name} onChange={set('name')} required autoFocus /></Field>
+        <ItemGroupSelect value={f.item_group_id} onChange={(v) => setF((p) => ({ ...p, item_group_id: v }))} />
         <Field label="Type"><Select value={f.type} onChange={set('type')}><option value="goods">Product (has stock)</option><option value="service">Service</option></Select></Field>
         <Field label={f.type === 'goods' ? 'HSN code' : 'SAC code'}><HsnInput value={f.hsn_sac} onChange={(v) => setF((p) => ({ ...p, hsn_sac: v }))} onPick={(h) => setF((p) => fromHsn(p, h))} /></Field>
         <Field label="GST rate"><Select value={f.gst_rate} onChange={set('gst_rate')}>{rateOptions(f.gst_rate)}</Select></Field>
@@ -192,16 +245,16 @@ export const BATCH_FIELDS = [['batch', 'Batch no.'], ['lot', 'Lot no.'], ['mfg',
 export function QuickItem({ open, name, priceLabel, onClose, onCreated, onUseText }: { open: boolean; name: string; priceLabel: 'sale' | 'purchase'; onClose: () => void; onCreated: (i: Item) => void; onUseText: (t: string) => void }) {
   const qc = useQueryClient()
   const { data: units = [] } = useUnits()
-  const [f, setF] = useState({ name: '', type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', price: '' })
+  const [f, setF] = useState({ name: '', type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', price: '', item_group_id: '' })
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
-  useEffect(() => { if (open) { setF({ name, type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', price: '' }); setError(null) } }, [open])
+  useEffect(() => { if (open) { setF({ name, type: 'goods', hsn_sac: '', unit_id: '', gst_rate: '18', price: '', item_group_id: '' }); setError(null) } }, [open])
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((p) => ({ ...p, [k]: e.target.value }))
 
   const save = async () => {
     setBusy(true); setError(null)
     try {
-      const it = await post<Item>('/items', { name: f.name, type: f.type, hsn_sac: f.hsn_sac || null, unit_id: f.unit_id || null, gst_rate: f.gst_rate,
+      const it = await post<Item>('/items', { name: f.name, type: f.type, hsn_sac: f.hsn_sac || null, unit_id: f.unit_id || null, item_group_id: Number(f.item_group_id) || null, gst_rate: f.gst_rate,
         sale_price: priceLabel === 'sale' ? f.price || 0 : 0, purchase_price: priceLabel === 'purchase' ? f.price || 0 : 0 })
       await qc.invalidateQueries({ queryKey: ['items'] })
       onCreated(it)
@@ -218,6 +271,7 @@ export function QuickItem({ open, name, priceLabel, onClose, onCreated, onUseTex
         <Field label="GST rate"><Select value={f.gst_rate} onChange={set('gst_rate')}>{rateOptions(f.gst_rate)}</Select></Field>
         <Field label="Unit"><Select value={f.unit_id} onChange={set('unit_id')}><option value="">—</option>{units.map((u) => <option key={u.id} value={u.id}>{u.label ?? u.name}</option>)}</Select></Field>
         <Field label={priceLabel === 'sale' ? 'Sale price ₹' : 'Purchase price ₹'} className="col-span-2"><Input value={f.price} onChange={set('price')} inputMode="decimal" /></Field>
+        <div className="col-span-2"><ItemGroupSelect value={f.item_group_id} onChange={(v) => setF((p) => ({ ...p, item_group_id: v }))} /></div>
       </div>
       <p className="mt-3 text-xs text-slate-500">It is saved in Items & Stock too, so next time just search it.</p>
       <Button className="mt-4 w-full" loading={busy} onClick={save}>Save and use</Button>

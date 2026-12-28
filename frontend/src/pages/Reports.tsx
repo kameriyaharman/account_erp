@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { useLedgers, type Ledger } from '../lib/hooks'
+import { itemGroupTree, useItemGroups, useLedgers, withSubGroups, type Ledger } from '../lib/hooks'
 import { EditAccount } from './Accounts'
 import { useAuth } from '../lib/auth'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -535,19 +535,49 @@ export function DayBook() {
 export function StockReport() {
   const { to, bar } = usePeriod(true)
   const { data } = useQuery({ queryKey: ['stock', to], queryFn: () => api('/reports/stock', { query: { to } }) })
-  const csv = () => exportCsv('stock', [['Item', 'Opening', 'In', 'Out', 'Closing', 'Rate', 'Value'], ...data.map((r: any) => [r.name, r.opening_qty, r.inward, r.outward, r.closing_qty, r.rate, r.value])])
+  const groups = useItemGroups().data ?? []
+  const [group, setGroup] = useState('')
+  const [byGroup, setByGroup] = useState(true)
+  const all: any[] = Array.isArray(data) ? data : []
+  const inGroup = Number(group) ? withSubGroups(groups, Number(group)) : null
+  const rows = group === '-' ? all.filter((r) => !r.group_id) : inGroup ? all.filter((r) => inGroup.has(r.group_id)) : all
+  const total = (rs: any[]) => rs.reduce((s: number, r: any) => s + r.value, 0)
+  const tree = itemGroupTree(groups)
+  // "Building > Bricks" for a group under another group
+  const path = (id: number): string => { const g = groups.find((x) => x.id === id); return !g ? '' : g.parent_id ? `${path(g.parent_id)} > ${g.name}` : g.name }
+  const sections: [string, any[]][] = byGroup && groups.length > 0
+    ? [...tree.map(([g]): [string, any[]] => [path(g.id), rows.filter((r) => r.group_id === g.id)]), ['No group', rows.filter((r) => !r.group_id)] as [string, any[]]].filter(([, rs]) => rs.length > 0)
+    : [['', rows]]
+  const csv = () => exportCsv('stock', [['Item', 'Group', 'Opening', 'In', 'Out', 'Closing', 'Rate', 'Value'], ...sections.flatMap(([, rs]) => rs).map((r: any) => [r.name, r.group ?? '', r.opening_qty, r.inward, r.outward, r.closing_qty, r.rate, r.value])])
+  const row = (r: any) => (
+    <tr key={r.item_id} className="border-b border-slate-50">
+      <td className="px-4 py-2"><Link to={`/reports/stock/${r.item_id}?to=${to}`} className="font-medium text-brand-700 hover:underline">{r.name}</Link> {r.low && <Badge tone="red">Low</Badge>}</td><td className="text-right num">{r.opening_qty}</td><td className="text-right num">{r.inward}</td><td className="text-right num">{r.outward}</td>
+      <td className="text-right font-medium num">{r.closing_qty} {r.unit}</td><td className="px-4 text-right num">{money(r.value)}</td>
+    </tr>
+  )
   return (
     <div>
       <PageHeader title="Stock summary" subtitle={`As on ${date(to)} · weighted average cost · tap an item to see all its entries`} back="/reports" actions={data && <Actions onCsv={csv} />} />
       {bar}
+      {groups.length > 0 && (
+        <div className="no-print mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-slate-600">Group</span>
+          <div className="w-full sm:w-64"><Select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Group">
+            <option value="">All groups ({all.length})</option>
+            {tree.map(([g, d]) => { const ids = withSubGroups(groups, g.id); return <option key={g.id} value={g.id}>{'\u00a0\u00a0'.repeat(d)}{g.name} ({all.filter((r) => ids.has(r.group_id)).length})</option> })}
+            <option value="-">No group ({all.filter((r) => !r.group_id).length})</option>
+          </Select></div>
+          <label className="flex items-center gap-2 text-slate-700"><input type="checkbox" checked={byGroup} onChange={(e) => setByGroup(e.target.checked)} className="size-4 accent-brand-700" /> Show group-wise with totals</label>
+        </div>
+      )}
       {!data ? <Spinner /> : (
         <Table head={<tr><th className="px-4 py-2">Item</th><th className="text-right">Opening</th><th className="text-right">In</th><th className="text-right">Out</th><th className="text-right">Closing</th><th className="px-4 text-right">Value ₹</th></tr>}
-          foot={<tr><td className="px-4 py-2">Total</td><td colSpan={4} /><td className="px-4 text-right num">{money(data.reduce((s: number, r: any) => s + r.value, 0))}</td></tr>}>
-          {data.map((r: any) => (
-            <tr key={r.item_id} className="border-b border-slate-50">
-              <td className="px-4 py-2"><Link to={`/reports/stock/${r.item_id}?to=${to}`} className="font-medium text-brand-700 hover:underline">{r.name}</Link> {r.low && <Badge tone="red">Low</Badge>}</td><td className="text-right num">{r.opening_qty}</td><td className="text-right num">{r.inward}</td><td className="text-right num">{r.outward}</td>
-              <td className="text-right font-medium num">{r.closing_qty} {r.unit}</td><td className="px-4 text-right num">{money(r.value)}</td>
-            </tr>
+          foot={<tr><td className="px-4 py-2">Total</td><td colSpan={4} /><td className="px-4 text-right num">{money(total(rows))}</td></tr>}>
+          {sections.map(([name, rs]) => (
+            <Fragment key={name || 'all'}>
+              {name && <tr className="border-b border-slate-200 bg-slate-50/80 font-bold"><td className="px-4 py-2" colSpan={5}>{name} <span className="font-normal text-slate-500">({rs.length})</span></td><td className="px-4 text-right num">{money(total(rs))}</td></tr>}
+              {rs.map(row)}
+            </Fragment>
           ))}
         </Table>
       )}
