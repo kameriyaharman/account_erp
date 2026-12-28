@@ -1,0 +1,4 @@
+pincodes.json: median latitude/longitude of post offices for each Indian PIN code,
+derived from the "indiapins" package (pins.json), MIT License,
+Copyright (c) 2021-2024, Pawan Kumar Jain. https://github.com/pawangeek/indiapins
+Used only to estimate road distance for e-way bills.
